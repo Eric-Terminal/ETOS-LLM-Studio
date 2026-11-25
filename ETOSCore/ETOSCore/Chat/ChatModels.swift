@@ -460,7 +460,7 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
 /// 消息所关联的一次 API 调用的 Token 统计
 public struct MessageTokenUsage: Codable, Hashable, Sendable {
     public var promptTokens: Int?
-    /// 服务商明确返回的非缓存输入量，避免对 Anthropic 的独立输入量再次扣除缓存命中。
+    /// 协议明确报告的未命中缓存读取的输入量。缓存写入是否包含在内由上游字段口径决定。
     public var uncachedInputTokens: Int?
     public var completionTokens: Int?
     public var thinkingTokens: Int?

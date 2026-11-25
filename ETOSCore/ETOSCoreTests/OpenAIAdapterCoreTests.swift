@@ -875,6 +875,25 @@ struct OpenAIAdapterCoreTests {
 
         #expect(usage.promptTokens == 120)
         #expect(usage.cacheReadTokens == 96)
+        #expect(usage.uncachedInputTokens == 24)
+    }
+
+    @Test("代理省略 prompt_tokens 时保留缓存分项，包括单独报告的零未命中")
+    func cacheSplitSuppliesMissingPromptTokens() throws {
+        let samples: [(json: String, hit: Int?, miss: Int?, prompt: Int)] = [
+            (#"{"prompt_cache_hit_tokens":80000,"prompt_cache_miss_tokens":20000}"#, 80_000, 20_000, 100_000),
+            (#"{"prompt_cache_hit_tokens":80000}"#, 80_000, nil, 80_000),
+            (#"{"prompt_cache_miss_tokens":20000}"#, nil, 20_000, 20_000),
+            (#"{"prompt_cache_miss_tokens":0}"#, nil, 0, 0)
+        ]
+        for sample in samples {
+            let line = #"data: {"choices":[],"usage":\#(sample.json)}"#
+            let part = try #require(adapter.parseStreamingResponse(line: line))
+            let usage = try #require(part.tokenUsage)
+            #expect(usage.promptTokens == sample.prompt)
+            #expect(usage.cacheReadTokens == sample.hit)
+            #expect(usage.uncachedInputTokens == sample.miss)
+        }
     }
 
     @Test("OpenAI 请求会镜像 thought_signature 到 Gemini extra_content")

@@ -180,10 +180,11 @@ public struct UsageAnalyticsRankItem: Identifiable, Hashable, Sendable {
         tokenTotals: RequestLogTokenTotals? = nil,
         cacheHitRate: Double? = nil,
         tokenShare: Double = 0,
-        tokenBreakdown: UsageTokenDisjointBreakdown? = nil
+        tokenBreakdown: UsageTokenDisjointBreakdown? = nil,
+        apiFormatFamily: ProviderAPIFormatFamily? = nil
     ) {
         var resolvedTokenTotals = tokenTotals ?? RequestLogTokenTotals(totalTokens: totalTokens)
-        let breakdown = tokenBreakdown ?? UsageAnalyticsTokenBreakdown.resolve(for: resolvedTokenTotals)
+        let breakdown = tokenBreakdown ?? UsageAnalyticsTokenBreakdown.resolve(for: resolvedTokenTotals, apiFormatFamily: apiFormatFamily)
         self.id = id
         self.title = title
         self.subtitle = subtitle
@@ -194,55 +195,40 @@ public struct UsageAnalyticsRankItem: Identifiable, Hashable, Sendable {
         self.costSummary = costSummary
         self.errorCount = errorCount
         self.tokenTotals = resolvedTokenTotals
-        self.cacheHitRate = cacheHitRate ?? UsageAnalyticsCacheMetrics.hitRate(for: resolvedTokenTotals)
+        self.cacheHitRate = cacheHitRate ?? tokenBreakdown?.cacheHitRate
+            ?? UsageAnalyticsCacheMetrics.hitRate(for: resolvedTokenTotals, apiFormatFamily: apiFormatFamily)
         self.tokenShare = max(0, min(tokenShare, 1))
     }
 }
 
 public enum UsageAnalyticsCacheMetrics {
-    public static func hitRate(for totals: RequestLogTokenTotals) -> Double? {
-        hitRate(for: totals, providerName: "", modelID: "")
+    public static func hitRate(for totals: RequestLogTokenTotals, apiFormatFamily: ProviderAPIFormatFamily? = nil) -> Double? {
+        let denominator = cacheableInputTokens(for: totals, apiFormatFamily: apiFormatFamily)
+        return denominator > 0 ? Double(totals.cacheReadTokens) / Double(denominator) : nil
     }
 
-    public static func hitRate(for totals: RequestLogTokenTotals, providerName: String, modelID: String) -> Double? {
-        let denominator = cacheableInputTokens(for: totals, providerName: providerName, modelID: modelID)
-        guard denominator > 0 else { return nil }
-        return Double(totals.cacheReadTokens) / Double(denominator)
+    public static func hitRate(for items: [UsageDailyModelTotal], apiFormatFamily: ProviderAPIFormatFamily? = nil) -> Double? {
+        let read = items.reduce(0) { $0 + $1.tokenTotals.cacheReadTokens }
+        let denominator = items.reduce(0) { $0 + cacheableInputTokens(for: $1.tokenTotals, apiFormatFamily: apiFormatFamily) }
+        return denominator > 0 ? Double(read) / Double(denominator) : nil
     }
 
-    public static func hitRate(for items: [UsageDailyModelTotal]) -> Double? {
-        let readTokens = items.reduce(0) { $0 + $1.tokenTotals.cacheReadTokens }
-        let denominator = items.reduce(0) { partial, item in
-            partial + cacheableInputTokens(
-                for: item.tokenTotals,
-                providerName: item.providerName,
-                modelID: item.modelID
-            )
+    private static func cacheableInputTokens(for totals: RequestLogTokenTotals, apiFormatFamily: ProviderAPIFormatFamily?) -> Int {
+        if usesSeparateCacheTokens(totals: totals, apiFormatFamily: apiFormatFamily) {
+            return (totals.uncachedInputTokens ?? totals.sentTokens) + totals.cacheWriteTokens + totals.cacheReadTokens
         }
-        guard denominator > 0 else { return nil }
-        return Double(readTokens) / Double(denominator)
-    }
-
-    private static func cacheableInputTokens(for totals: RequestLogTokenTotals, providerName: String, modelID: String) -> Int {
-        let readTokens = totals.cacheReadTokens
-        guard totals.sentTokens > 0 || totals.cacheWriteTokens > 0 || readTokens > 0 else {
-            return 0
-        }
-
-        if usesSeparateCacheTokens(totals: totals, providerName: providerName, modelID: modelID) {
-            return totals.sentTokens + totals.cacheWriteTokens + readTokens
+        if totals.uncachedInputTokens != nil {
+            let breakdown = UsageAnalyticsTokenBreakdown.resolve(for: totals, apiFormatFamily: apiFormatFamily)
+            return breakdown.inputTokens + breakdown.cacheWriteTokens + breakdown.cacheReadTokens
         }
         return totals.sentTokens + totals.cacheWriteTokens
     }
 
-    private static func usesSeparateCacheTokens(totals: RequestLogTokenTotals, providerName: String, modelID: String) -> Bool {
-        if let uncached = totals.uncachedInputTokens, totals.sentTokens == uncached { return true }
-        let provider = providerName.lowercased()
-        let model = modelID.lowercased()
-        if provider.contains("anthropic") || model.contains("claude") {
-            return true
+    private static func usesSeparateCacheTokens(totals: RequestLogTokenTotals, apiFormatFamily: ProviderAPIFormatFamily?) -> Bool {
+        if let uncached = totals.uncachedInputTokens {
+            return totals.cacheReadTokens > 0 ? totals.sentTokens == uncached : apiFormatFamily == .anthropic
         }
-        return totals.cacheReadTokens > totals.sentTokens
+        return apiFormatFamily == .anthropic || totals.cacheReadTokens > totals.sentTokens
     }
 }
 

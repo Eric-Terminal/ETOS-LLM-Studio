@@ -358,19 +358,31 @@ struct UsageAnalyticsSyncTests {
     @MainActor
     func dashboardCombinesMixedModelAccounting() async throws {
         let originalBundles = Persistence.loadUsageStatsDayBundles()
+        let gateway = Provider(
+            name: "混合协议回归网关", baseURL: "https://example.com", apiKeys: [], apiFormat: "openai-compatible",
+            models: [Model(modelName: "deepseek-reasoner", apiFormatOverride: "anthropic")]
+        )
+        let router = Provider(
+            name: "OpenRouter 用量回归", baseURL: "https://example.com", apiKeys: [], apiFormat: "openai-compatible",
+            models: [Model(modelName: "anthropic/claude-sonnet-4-5")]
+        )
         defer {
+            ConfigLoader.deleteProvider(router)
+            ConfigLoader.deleteProvider(gateway)
             Persistence.clearUsageAnalyticsData()
             _ = Persistence.mergeUsageStatsDayBundles(originalBundles)
         }
         Persistence.clearUsageAnalyticsData()
+        ConfigLoader.saveProvider(gateway)
+        ConfigLoader.saveProvider(router)
         let date = Date(timeIntervalSince1970: 1_744_416_000)
         let samples: [(String, String, MessageTokenUsage)] = [
-            ("网关", "CLAUDE", .init(promptTokens: 200, completionTokens: 50, totalTokens: nil,
-                                   cacheWriteTokens: 20, cacheReadTokens: 80)),
-            ("网关", "gemini", .init(promptTokens: 100, completionTokens: 60, totalTokens: 180,
-                                   thinkingTokens: 20, cacheReadTokens: 40)),
-            ("DeepSeek", "deepseek-reasoner", .init(promptTokens: 1_000, completionTokens: 100, totalTokens: 1_100,
-                                                   thinkingTokens: 40, cacheReadTokens: 800))
+            (gateway.name, "deepseek-reasoner", .init(promptTokens: 200, completionTokens: 50, totalTokens: nil,
+                                                     cacheWriteTokens: 20, cacheReadTokens: 80)),
+            (gateway.name, "gemini", .init(promptTokens: 100, completionTokens: 60, totalTokens: 180,
+                                           thinkingTokens: 20, cacheReadTokens: 40)),
+            (router.name, "anthropic/claude-sonnet-4-5", .init(promptTokens: 1_000, completionTokens: 100, totalTokens: 1_100,
+                                                                thinkingTokens: 40, cacheReadTokens: 800))
         ]
         for (provider, model, usage) in samples {
             Persistence.appendUsageAnalyticsEvent(makeEvent(

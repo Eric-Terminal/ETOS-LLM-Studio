@@ -49,21 +49,26 @@ extension OpenAIAdapter {
 
     func makeTokenUsage(from usage: OpenAIResponse.Usage?) -> MessageTokenUsage? {
         guard let usage = usage else { return nil }
+        let hit = usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens
+        let miss = usage.prompt_cache_miss_tokens
         if usage.prompt_tokens == nil
             && usage.completion_tokens == nil
             && usage.total_tokens == nil
-            && usage.prompt_tokens_details?.cached_tokens == nil
-            && usage.prompt_cache_hit_tokens == nil
+            && hit == nil
+            && miss == nil
             && usage.completion_tokens_details?.reasoning_tokens == nil {
             return nil
         }
+        let reportedCacheSplit = usage.prompt_cache_hit_tokens != nil || miss != nil
+        let promptFromCacheSplit = reportedCacheSplit ? (hit ?? 0) + (miss ?? 0) : nil
         return MessageTokenUsage(
-            promptTokens: usage.prompt_tokens,
+            promptTokens: usage.prompt_tokens ?? promptFromCacheSplit,
             completionTokens: usage.completion_tokens,
             totalTokens: usage.total_tokens,
             thinkingTokens: usage.completion_tokens_details?.reasoning_tokens,
             cacheWriteTokens: nil,
-            cacheReadTokens: usage.prompt_tokens_details?.cached_tokens ?? usage.prompt_cache_hit_tokens
+            cacheReadTokens: hit,
+            uncachedInputTokens: miss
         )
     }
 }

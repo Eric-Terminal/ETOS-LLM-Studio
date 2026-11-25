@@ -57,7 +57,7 @@ struct UsageAnalyticsCardPresentationTests {
             sentTokens: 26_900_000, receivedTokens: 560_000,
             cacheWriteTokens: 330_100, cacheReadTokens: 93_909_900
         )
-        let breakdown = UsageAnalyticsTokenBreakdown.resolve(for: totals, providerName: "Anthropic")
+        let breakdown = UsageAnalyticsTokenBreakdown.resolve(for: totals)
         let hero = UsageCompactFormatter.makeHeroPresentation(
             tokenTotals: totals, tokenBreakdown: breakdown, costText: nil, cacheHitRate: nil,
             dailyAverageTokens: nil, activeDayCount: nil, totalDayCount: nil, requestCount: 1
@@ -71,6 +71,24 @@ struct UsageAnalyticsCardPresentationTests {
         for segment in hero.proportionSegments {
             #expect(segment.proportion == Double(segment.tokens) / Double(hero.totalTokens))
         }
+    }
+
+    @Test("显式未命中量优先于协议配置，内含的缓存写入只扣一次")
+    func explicitMissesTakePrecedenceOverConfiguredFormat() {
+        var totals = RequestLogTokenTotals(
+            sentTokens: 100_000, receivedTokens: 1_000, cacheReadTokens: 80_000, uncachedInputTokens: 20_000
+        )
+        let breakdown = UsageAnalyticsTokenBreakdown.resolve(for: totals, apiFormatFamily: .anthropic)
+        #expect(breakdown.inputTokens == 20_000)
+        #expect(breakdown.totalTokens == 101_000)
+        #expect(UsageAnalyticsCacheMetrics.hitRate(for: totals, apiFormatFamily: .anthropic) == 0.8)
+
+        totals.cacheWriteTokens = 5_000
+        let withWrite = UsageAnalyticsTokenBreakdown.resolve(for: totals, apiFormatFamily: .anthropic)
+        #expect(withWrite.inputTokens == 15_000)
+        #expect(withWrite.cacheWriteTokens == 5_000)
+        #expect(withWrite.totalTokens == 101_000)
+        #expect(UsageAnalyticsCacheMetrics.hitRate(for: totals, apiFormatFamily: .anthropic) == 0.8)
     }
 
     @Test("DeepSeek 看板从输入扣除缓存读取并从输出扣除思考")

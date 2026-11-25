@@ -315,7 +315,7 @@ extension RequestLogTokenTotals {
 public enum UsageAnalyticsTokenBreakdown {
     /// 先在同一请求或同一模型桶内判定上游口径，跨模型只能叠加已经拆好的净额。
     public static func resolve(
-        for totals: RequestLogTokenTotals, providerName: String = "", modelID: String = ""
+        for totals: RequestLogTokenTotals, apiFormatFamily: ProviderAPIFormatFamily? = nil
     ) -> UsageTokenDisjointBreakdown {
         let sent = max(0, totals.sentTokens)
         let received = max(0, totals.receivedTokens)
@@ -326,8 +326,10 @@ public enum UsageAnalyticsTokenBreakdown {
 
         let input: Int
         if let uncached = totals.uncachedInputTokens {
-            input = max(0, uncached)
-        } else if read > sent || providerName.lowercased().contains("anthropic") || modelID.lowercased().contains("claude") {
+            // 命中与未命中是输入的分项时，未命中量可能已经包含缓存写入。
+            let includesWrite = uncached != sent && uncached >= write && sent >= read + write
+            input = max(0, includesWrite ? uncached - write : uncached)
+        } else if apiFormatFamily == .anthropic || read > sent {
             input = sent
         } else {
             // 缓存写入只有在输入计数能容纳读、写两项时才从中扣除。
@@ -335,7 +337,7 @@ public enum UsageAnalyticsTokenBreakdown {
             input = afterRead >= write ? afterRead - write : afterRead
         }
         let inputSide = input + write + read
-        // Gemini 可独立报告思考量，OpenAI 兼容接口通常将思考包含在输出中。
+        // 输出容纳不了思考量，或上游总量足以覆盖两项时，思考量独立计数。
         let separateThinking = thinking > received
             || (thinking > 0 && rawTotal > 0 && rawTotal >= inputSide + received + thinking)
         let output = separateThinking ? received : received - thinking
@@ -347,9 +349,9 @@ public enum UsageAnalyticsTokenBreakdown {
     }
 
     public static func resolve(
-        for usage: MessageTokenUsage?, providerName: String = "", modelID: String = ""
+        for usage: MessageTokenUsage?, apiFormatFamily: ProviderAPIFormatFamily? = nil
     ) -> UsageTokenDisjointBreakdown {
-        resolve(for: RequestLogTokenTotals(usage: usage), providerName: providerName, modelID: modelID)
+        resolve(for: RequestLogTokenTotals(usage: usage), apiFormatFamily: apiFormatFamily)
     }
 
     public static func combine(_ breakdowns: some Sequence<UsageTokenDisjointBreakdown>) -> UsageTokenDisjointBreakdown {

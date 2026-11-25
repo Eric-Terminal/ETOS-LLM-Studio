@@ -25,6 +25,7 @@ struct SessionUsageAnalyticsSummary: Equatable, Sendable {
         providers: [Provider]
     ) -> Self {
         var summary = Self()
+        let formats = UsageAnalyticsFormatLookup(providers: providers)
         var pricingByReference: [MessageModelReference: ModelPricing] = [:]
         var resolvedReferences = Set<MessageModelReference>()
         for event in events where event.sessionID == sessionID {
@@ -37,7 +38,7 @@ struct SessionUsageAnalyticsSummary: Equatable, Sendable {
             if let usage = event.tokenUsage {
                 summary.usageReportedRequestCount += 1
                 let breakdown = UsageAnalyticsTokenBreakdown.resolve(
-                    for: usage, providerName: event.providerName, modelID: event.modelID
+                    for: usage, apiFormatFamily: formats.family(for: event)
                 )
                 summary.inputTokens += breakdown.inputTokens
                 summary.outputTokens += breakdown.outputTokens

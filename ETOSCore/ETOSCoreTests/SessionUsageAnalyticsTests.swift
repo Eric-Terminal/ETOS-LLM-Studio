@@ -51,6 +51,40 @@ struct SessionUsageAnalyticsTests {
         #expect(summary.usageReportedRequestCount == 2)
     }
 
+    @Test("OpenRouter 的 OpenAI 兼容协议已将缓存读取计入 Claude 模型输入")
+    func openRouterIncludesCacheReadsInPrompt() {
+        let sessionID = UUID()
+        let model = "anthropic/claude-sonnet-4-5"
+        let provider = Provider(name: "OpenRouter", baseURL: "https://example.com", apiKeys: [],
+                                apiFormat: "openai-compatible", models: [Model(modelName: model)])
+        let request = event(sessionID: sessionID, providerID: provider.id, providerName: provider.name, modelID: model,
+                            usage: .init(promptTokens: 100_000, completionTokens: 1_000, totalTokens: nil, cacheReadTokens: 40_000))
+        let summary = SessionUsageAnalyticsSummary.aggregate(sessionID: sessionID, events: [request], providers: [provider])
+        #expect(summary.inputTokens == 60_000)
+        #expect(summary.cacheReadTokens == 40_000)
+        #expect(summary.cacheableInputTokens == 100_000)
+        #expect(summary.totalTokens == 101_000)
+    }
+
+    @Test("历史请求缺少未命中字段和模型配置时，沿用提供商的 Messages 协议")
+    func messagesGatewayCountsCacheReadsSeparately() {
+        let sessionID = UUID()
+        let provider = Provider(name: "CustomGateway", baseURL: "https://example.com", apiKeys: [],
+                                apiFormat: "anthropic", models: [])
+        let request = event(sessionID: sessionID, providerName: provider.name, modelID: "deepseek-reasoner",
+                            usage: .init(promptTokens: 50_000, completionTokens: 1_000, totalTokens: nil, cacheReadTokens: 20_000))
+        let summary = SessionUsageAnalyticsSummary.aggregate(sessionID: sessionID, events: [request], providers: [provider])
+        #expect(summary.inputTokens == 50_000)
+        #expect(summary.cacheReadTokens == 20_000)
+        #expect(summary.cacheableInputTokens == 70_000)
+        #expect(summary.totalTokens == 71_000)
+
+        var beforeRename = request
+        beforeRename.providerID = provider.id
+        beforeRename.providerName = "旧名称"
+        #expect(SessionUsageAnalyticsSummary.aggregate(sessionID: sessionID, events: [beforeRename], providers: [provider]) == summary)
+    }
+
     @Test("DeepSeek 会话中已命中的输入和已包含的思考各计一次")
     func deepSeekSessionSplitsIncludedCacheAndThinking() {
         let sessionID = UUID()
@@ -170,13 +204,13 @@ struct SessionUsageAnalyticsTests {
     }
 
     private func event(
-        sessionID: UUID?, providerID: UUID? = nil, modelID: String = "test",
+        sessionID: UUID?, providerID: UUID? = nil, providerName: String = "旧名称", modelID: String = "test",
         status: RequestLogStatus = .success, source: UsageRequestSource = .chat,
         usage: MessageTokenUsage? = nil, requestedAt: Date = Date(timeIntervalSince1970: 1_700_000_000)
     ) -> UsageAnalyticsEvent {
         UsageAnalyticsEvent(
             requestSource: source, sessionID: sessionID, providerID: providerID,
-            providerName: "旧名称", modelID: modelID, requestedAt: requestedAt,
+            providerName: providerName, modelID: modelID, requestedAt: requestedAt,
             finishedAt: requestedAt, isStreaming: false, status: status, tokenUsage: usage,
             originDeviceID: "test-device", originPlatform: "iOS"
         )
