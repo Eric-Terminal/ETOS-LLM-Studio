@@ -105,6 +105,7 @@ extension ChatService {
             var speedSamples: [MessageResponseMetrics.SpeedSample] = []
             var finalResponseCompletedAtForLog: Date?
 
+            var parser = ProviderResponseStreamParser(adapter: adapter, provider: provider)
             for try await line in bytes.lines {
                 if shouldRecordRequestLog {
                     if hasReceivedStreamingLine {
@@ -117,7 +118,7 @@ extension ChatService {
                     rawStreamingResponseLines?.append(line)
                 }
 
-                guard let part = adapter.parseStreamingResponse(line: line) else {
+                guard let part = parser.parse(line) else {
                     updateTrailingUnparsedStreamingResponse(
                         with: line,
                         body: &trailingUnparsedResponseBody,
@@ -137,7 +138,7 @@ extension ChatService {
                         var failureBody = ""
                         var failureStatusCode: Int?
                         updateTrailingUnparsedStreamingResponse(
-                            with: line, body: &failureBody, httpStatusCode: &failureStatusCode
+                            with: parser.failureBody ?? line, body: &failureBody, httpStatusCode: &failureStatusCode
                         )
                         streamFailureResponse = makeUnparsedStreamingResponseError(
                             body: failureBody, fallbackHTTPStatusCode: failureStatusCode
@@ -366,7 +367,7 @@ extension ChatService {
                     return
                 }
                 addErrorMessage(
-                    unparsedError.body,
+                    unparsedErrorDescription(unparsedError.body, provider: provider),
                     sessionID: currentSessionID,
                     httpStatusCode: unparsedError.httpStatusCode
                 )
@@ -426,7 +427,8 @@ extension ChatService {
                         format: NSLocalizedString("流式传输错误: %@", comment: "Streaming error with description"),
                         terminationFailure.reason
                     ),
-                    sessionID: currentSessionID
+                    sessionID: currentSessionID,
+                    httpStatusCode: streamFailureResponse?.httpStatusCode
                 )
                 emitSessionRequestStatus(.error, sessionID: currentSessionID)
                 persistRequestLog(
@@ -599,17 +601,7 @@ extension ChatService {
                 errorKind: "cancelled"
             )
         } catch NetworkError.badStatusCode(let code, let bodyData) {
-            let bodySnippet: String
-            if let bodyData, let text = String(data: bodyData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                bodySnippet = text
-            } else if let bodyData, !bodyData.isEmpty {
-                bodySnippet = String(
-                    format: NSLocalizedString("响应体包含 %d 字节，无法以 UTF-8 解码。", comment: "Response body not UTF-8 with byte count"),
-                    bodyData.count
-                )
-            } else {
-                bodySnippet = NSLocalizedString("响应体为空。", comment: "Empty response body")
-            }
+            let bodySnippet = responseBodySnippet(from: bodyData, provider: provider)
             logResponseBodySnapshot(
                 context: requestLogContext,
                 request: request,
@@ -715,7 +707,7 @@ extension ChatService {
                         coalescer: &streamingPublishCoalescer
                     )
                     addErrorMessage(
-                        unparsedError.body,
+                        unparsedErrorDescription(unparsedError.body, provider: provider),
                         sessionID: currentSessionID,
                         httpStatusCode: unparsedError.httpStatusCode
                     )

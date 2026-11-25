@@ -71,6 +71,7 @@ private struct MacProviderEditor: View {
     private let original: Provider?
     @State private var draft: Provider
     @StateObject private var keys: ProviderAPIKeyEditorModel
+    @StateObject private var responseEditor: ProviderResponseFieldEditorModel
     @State private var addressReport: GuideURLDiagnostics?
 
     @State private var headers = ""
@@ -85,6 +86,7 @@ private struct MacProviderEditor: View {
         self.original = original
         _draft = State(initialValue: provider)
         _keys = StateObject(wrappedValue: ProviderAPIKeyEditorModel(provider: provider))
+        _responseEditor = StateObject(wrappedValue: ProviderResponseFieldEditorModel(provider: provider))
     }
 
     var body: some View {
@@ -139,9 +141,28 @@ private struct MacProviderEditor: View {
                                 do { testSource = try await prepareTestSource(model: nil) }
                                 catch { if !Task.isCancelled { self.error = error.localizedDescription } }
                             }
-                        }.disabled(!workspace.canRunModelTests)
+                        }.disabled(!workspace.canRunModelTests || !responseEditor.isValid)
                     }
                 } header: { Text(NSLocalizedString("模型", comment: "")) }
+                if !LocalModelProviderBridge.isLocalProvider(draft) {
+                    Section {
+                        NavigationLink {
+                            ProviderResponseFieldForm(editor: responseEditor, apiFormat: draft.apiFormat)
+                        } label: {
+                            LabeledContent {
+                                responseFieldsStatusView
+                            } label: {
+                                Text(NSLocalizedString("responseFields.title", value: "Custom Response Fields", comment: ""))
+                            }
+                        }
+                    } header: {
+                        Text(NSLocalizedString("responseFields.sectionHeader", value: "Response Parsing", comment: ""))
+                    } footer: {
+                        Text(responseFieldsFooterText)
+                            .font(.footnote)
+                            .foregroundStyle(responseEditor.isValid ? Color.secondary : Color.red)
+                    }
+                }
                 Section {
                     NavigationLink(NSLocalizedString("请求头 JSON", comment: "")) {
                         MacJSONDraftEditor(pageID: GuidePageID(rawValue: "mac-provider-headers-\(draft.id)"), title: NSLocalizedString("请求头 JSON", comment: ""), kind: .stringDictionary, text: $headers)
@@ -166,11 +187,11 @@ private struct MacProviderEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button(NSLocalizedString("取消", comment: "")) { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(NSLocalizedString("保存", comment: "")) { save() }
-                        .disabled(isBusy || draft.name.isEmpty || draft.baseURL.isEmpty || !keys.retryInputIsValid)
+                        .disabled(isBusy || draft.name.isEmpty || draft.baseURL.isEmpty || !keys.retryInputIsValid || !responseEditor.isValid)
                 }
             }
             .sheet(item: $modelToEdit) { model in
-                MacModelEditor(model: model, providerAPIFormat: draft.apiFormat, supportsConnectivityTest: !LocalModelProviderBridge.isLocalProvider(draft), prepareTestSource: { model in
+                MacModelEditor(model: model, providerAPIFormat: draft.apiFormat, supportsConnectivityTest: !LocalModelProviderBridge.isLocalProvider(draft) && responseEditor.isValid, prepareTestSource: { model in
                     try await prepareTestSource(model: model)
                 }) { updated in
                     if let index = draft.models.firstIndex(where: { $0.id == updated.id }) { draft.models[index] = updated }
@@ -192,6 +213,11 @@ private struct MacProviderEditor: View {
                 id: GuidePageID(rawValue: "mac-provider-\(draft.id)"), title: NSLocalizedString("提供商配置", comment: ""),
                 documents: [GuideDocumentReference(id: "provider-model-basics", title: "Provider and Model Basics")],
                 settings: [
+                    .readOnly(
+                        "response_field_mappings",
+                        label: NSLocalizedString("responseFields.title", value: "Custom Response Fields", comment: ""),
+                        value: { .int(responseEditor.configuredCount) }
+                    ),
                     .readOnly("proxy_requires_navigation", label: NSLocalizedString("独立代理", comment: ""), value: { .bool(!LocalModelProviderBridge.isLocalProvider(draft)) }),
                     .readOnly("editing_mode", label: NSLocalizedString("编辑方式", comment: ""), value: { .string("draft_until_save") })
                 ] + (isBusy || !didPrepare || workspace.isRestoringData ? [] : [
@@ -219,12 +245,51 @@ private struct MacProviderEditor: View {
             get: { GuideProviderAddressDisclosure.readable(draft.baseURL) ?? GuideSnapshotField.hiddenValue }, set: { draft.baseURL = $0 })
     }
 
+    @ViewBuilder
+    private var responseFieldsStatusView: some View {
+        if !responseEditor.isValid {
+            Label(
+                NSLocalizedString("responseFields.status.invalid", value: "Invalid path", comment: ""),
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .foregroundStyle(.red)
+        } else if responseEditor.configuredCount > 0 {
+            Text(
+                String(
+                    format: NSLocalizedString("responseFields.status.configured", value: "%d customized", comment: ""),
+                    responseEditor.configuredCount
+                )
+            )
+            .foregroundStyle(.secondary)
+        } else {
+            Text(NSLocalizedString("responseFields.status.default", value: "Default", comment: ""))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var responseFieldsFooterText: String {
+        if !responseEditor.isValid {
+            return NSLocalizedString(
+                "responseFields.entryInvalidFooter",
+                value: "Custom response fields contain an empty or invalid JSON path. Open to fix or clear before saving.",
+                comment: ""
+            )
+        }
+        return NSLocalizedString(
+            "responseFields.entryFooter",
+            value: "Map custom JSON paths for reply text, reasoning, token usage, or error messages when a provider uses non-standard keys.",
+            comment: ""
+        )
+    }
+
     private func prepareTestSource(model: Model?) async throws -> MacModelConnectivitySource {
         guard !isBusy, didPrepare, workspace.canRunModelTests, !LocalModelProviderBridge.isLocalProvider(draft) else { throw GuideError.pageChanged }
+        guard responseEditor.isValid else { throw GuideError.invalidToolArguments }
         isBusy = true
         defer { isBusy = false }
         var provider = draft
         keys.apply(to: &provider)
+        responseEditor.apply(to: &provider)
         let text = headers, source = provider
         let prepared = try await Task.detached { try MacModelConnectivitySource.preparedProvider(source, headers: text) }.value
         try Task.checkCancellation()
@@ -259,6 +324,7 @@ private struct MacProviderEditor: View {
             return
         }
         keys.apply(to: &updated)
+        responseEditor.apply(to: &updated)
         let text = headers
         isBusy = true
         Task {

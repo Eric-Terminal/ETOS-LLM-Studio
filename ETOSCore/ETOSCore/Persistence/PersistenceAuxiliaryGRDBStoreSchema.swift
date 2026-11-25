@@ -989,6 +989,11 @@ extension PersistenceAuxiliaryGRDBStore {
                 try db.execute(sql: "UPDATE app_config SET value_text = ?, updated_at = ? WHERE key = 'ui.chatQuickActionIDs'",
                     arguments: [identifiers.joined(separator: ","), Date().timeIntervalSince1970])
             }
+            migrator.registerMigration("v26_add_provider_response_field_mappings") { db in
+                guard try db.tableExists("providers"),
+                      try !db.columns(in: "providers").contains(where: { $0.name == "response_field_mappings_json" }) else { return }
+                try db.execute(sql: "ALTER TABLE providers ADD COLUMN response_field_mappings_json TEXT")
+            }
         }
 
         if supportsMemoryRelationalSchema {

@@ -27,6 +27,7 @@ public enum GuideMacWorkspaceKnowledge {
               - 隐私底线：所有已保存的 API Key、密码、令牌、自定义请求头及聊天消息正文对页面向导均不可读；系统文件面板、相册选择器与权限弹窗归系统管理，向导无法替你点击。
 
             三、模型管理、价格、自定义 Body 与本地模型
+            • 远程提供商的“自定义响应字段”可按优先级指定正文、思考、Token 用量、结束原因和错误详情路径。返回编辑器后，“模型测试”立即使用当前草稿，确认后点“保存”应用到聊天。
             • 模型测试与价格估算：在远端服务商编辑页点“模型测试”，可一键验证当前草稿中已启用的聊天（依次测非流式、流式与工具声明，不会真执行工具）、嵌入与生图模型是否连通，测试不会污染聊天记录。模型编辑页支持设置接口协议覆盖，以及按 Token、按次、阶梯和分星期/时段的峰谷价格（子页点完成只更新模型草稿，记得最后保存服务商）。
             • 自定义 Body 与聊天控制：在模型配置的“自定义 Body”中可编辑基础参数与结构化控制（开关、多档选项、滑块），并提供只读的“聊天请求体示例”；聊天输入框旁的“聊天控制”按钮则用来实时切换当前对话的档位与滑块（详见 model-request-body）。
             • 本地模型：在“模型管理 → 本地模型”中可导入 GGUF 权重，关联 mmproj、LoRA、语音解码器与 VAD，调整运行参数、CLI 参数预览和采样器链；也可在“下载权重”页填入 HTTP/HTTPS 直链手动下载。详情页各项参数均为草稿，点保存生效；使用本地模型聊天时，前台可实时查看 CPU、内存与 Metal 显存占用（向导不能替你下载、导入、删除或运行模型）。
@@ -91,6 +92,7 @@ public enum GuideMacWorkspaceKnowledge {
               - Privacy baseline: existing API keys, passwords, tokens, custom headers and conversation messages are never readable by the guide, and OS file/photo pickers and permission dialogs are never operable by the guide.
 
             3. Models, Pricing, Custom Body and Local Models
+            • Custom Response Fields maps text, reasoning, token counts, finish reasons and errors for a remote provider. Model Test uses the current draft. Save the provider to apply it to chats.
             • Model Test and Pricing: inside a remote provider editor, Model Test checks enabled chat (non-streaming, streaming and tool declaration without executing tools), embedding and image models from your current draft without cluttering chat history. Model editors also support API format overrides plus token, per-request, tiered and scheduled weekday/time pricing (clicking Done updates the model draft; save the provider to finish).
             • Custom Body and Chat Controls: configure base request fields, reusable switches, option groups and sliders under Model Configuration → Custom Body, inspect the read-only Sample Chat Request Body, or adjust live per-chat controls from Chat Controls beside the composer (see model-request-body).
             • Local Models: import `.gguf` weights, link `.mmproj`, LoRA adapters, speech decoders and VAD, preview CLI arguments, customize sampler chains or download weights manually from a direct HTTP/HTTPS URL. Detail edits stay in a draft until Save; active local-model chats can display live CPU, memory and Metal usage in the foreground, and the guide cannot download, import, delete or run models.

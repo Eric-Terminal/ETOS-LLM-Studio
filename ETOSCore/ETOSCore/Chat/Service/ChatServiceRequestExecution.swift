@@ -1397,7 +1397,7 @@ extension ChatService {
 
         do {
             let data = try await fetchData(for: request, provider: ocrModel.provider)
-            let responseMessage = try adapter.parseResponse(data: data)
+            let responseMessage = try adapter.parseResponse(data: data, responseFieldMappings: ocrModel.provider.responseFieldMappings)
             persistRequestLog(
                 context: requestContext,
                 status: .success,

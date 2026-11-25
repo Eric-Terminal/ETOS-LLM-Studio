@@ -319,7 +319,7 @@ extension ChatService {
                 )
             } else {
                 let data = try await self.fetchData(for: request, provider: runnableModel.provider)
-                responseMessage = try adapter.parseResponse(data: data)
+                responseMessage = try adapter.parseResponse(data: data, responseFieldMappings: runnableModel.provider.responseFieldMappings)
             }
             try Self.validateConnectivityResponse(responseMessage)
 
@@ -378,7 +378,10 @@ extension ChatService {
         } catch NetworkError.badStatusCode(let code, let bodyData) {
             result.status = .failed
             result.latencyMilliseconds = Self.elapsedMilliseconds(since: startedAt)
-            result.errorMessage = NetworkError.badStatusCode(code: code, responseBody: bodyData).localizedDescription
+            result.errorMessage = String(
+                format: NSLocalizedString("服务器响应错误，状态码: %d\n\n响应体:\n%@", comment: ""),
+                code, responseBodySnippet(from: bodyData, provider: runnableModel.provider)
+            )
             persistRequestLog(
                 context: requestContext,
                 status: .failed,
@@ -465,8 +468,9 @@ extension ChatService {
         var parsedEventCount = 0
         var streamTermination: ChatMessagePart.StreamTermination?
 
+        var parser = ProviderResponseStreamParser(adapter: adapter, provider: provider)
         for try await line in bytes.lines {
-            guard let part = adapter.parseStreamingResponse(line: line) else { continue }
+            guard let part = parser.parse(line) else { continue }
             if part.content != nil
                 || part.reasoningContent != nil
                 || part.reasoningProviderSpecificFields != nil
@@ -483,6 +487,10 @@ extension ChatService {
                     }
                 case .failed:
                     streamTermination = incomingTermination
+                    if let body = parser.failureBody, let failure = makeUnparsedStreamingResponseError(body: body, fallbackHTTPStatusCode: nil),
+                       let code = failure.httpStatusCode, (400...599).contains(code) {
+                        throw NetworkError.badStatusCode(code: code, responseBody: Data(body.utf8))
+                    }
                 }
             }
             if let incomingUsage = part.tokenUsage {

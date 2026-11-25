@@ -33,6 +33,7 @@ extension Provider {
         normalizedChatEndpointPath == other.normalizedChatEndpointPath &&
         apiFormat == other.apiFormat &&
         headerOverrides == other.headerOverrides &&
+        responseFieldMappings == other.responseFieldMappings &&
         proxyConfiguration == other.proxyConfiguration &&
         models.count == other.models.count &&
         zip(models, other.models).allSatisfy { $0.isEquivalent(to: $1) }

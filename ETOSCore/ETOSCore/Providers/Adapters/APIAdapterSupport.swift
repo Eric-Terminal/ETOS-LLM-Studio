@@ -249,6 +249,8 @@ public struct ChatMessagePart {
     public var toolCallDeltas: [ToolCallDelta]?
     public var tokenUsage: MessageTokenUsage?
     public var streamTermination: StreamTermination? = nil
+    // 用量可能分散在多个事件。推算的小计不能覆盖上游明确报告的总数。
+    var cacheWriteTotalIsDerived = false
 }
 
 /// 生图响应中的单张图片结果。
@@ -279,6 +281,8 @@ public protocol APIAdapter {
     func parseModelListResponse(data: Data) throws -> [Model]
     func parseResponse(data: Data) throws -> ChatMessage
     func parseStreamingResponse(line: String) -> ChatMessagePart?
+    func parseResponse(data: Data, responseFieldMappings: ProviderResponseFieldMappings?) throws -> ChatMessage
+    func parseStreamingResponse(line: String, responseFieldMappings: ProviderResponseFieldMappings?) -> ChatMessagePart?
     func buildTranscriptionRequest(for model: RunnableModel, audioData: Data, fileName: String, mimeType: String, language: String?) -> URLRequest?
     func parseTranscriptionResponse(data: Data) throws -> String
     func buildEmbeddingRequest(for model: RunnableModel, texts: [String]) -> URLRequest?
@@ -288,6 +292,14 @@ public protocol APIAdapter {
 }
 
 public extension APIAdapter {
+    func parseResponse(data: Data, responseFieldMappings: ProviderResponseFieldMappings?) throws -> ChatMessage {
+        try parseResponse(data: data)
+    }
+
+    func parseStreamingResponse(line: String, responseFieldMappings: ProviderResponseFieldMappings?) -> ChatMessagePart? {
+        parseStreamingResponse(line: line)
+    }
+
     func buildTranscriptionRequest(for model: RunnableModel, audioData: Data, fileName: String, mimeType: String, language: String?) -> URLRequest? {
         nil
     }

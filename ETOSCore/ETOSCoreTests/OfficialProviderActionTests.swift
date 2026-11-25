@@ -70,6 +70,22 @@ struct OfficialProviderActionTests {
         #expect(result.preview.preservesLocalModelActivation)
     }
 
+    @Test("官方配方单独更新响应字段时记录变更并保留已修改的本地路径")
+    func responseFieldPolicy() {
+        let previous = Provider(name: "官方提供商", baseURL: "https://example.com/v1", apiKeys: [], apiFormat: "openai-compatible")
+        var incoming = previous
+        incoming.responseFieldMappings[.reasoningContent] = ["official.think"]
+        func merge(_ local: Provider) -> OfficialProviderMergeResult {
+            OfficialProviderThreeWayMerger.merge(local: local, previousOfficial: previous, incoming: incoming,
+                policy: conservativePolicy, trigger: .manualSync, actionID: "official-provider.test")
+        }
+        #expect(merge(previous).outcome == .updated)
+        #expect(merge(previous).provider?.responseFieldMappings == incoming.responseFieldMappings)
+        var local = previous
+        local.responseFieldMappings[.reasoningContent] = ["custom.think"]
+        #expect(merge(local).provider?.responseFieldMappings == local.responseFieldMappings)
+    }
+
     @Test("用户删除过官方提供商时自动同步保持删除，手动同步可恢复")
     func deletedProviderRespectsManualRestorePolicy() {
         let provider = Provider(

@@ -112,6 +112,7 @@ public struct Provider: Codable, Identifiable, Hashable {
     public var headerOverrides: [String: String]
     /// 提供商独立代理。为 `nil` 时回退到全局代理设置。
     public var proxyConfiguration: NetworkProxyConfiguration?
+    public var responseFieldMappings: ProviderResponseFieldMappings
 
     public init(
         id: UUID = UUID(),
@@ -125,7 +126,8 @@ public struct Provider: Codable, Identifiable, Hashable {
         proxyConfiguration: NetworkProxyConfiguration? = nil,
         multiKeyEnabled: Bool? = nil,
         apiKeyNotes: [String: String] = [:],
-        maximumKeyRetries: Int = ProviderAPIKeyRetryPolicy.defaultMaximumRetries
+        maximumKeyRetries: Int = ProviderAPIKeyRetryPolicy.defaultMaximumRetries,
+        responseFieldMappings: ProviderResponseFieldMappings = .empty
     ) {
         self.id = id
         self.name = name
@@ -139,11 +141,12 @@ public struct Provider: Codable, Identifiable, Hashable {
         self.models = models
         self.headerOverrides = headerOverrides
         self.proxyConfiguration = proxyConfiguration
+        self.responseFieldMappings = responseFieldMappings
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, baseURL, chatEndpointPath, chatCompletionsPath, apiKeys, apiFormat, models, headerOverrides, proxyConfiguration
-        case multiKeyEnabled, apiKeyNotes, maximumKeyRetries
+        case multiKeyEnabled, apiKeyNotes, maximumKeyRetries, responseFieldMappings
     }
 
     public init(from decoder: Decoder) throws {
@@ -161,6 +164,7 @@ public struct Provider: Codable, Identifiable, Hashable {
         self.maximumKeyRetries = min(10, max(0, try container.decodeIfPresent(Int.self, forKey: .maximumKeyRetries)
             ?? ProviderAPIKeyRetryPolicy.defaultMaximumRetries))
         self.apiFormat = try container.decode(String.self, forKey: .apiFormat)
+        responseFieldMappings = try container.decodeIfPresent(ProviderResponseFieldMappings.self, forKey: .responseFieldMappings) ?? .empty
         self.models = try container.decodeIfPresent([Model].self, forKey: .models) ?? []
         self.headerOverrides = try container.decodeIfPresent([String: String].self, forKey: .headerOverrides) ?? [:]
         self.proxyConfiguration = try container.decodeIfPresent(NetworkProxyConfiguration.self, forKey: .proxyConfiguration)
@@ -182,6 +186,9 @@ public struct Provider: Codable, Identifiable, Hashable {
         try container.encode(apiKeyNotes, forKey: .apiKeyNotes)
         try container.encode(maximumKeyRetries, forKey: .maximumKeyRetries)
         try container.encode(apiFormat, forKey: .apiFormat)
+        if !responseFieldMappings.isEmpty {
+            try container.encode(responseFieldMappings, forKey: .responseFieldMappings)
+        }
         try container.encode(models, forKey: .models)
         if !headerOverrides.isEmpty {
             try container.encode(headerOverrides, forKey: .headerOverrides)

@@ -252,7 +252,8 @@ public final class GuideBuiltInCompletionClient: GuideCompletionClient, @uncheck
 
         for try await line in bytes.lines {
             try Task.checkCancellation()
-            guard let part = adapter.parseStreamingResponse(line: line) else { continue }
+            // 内置向导连接固定端点，没有用户提供商草稿。
+            guard let part = adapter.parseStreamingResponse(line: line, responseFieldMappings: nil) else { continue }
             let shouldFinishStream = GuideStreamTerminationPolicy.shouldFinish(after: part.streamTermination)
             if part.streamTermination == .completed { didComplete = true }
             if case .failed(let reason) = part.streamTermination {

@@ -188,7 +188,7 @@ extension ChatService {
             )
 
             do {
-                var parsedMessage = try adapter.parseResponse(data: data)
+                var parsedMessage = try adapter.parseResponse(data: data, responseFieldMappings: provider.responseFieldMappings)
                 // 非流式返回只包含新增后缀；流式接收器已直接追加到同一占位消息。
                 if let prefix = responsePrefix {
                     parsedMessage.content = prefix.content + parsedMessage.content
@@ -268,7 +268,8 @@ extension ChatService {
                 if isCancellationError(error) { throw error }
                 if await retryHandler?(error) == true { return }
                 logger.error("解析响应失败: \(error.localizedDescription)")
-                addErrorMessage(String(
+                let detail = (error as? ProviderResponseDetailError)?.detail
+                addErrorMessage(detail ?? String(
                     format: NSLocalizedString("解析响应失败，请查看原始响应:\n%@", comment: "Response parse failed with raw response"),
                     rawResponse
                 ), sessionID: currentSessionID)
@@ -332,17 +333,7 @@ extension ChatService {
             if await retryHandler?(NetworkError.badStatusCode(code: code, responseBody: bodyData)) == true {
                 return
             }
-            let bodyString: String
-            if let bodyData, let utf8Text = String(data: bodyData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines), !utf8Text.isEmpty {
-                bodyString = utf8Text
-            } else if let bodyData, !bodyData.isEmpty {
-                bodyString = String(
-                    format: NSLocalizedString("响应体包含 %d 字节，无法以 UTF-8 解码。", comment: "Response body not UTF-8 with byte count"),
-                    bodyData.count
-                )
-            } else {
-                bodyString = NSLocalizedString("响应体为空。", comment: "Empty response body")
-            }
+            let bodyString = responseBodySnippet(from: bodyData, provider: provider)
             addErrorMessage(bodyString, sessionID: currentSessionID, httpStatusCode: code)
             emitSessionRequestStatus(.error, sessionID: currentSessionID)
             persistRequestLog(

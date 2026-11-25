@@ -499,7 +499,16 @@ extension OpenAIAdapter {
         return reasoning
     }
 
-    func parseResponsesMessage(from payload: [String: Any]) throws -> ChatMessage {
+    func parseResponsesMessage(from payload: [String: Any], responseFieldMappings: ProviderResponseFieldMappings? = nil) throws -> ChatMessage {
+        guard let mappings = responseFieldMappings, !mappings.isEmpty else { return try responsesMessage(payload) }
+        let parse = { (object: [String: Any]) in
+            try self.responsesMessage(object, count: ProviderResponsePathResolver.nativeTokenCount)
+        }
+        return try ProviderMappedResponse(payload, format: .responses, streaming: false, mappings: mappings)
+            .message(recover: parse) { try parse(payload) }
+    }
+
+    private func responsesMessage(_ payload: [String: Any], count: (Any?) -> Int? = { $0 as? Int }) throws -> ChatMessage {
         if let errorObject = payload["error"] as? [String: Any],
            let message = errorObject["message"] as? String,
            !message.isEmpty {
@@ -591,7 +600,7 @@ extension OpenAIAdapter {
             reasoningProviderSpecificFields: reasoningProviderSpecificFields,
             providerResponseMetadata: providerResponseMetadata.isEmpty ? nil : providerResponseMetadata,
             toolCalls: internalToolCalls.isEmpty ? nil : internalToolCalls,
-            tokenUsage: makeResponsesTokenUsage(from: payload["usage"])
+            tokenUsage: makeResponsesTokenUsage(from: payload["usage"], count: count)
         )
     }
 
@@ -621,7 +630,13 @@ extension OpenAIAdapter {
         return metadata.isEmpty ? nil : metadata
     }
 
-    func parseResponsesStreamingEvent(_ payload: [String: Any]) -> ChatMessagePart? {
+    func parseResponsesStreamingEvent(_ payload: [String: Any], responseFieldMappings: ProviderResponseFieldMappings? = nil) -> ChatMessagePart? {
+        guard let mappings = responseFieldMappings, !mappings.isEmpty else { return responsesPart(payload) }
+        let part = responsesPart(payload, count: ProviderResponsePathResolver.nativeTokenCount)
+        return ProviderMappedResponse(payload, format: .responses, streaming: true, mappings: mappings).overlay(part)
+    }
+
+    private func responsesPart(_ payload: [String: Any], count: (Any?) -> Int? = { $0 as? Int }) -> ChatMessagePart? {
         guard let eventType = payload["type"] as? String else { return nil }
         switch eventType {
         case "response.output_text.delta":
@@ -805,7 +820,7 @@ extension OpenAIAdapter {
                 return nil
             }
             let metadata = responsesProviderMetadata(response: response)
-            let usage = makeResponsesTokenUsage(from: response["usage"])
+            let usage = makeResponsesTokenUsage(from: response["usage"], count: count)
             if metadata == nil, usage == nil {
                 return nil
             }
@@ -815,7 +830,7 @@ extension OpenAIAdapter {
             let response = payload["response"] as? [String: Any]
             return ChatMessagePart(
                 providerResponseMetadata: responsesProviderMetadata(response: response),
-                tokenUsage: makeResponsesTokenUsage(from: response?["usage"]),
+                tokenUsage: makeResponsesTokenUsage(from: response?["usage"], count: count),
                 streamTermination: .completed
             )
 
@@ -823,7 +838,7 @@ extension OpenAIAdapter {
             let response = payload["response"] as? [String: Any]
             return ChatMessagePart(
                 providerResponseMetadata: responsesProviderMetadata(response: response),
-                tokenUsage: makeResponsesTokenUsage(from: response?["usage"]),
+                tokenUsage: makeResponsesTokenUsage(from: response?["usage"], count: count),
                 streamTermination: .failed(reason: responsesStreamingFailureReason(
                     payload: payload,
                     response: response

@@ -146,7 +146,7 @@ public actor BatchService {
                 for fileID in [job.outputFileID, job.errorFileID].compactMap({ $0 }) {
                     let request = try OpenAIBatchSupport.request(provider: provider, key: key, path: "files/\(fileID)/content")
                     let data = try await send(request, provider: provider)
-                    for result in try OpenAIBatchSupport.parseResults(data, knownIDs: ids) {
+                    for result in try OpenAIBatchSupport.parseResults(data, knownIDs: ids, provider: provider) {
                         guard results[result.id] == nil else { throw BatchError.invalidResponse }
                         results[result.id] = result
                     }

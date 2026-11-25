@@ -49,14 +49,22 @@ public final class OpenAIResponsesAdapter: APIAdapter {
     }
 
     public func parseResponse(data: Data) throws -> ChatMessage {
+        try parseResponse(data: data, responseFieldMappings: nil)
+    }
+
+    public func parseResponse(data: Data, responseFieldMappings: ProviderResponseFieldMappings?) throws -> ChatMessage {
         guard let object = try? JSONSerialization.jsonObject(with: data, options: []),
               let payload = object as? [String: Any] else {
             throw NSError(domain: "OpenAIResponsesAdapter", code: 1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("Responses API 响应不是有效的 JSON 对象", comment: "OpenAI Responses invalid JSON object error")])
         }
-        return try openAIAdapter.parseResponsesMessage(from: payload)
+        return try openAIAdapter.parseResponsesMessage(from: payload, responseFieldMappings: responseFieldMappings)
     }
 
     public func parseStreamingResponse(line: String) -> ChatMessagePart? {
+        parseStreamingResponse(line: line, responseFieldMappings: nil)
+    }
+
+    public func parseStreamingResponse(line: String, responseFieldMappings: ProviderResponseFieldMappings?) -> ChatMessagePart? {
         guard line.hasPrefix("data:") else { return nil }
 
         let dataString = String(line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines))
@@ -75,6 +83,9 @@ public final class OpenAIResponsesAdapter: APIAdapter {
             return nil
         }
 
+        if let mappings = responseFieldMappings, !mappings.isEmpty {
+            return openAIAdapter.parseResponsesStreamingEvent(payload, responseFieldMappings: mappings)
+        }
         if let eventType = payload["type"] as? String,
            eventType.hasPrefix("response.") || eventType == "error" {
             return openAIAdapter.parseResponsesStreamingEvent(payload)

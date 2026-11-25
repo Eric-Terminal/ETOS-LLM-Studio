@@ -11,20 +11,20 @@ import CryptoKit
 import os.log
 
 extension OpenAIAdapter {
-    func makeResponsesTokenUsage(from rawUsage: Any?) -> MessageTokenUsage? {
+    func makeResponsesTokenUsage(from rawUsage: Any?, count: (Any?) -> Int? = { $0 as? Int }) -> MessageTokenUsage? {
         guard let usage = rawUsage as? [String: Any] else { return nil }
-        let promptTokens = usage["input_tokens"] as? Int
-        let completionTokens = usage["output_tokens"] as? Int
-        let totalTokens = usage["total_tokens"] as? Int
+        let promptTokens = count(usage["input_tokens"])
+        let completionTokens = count(usage["output_tokens"])
+        let totalTokens = count(usage["total_tokens"])
         let reasoningTokens: Int?
         if let details = usage["output_tokens_details"] as? [String: Any] {
-            reasoningTokens = details["reasoning_tokens"] as? Int
+            reasoningTokens = count(details["reasoning_tokens"])
         } else {
             reasoningTokens = nil
         }
         let cacheReadTokens: Int?
         if let details = usage["input_tokens_details"] as? [String: Any] {
-            cacheReadTokens = details["cached_tokens"] as? Int
+            cacheReadTokens = count(details["cached_tokens"])
         } else {
             cacheReadTokens = nil
         }

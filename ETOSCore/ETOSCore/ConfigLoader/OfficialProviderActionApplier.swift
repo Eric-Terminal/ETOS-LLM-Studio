@@ -380,6 +380,12 @@ enum OfficialProviderThreeWayMerger {
             incoming: incoming.headerOverrides,
             policy: policy.headerOverrides
         )
+        local.responseFieldMappings = mergeValue(
+            local.responseFieldMappings,
+            previousOfficial?.responseFieldMappings,
+            incoming.responseFieldMappings,
+            policy.providerFields
+        )
         local.proxyConfiguration = mergeValue(
             local.proxyConfiguration,
             previousOfficial?.proxyConfiguration,
@@ -604,6 +610,7 @@ enum OfficialProviderThreeWayMerger {
             old.apiFormat != new.apiFormat ||
             old.apiKeys != new.apiKeys ||
             old.headerOverrides != new.headerOverrides ||
+            old.responseFieldMappings != new.responseFieldMappings ||
             old.proxyConfiguration != new.proxyConfiguration
     }
 }

@@ -51,7 +51,10 @@ extension ChatService {
         }
     }
 
-    func responseBodySnippet(from bodyData: Data?) -> String {
+    func responseBodySnippet(from bodyData: Data?, provider: Provider? = nil) -> String {
+        if let provider, let message = provider.responseFieldMappings.errorMessage(in: bodyData, apiFormat: provider.apiFormat) {
+            return message
+        }
         if let bodyData,
            let text = String(data: bodyData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
            !text.isEmpty {

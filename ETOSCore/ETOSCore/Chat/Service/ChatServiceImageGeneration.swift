@@ -532,7 +532,7 @@ extension ChatService {
                 errorKind: "cancelled"
             )
         } catch NetworkError.badStatusCode(let code, let bodyData) {
-            let snippet = responseBodySnippet(from: bodyData)
+            let snippet = responseBodySnippet(from: bodyData, provider: runnableModel.provider)
             logger.error("生图请求失败(HTTP \(code)): \(snippet)")
             logResponseBodySnapshot(
                 context: requestLogContext,

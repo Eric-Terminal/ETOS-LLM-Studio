@@ -97,7 +97,7 @@ enum OpenAIBatchSupport {
         return request
     }
 
-    static func parseResults(_ data: Data, knownIDs: Set<String>) throws -> [BatchResult] {
+    static func parseResults(_ data: Data, knownIDs: Set<String>, provider: Provider? = nil) throws -> [BatchResult] {
         struct Line: Decodable {
             var custom_id: String
             var response: Response?
@@ -113,13 +113,20 @@ enum OpenAIBatchSupport {
             if let response = item.response, (200...299).contains(response.status_code), let body = response.body,
                item.error == nil || item.error == .null {
                 do {
-                    let message = try OpenAIAdapter().parseResponse(data: JSONEncoder().encode(body))
+                    let message = try OpenAIAdapter().parseResponse(data: JSONEncoder().encode(body), responseFieldMappings: provider?.responseFieldMappings)
                     result.text = message.content
                     result.reasoning = message.reasoningContent
                 } catch { result.error = error.localizedDescription }
             } else {
                 let error = item.error.flatMap { $0 == .null ? nil : $0 } ?? item.response?.body
-                if case .dictionary(let fields) = error, case .string(let message) = fields["message"] {
+                if let provider, let error,
+                   let message = provider.responseFieldMappings.errorMessage(in: try JSONEncoder().encode(error), apiFormat: provider.apiFormat) {
+                    if let code = item.response?.status_code, !(200...299).contains(code) {
+                        result.error = String(format: NSLocalizedString("服务器响应错误，状态码: %d\n\n响应体:\n%@", comment: ""), code, message)
+                    } else {
+                        result.error = message
+                    }
+                } else if case .dictionary(let fields) = error, case .string(let message) = fields["message"] {
                     result.error = message
                 } else {
                     result.error = error.map { String(describing: $0.toAny()) } ?? BatchError.invalidResponse.localizedDescription

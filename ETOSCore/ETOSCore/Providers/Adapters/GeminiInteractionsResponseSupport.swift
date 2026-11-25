@@ -4,7 +4,21 @@ extension GeminiInteractionsAdapter {
     static let stepsKey = "gemini_interactions_steps"
 
     public func parseResponse(data: Data) throws -> ChatMessage {
-        let payload = try responseObject(data)
+        try parseResponse(data: data, responseFieldMappings: nil)
+    }
+
+    public func parseResponse(data: Data, responseFieldMappings: ProviderResponseFieldMappings?) throws -> ChatMessage {
+        guard let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw responseError() }
+        guard let mappings = responseFieldMappings, !mappings.isEmpty else { return try parseMessage(payload) }
+        let parse = { (object: [String: Any]) in
+            try self.parseMessage(object, count: ProviderResponsePathResolver.nativeTokenCount)
+        }
+        return try ProviderMappedResponse(payload, format: .interactions, streaming: false, mappings: mappings)
+            .message(recover: parse) { try parse(payload) }
+    }
+
+    private func parseMessage(_ payload: [String: Any], count: (Any?) -> Int? = { $0 as? Int }) throws -> ChatMessage {
+        try validateResponse(payload)
         guard let steps = payload["steps"] as? [[String: Any]] else { throw responseError() }
         var text = ""
         var thoughts = ""
@@ -24,20 +38,30 @@ extension GeminiInteractionsAdapter {
             role: .assistant, content: text, reasoningContent: thoughts.isEmpty ? nil : thoughts,
             providerResponseMetadata: [Self.stepsKey: .dictionary(stored)],
             toolCalls: calls.isEmpty ? nil : calls,
-            tokenUsage: tokenUsage(payload["usage"] as? [String: Any])
+            tokenUsage: tokenUsage(payload["usage"] as? [String: Any], count: count)
         )
     }
 
     public func parseStreamingResponse(line: String) -> ChatMessagePart? {
+        parseStreamingResponse(line: line, responseFieldMappings: nil)
+    }
+
+    public func parseStreamingResponse(line: String, responseFieldMappings: ProviderResponseFieldMappings?) -> ChatMessagePart? {
         guard line.hasPrefix("data:") else { return nil }
         let text = line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let data = text.data(using: .utf8),
               let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        guard let mappings = responseFieldMappings, !mappings.isEmpty else { return parseEvent(event) }
+        let part = parseEvent(event, count: ProviderResponsePathResolver.nativeTokenCount)
+        return ProviderMappedResponse(event, format: .interactions, streaming: true, mappings: mappings).overlay(part)
+    }
+
+    private func parseEvent(_ event: [String: Any], count: (Any?) -> Int? = { $0 as? Int }) -> ChatMessagePart? {
         if let error = event["error"] as? [String: Any] {
             return ChatMessagePart(streamTermination: .failed(reason: error["message"] as? String))
         }
         let metadata = event["metadata"] as? [String: Any]
-        let usage = tokenUsage(event["usage"] as? [String: Any] ?? metadata?["total_usage"] as? [String: Any])
+        let usage = tokenUsage(event["usage"] as? [String: Any] ?? metadata?["total_usage"] as? [String: Any], count: count)
         switch event["event_type"] as? String {
         case "step.start":
             guard let index = event["index"] as? Int, let step = event["step"] as? [String: Any] else { return nil }
@@ -67,7 +91,7 @@ extension GeminiInteractionsAdapter {
         case "interaction.completed":
             guard let interaction = event["interaction"] as? [String: Any] else { return nil }
             return ChatMessagePart(
-                tokenUsage: tokenUsage(interaction["usage"] as? [String: Any]) ?? usage,
+                tokenUsage: tokenUsage(interaction["usage"] as? [String: Any], count: count) ?? usage,
                 streamTermination: termination(interaction)
             )
         case "interaction.status_update":
@@ -103,12 +127,16 @@ extension GeminiInteractionsAdapter {
 
     func responseObject(_ data: Data) throws -> [String: Any] {
         guard let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw responseError() }
+        try validateResponse(payload)
+        return payload
+    }
+
+    private func validateResponse(_ payload: [String: Any]) throws {
         if let error = payload["error"] as? [String: Any] { throw responseError(error["message"] as? String) }
         guard case .completed = termination(payload) else {
             let errors = payload["errors"] as? [[String: Any]]
             throw responseError(errors?.first?["message"] as? String)
         }
-        return payload
     }
 
     private func termination(_ payload: [String: Any]) -> ChatMessagePart.StreamTermination {
@@ -129,14 +157,14 @@ extension GeminiInteractionsAdapter {
         ])
     }
 
-    private func tokenUsage(_ usage: [String: Any]?) -> MessageTokenUsage? {
+    private func tokenUsage(_ usage: [String: Any]?, count: (Any?) -> Int?) -> MessageTokenUsage? {
         guard let usage else { return nil }
         let result = MessageTokenUsage(
-            promptTokens: usage["total_input_tokens"] as? Int,
-            completionTokens: usage["total_output_tokens"] as? Int,
-            totalTokens: usage["total_tokens"] as? Int,
-            thinkingTokens: usage["total_thought_tokens"] as? Int,
-            cacheReadTokens: usage["total_cached_tokens"] as? Int
+            promptTokens: count(usage["total_input_tokens"]),
+            completionTokens: count(usage["total_output_tokens"]),
+            totalTokens: count(usage["total_tokens"]),
+            thinkingTokens: count(usage["total_thought_tokens"]),
+            cacheReadTokens: count(usage["total_cached_tokens"])
         )
         return result.hasData ? result : nil
     }

@@ -15,6 +15,8 @@ struct ProviderEditView: View {
     
     @State private var provider: Provider
     @StateObject private var keyEditor: ProviderAPIKeyEditorModel
+    @StateObject private var responseEditor: ProviderResponseFieldEditorModel
+    @State private var showsResponseFields = false
     @State private var showKeyManagement = false
     @State private var headerOverrideEntries: [HeaderOverrideEntry]
     @State private var useProviderProxyOverride: Bool
@@ -54,6 +56,7 @@ struct ProviderEditView: View {
     ) {
         _provider = State(initialValue: provider)
         _keyEditor = StateObject(wrappedValue: ProviderAPIKeyEditorModel(provider: provider))
+        _responseEditor = StateObject(wrappedValue: ProviderResponseFieldEditorModel(provider: provider))
         let serializedHeaders = HeaderExpressionParser.serialize(headers: provider.headerOverrides)
         let headerOverrideTexts = serializedHeaders.isEmpty ? [""] : serializedHeaders
         _headerOverrideEntries = State(initialValue: serializedHeaders.isEmpty
@@ -142,6 +145,27 @@ struct ProviderEditView: View {
                 }
             }
 
+            if !isLocalProvider {
+                Section(
+                    header: Text(NSLocalizedString("responseFields.sectionHeader", value: "Response Parsing", comment: "")),
+                    footer: Text(responseFieldsFooterText)
+                        .foregroundStyle(responseEditor.isValid ? Color.secondary : Color.red)
+                ) {
+                    Button {
+                        showsResponseFields = true
+                    } label: {
+                        HStack {
+                            Text(NSLocalizedString("responseFields.title", value: "Custom Response Fields", comment: ""))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            responseFieldsStatusView
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+            }
             Section(
                 header: Text(NSLocalizedString("代理（提供商级）", comment: "")),
                 footer: Text(providerProxyFooterText)
@@ -218,6 +242,16 @@ struct ProviderEditView: View {
         .onChange(of: isLocalProvider ? "" : provider.baseURL, initial: true) { _, address in
             addressReport = address.isEmpty ? nil : GuideURLDiagnostics.diagnose(address)
         }
+        .sheet(isPresented: $showsResponseFields) {
+            NavigationStack {
+                ProviderResponseFieldForm(editor: responseEditor, apiFormat: provider.apiFormat)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(NSLocalizedString("完成", comment: "")) { showsResponseFields = false }
+                        }
+                    }
+            }
+        }
         .sheet(isPresented: $showKeyManagement) {
             NavigationStack {
                 ProviderAPIKeyManagementForm(editor: keyEditor, providerID: provider.id)
@@ -290,7 +324,7 @@ struct ProviderEditView: View {
                 documents: [GuideDocumentReference(id: "provider-model-basics", title: "Provider and Model Basics")],
                 tools: [GuidePageTool(definition: GuideToolCatalog.updateProviderConfiguration, access: .proposeChange)]
             ),
-            isActive: isGuideContextActive && !showKeyManagement,
+            isActive: isGuideContextActive && !showKeyManagement && !showsResponseFields,
             snapshot: providerGuideSnapshot,
             buildProposal: buildProviderGuideProposal,
             execute: executeProviderGuideProposal
@@ -317,6 +351,7 @@ struct ProviderEditView: View {
         var updated = provider
         updated.chatEndpointPath = Provider.normalizedChatEndpointPath(updated.chatEndpointPath)
         keyEditor.apply(to: &updated)
+        responseEditor.apply(to: &updated)
         updated.headerOverrides = headerOverrides
         updated.proxyConfiguration = useProviderProxyOverride ? normalizedProxyConfiguration(providerProxyConfiguration) : nil
         ChatService.shared.saveProviderFromManagement(updated)
@@ -329,6 +364,11 @@ struct ProviderEditView: View {
 
     private func providerGuideSnapshot() async -> GuidePageSnapshot {
         GuidePageSnapshot(fields: [
+            "response_field_mappings": GuideSnapshotField(
+                label: NSLocalizedString("responseFields.title", value: "Custom Response Fields", comment: ""),
+                value: .int(responseEditor.configuredCount),
+                access: .readOnly
+            ),
             "name": GuideSnapshotField(
                 label: NSLocalizedString("提供商名称", comment: "提供商向导快照字段"),
                 value: .string(provider.name)
@@ -476,6 +516,7 @@ struct ProviderEditView: View {
     private var hasUnsavedChanges: Bool {
         provider != savedProvider ||
         keyEditor.hasUnsavedChanges ||
+        responseEditor.hasUnsavedChanges ||
         headerOverrideEntries.map(\.text) != savedHeaderOverrideTexts ||
         useProviderProxyOverride != savedUseProviderProxyOverride ||
         providerProxyConfiguration != savedProviderProxyConfiguration
@@ -524,6 +565,44 @@ struct ProviderEditView: View {
         return NSLocalizedString("可用逗号分隔多个 Key，或开启多 Key 模式逐条添加并填写备注。", comment: "")
     }
 
+    @ViewBuilder
+    private var responseFieldsStatusView: some View {
+        if !responseEditor.isValid {
+            Label(
+                NSLocalizedString("responseFields.status.invalid", value: "Invalid path", comment: ""),
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.subheadline)
+            .foregroundStyle(.red)
+        } else if responseEditor.configuredCount > 0 {
+            Text(
+                String(
+                    format: NSLocalizedString("responseFields.status.configured", value: "%d customized", comment: ""),
+                    responseEditor.configuredCount
+                )
+            )
+            .foregroundStyle(.secondary)
+        } else {
+            Text(NSLocalizedString("responseFields.status.default", value: "Default", comment: ""))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var responseFieldsFooterText: String {
+        if !responseEditor.isValid {
+            return NSLocalizedString(
+                "responseFields.entryInvalidFooter",
+                value: "Custom response fields contain an empty or invalid JSON path. Open to fix or clear before saving.",
+                comment: ""
+            )
+        }
+        return NSLocalizedString(
+            "responseFields.entryFooter",
+            value: "Map custom JSON paths for reply text, reasoning, token usage, or error messages when a provider uses non-standard keys.",
+            comment: ""
+        )
+    }
+
     private var numberFormatter: NumberFormatter {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
@@ -561,6 +640,7 @@ struct ProviderEditView: View {
         provider.name.isEmpty ||
         provider.baseURL.isEmpty ||
         (!isLocalProvider && !keyEditor.isValid) ||
+        !responseEditor.isValid ||
         providerProxyValidationError != nil ||
         headerOverrideEntries.contains { $0.error != nil }
     }

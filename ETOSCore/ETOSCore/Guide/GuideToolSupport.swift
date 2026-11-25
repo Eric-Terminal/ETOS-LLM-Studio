@@ -9,6 +9,18 @@
 import Foundation
 
 public enum GuideToolCatalog {
+    public static let updateProviderResponseFieldMappings = InternalToolDefinition(
+        name: "propose_provider_response_fields",
+        description: NSLocalizedString(
+            "responseFields.tool",
+            value: "Propose ordered JSON paths for the provider draft. An empty array clears the field. Omitted fields keep their current paths.",
+            comment: ""
+        ),
+        parameters: objectSchema(properties: Dictionary(uniqueKeysWithValues: ProviderResponseFieldKind.allCases.map {
+            ($0.rawValue, JSONValue.dictionary(["type": .string("array"), "items": .dictionary(["type": .string("string")])]))
+        }))
+    )
+
     public static let suggestSettingsNavigation: InternalToolDefinition = {
         let choices = GuideNavigationDestination.allCases.filter { $0.isAvailable(on: GuidePromptBuilder.platformName) }
         let meanings = choices.map { "\($0.rawValue) = \($0.menu.english)" }.joined(separator: ", ")

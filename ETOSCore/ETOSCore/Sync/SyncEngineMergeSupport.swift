@@ -219,6 +219,7 @@ extension SyncEngine {
         hasher.combine(canonicalAPIFormat)
         hasher.combine(provider.multiKeyEnabled)
         hasher.combine(provider.maximumKeyRetries)
+        if !provider.responseFieldMappings.isEmpty { hasher.combine(provider.responseFieldMappings) }
         for (key, note) in provider.apiKeyNotes.sorted(by: { $0.key < $1.key }) {
             hasher.combine(key)
             hasher.combine(note)

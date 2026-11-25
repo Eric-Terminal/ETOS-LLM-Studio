@@ -463,6 +463,17 @@ public class AnthropicAdapter: APIAdapter {
     }
     
     public func parseResponse(data: Data) throws -> ChatMessage {
+        try parseResponse(data: data, responseFieldMappings: nil)
+    }
+
+    public func parseResponse(data: Data, responseFieldMappings: ProviderResponseFieldMappings?) throws -> ChatMessage {
+        guard let mappings = responseFieldMappings, !mappings.isEmpty,
+              let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return try parseMessage(data) }
+        return try ProviderMappedResponse(payload, format: .anthropic, streaming: false, mappings: mappings)
+            .message(data: data, parse: parseMessage)
+    }
+
+    private func parseMessage(_ data: Data) throws -> ChatMessage {
         let apiResponse = try JSONDecoder().decode(AnthropicResponse.self, from: data)
         
         if let error = apiResponse.error {
@@ -543,6 +554,10 @@ public class AnthropicAdapter: APIAdapter {
     }
     
     public func parseStreamingResponse(line: String) -> ChatMessagePart? {
+        parseStreamingResponse(line: line, responseFieldMappings: nil)
+    }
+
+    public func parseStreamingResponse(line: String, responseFieldMappings: ProviderResponseFieldMappings?) -> ChatMessagePart? {
         guard line.hasPrefix("data:") else { return nil }
         
         let dataString = String(line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines))
@@ -551,6 +566,14 @@ public class AnthropicAdapter: APIAdapter {
             return nil
         }
         
+        let part = parseEvent(data, dataString: dataString)
+        guard let mappings = responseFieldMappings, !mappings.isEmpty,
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return part }
+        return ProviderMappedResponse(payload, format: .anthropic, streaming: true, mappings: mappings)
+            .streamingPart(part) { parseEvent($0, dataString: dataString) }
+    }
+
+    private func parseEvent(_ data: Data, dataString: String) -> ChatMessagePart? {
         do {
             let event = try JSONDecoder().decode(AnthropicStreamEvent.self, from: data)
             
@@ -661,8 +684,7 @@ public class AnthropicAdapter: APIAdapter {
         let fiveMinuteTokens = usage.cache_creation?.ephemeral_5m_input_tokens
         let oneHourTokens = usage.cache_creation?.ephemeral_1h_input_tokens
         let cacheWriteTokens = usage.cache_creation_input_tokens
-            ?? ((fiveMinuteTokens != nil || oneHourTokens != nil)
-                ? (fiveMinuteTokens ?? 0) + (oneHourTokens ?? 0) : nil)
+            ?? MessageTokenUsage.cacheWriteTotal(fiveMinutes: fiveMinuteTokens, oneHour: oneHourTokens)
         return MessageTokenUsage(
             promptTokens: usage.input_tokens,
             completionTokens: usage.output_tokens,

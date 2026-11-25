@@ -66,9 +66,10 @@ extension ChatService {
         var parsedEvents = 0
         var termination: ChatMessagePart.StreamTermination?
 
+        var parser = ProviderResponseStreamParser(adapter: adapter, provider: provider)
         for try await line in bytes.lines {
             try Task.checkCancellation()
-            guard let part = adapter.parseStreamingResponse(line: line) else { continue }
+            guard let part = parser.parse(line) else { continue }
             let shouldFinishStream = GuideStreamTerminationPolicy.shouldFinish(after: part.streamTermination)
             if part.content != nil || part.reasoningContent != nil || part.toolCallDeltas != nil || part.tokenUsage != nil {
                 parsedEvents += 1

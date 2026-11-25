@@ -460,7 +460,7 @@ extension ChatService {
             let data = try await fetchData(for: request, provider: targetModel.provider)
             let responseMessage: ChatMessage
             do {
-                responseMessage = try adapter.parseResponse(data: data)
+                responseMessage = try adapter.parseResponse(data: data, responseFieldMappings: targetModel.provider.responseFieldMappings)
             } catch {
                 didPersistTerminalStatus = true
                 persistRequestLog(

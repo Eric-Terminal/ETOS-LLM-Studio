@@ -61,6 +61,7 @@ extension ConfigLoader {
                 apiFormat: provider.apiFormat,
                 multiKeyEnabled: provider.multiKeyEnabled,
                 maximumKeyRetries: provider.maximumKeyRetries,
+                responseFieldMappingsJSON: provider.responseFieldMappings.isEmpty ? nil : encodeJSON(provider.responseFieldMappings.normalized),
                 proxyIsEnabled: proxy.map { $0.isEnabled ? 1 : 0 },
                 proxyType: proxy?.type.rawValue,
                 proxyHost: proxy?.host,
@@ -301,7 +302,8 @@ extension ConfigLoader {
                     proxyConfiguration: proxyConfiguration,
                     multiKeyEnabled: row.multiKeyEnabled,
                     apiKeyNotes: apiKeyNotes,
-                    maximumKeyRetries: row.maximumKeyRetries
+                    maximumKeyRetries: row.maximumKeyRetries,
+                    responseFieldMappings: decodeJSON(row.responseFieldMappingsJSON, as: ProviderResponseFieldMappings.self) ?? .empty
                 )
             )
         }

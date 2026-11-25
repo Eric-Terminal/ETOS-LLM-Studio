@@ -91,6 +91,10 @@ extension SyncEngine {
         }
 
         let mergedHeaders = mergeStringDictionaryConservatively(merged.headerOverrides, incoming.headerOverrides)
+        for kind in ProviderResponseFieldKind.allCases where !incoming.responseFieldMappings[kind].isEmpty {
+            merged.responseFieldMappings[kind] += incoming.responseFieldMappings[kind]
+        }
+        if merged.responseFieldMappings != local.responseFieldMappings { changed = true }
         if mergedHeaders != merged.headerOverrides {
             merged.headerOverrides = mergedHeaders
             changed = true
@@ -390,6 +394,13 @@ extension SyncEngine {
 
         guard let mergedHeaders = mergeStringDictionary(local.headerOverrides, incoming.headerOverrides) else {
             return .conflict
+        }
+        for kind in ProviderResponseFieldKind.allCases {
+            let paths = incoming.responseFieldMappings[kind]
+            guard !paths.isEmpty, paths != local.responseFieldMappings[kind] else { continue }
+            guard local.responseFieldMappings[kind].isEmpty else { return .conflict }
+            merged.responseFieldMappings[kind] = paths
+            changed = true
         }
         if mergedHeaders != local.headerOverrides {
             merged.headerOverrides = mergedHeaders

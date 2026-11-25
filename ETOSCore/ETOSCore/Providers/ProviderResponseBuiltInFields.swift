@@ -1,0 +1,50 @@
+import Foundation
+
+extension ProviderResponseFieldMappings {
+    /// 路径相对于当前事件或其协议局部对象。传输层的 [DONE] 不是 JSON 路径。
+    public static func builtInPaths(for kind: ProviderResponseFieldKind, apiFormat: String) -> [String] {
+        switch (apiFormat, kind) {
+        case ("openai-compatible", .content): ["content", "content.text", "content.refusal"]
+        case ("openai-compatible", .reasoningContent): ["reasoning_content", "reasoning"]
+        case ("openai-compatible", .promptTokens): ["prompt_tokens"]
+        case ("openai-compatible", .uncachedInputTokens): ["prompt_cache_miss_tokens"]
+        case ("openai-compatible", .completionTokens): ["completion_tokens"]
+        case ("openai-compatible", .thinkingTokens): ["completion_tokens_details.reasoning_tokens"]
+        case ("openai-compatible", .cacheReadTokens): ["prompt_tokens_details.cached_tokens", "prompt_cache_hit_tokens"]
+        case ("openai-compatible", .finishReason): ["finish_reason"]
+        case ("openai-responses", .content): ["content.text", "content.refusal", "delta"]
+        case ("openai-responses", .reasoningContent): ["content.text", "summary.text", "delta"]
+        case ("openai-responses", .promptTokens), ("anthropic", .promptTokens), ("anthropic", .uncachedInputTokens): ["input_tokens"]
+        case ("openai-responses", .completionTokens), ("anthropic", .completionTokens): ["output_tokens"]
+        case ("openai-responses", .thinkingTokens): ["output_tokens_details.reasoning_tokens"]
+        case ("openai-responses", .cacheReadTokens): ["input_tokens_details.cached_tokens"]
+        case ("openai-responses", .finishReason): ["type"]
+        case ("openai-responses", .errorMessage): ["response.error.message", "error.message", "message", "response.incomplete_details.reason"]
+        case ("anthropic", .content): ["text", "delta.text"]
+        case ("anthropic", .reasoningContent): ["thinking", "text", "delta.thinking"]
+        case ("anthropic", .cacheReadTokens): ["cache_read_input_tokens"]
+        case ("anthropic", .cacheWriteTokens): ["cache_creation_input_tokens"]
+        case ("anthropic", .cacheWriteFiveMinuteTokens): ["cache_creation.ephemeral_5m_input_tokens"]
+        case ("anthropic", .cacheWriteOneHourTokens): ["cache_creation.ephemeral_1h_input_tokens"]
+        case ("anthropic", .finishReason): ["delta.stop_reason", "type"]
+        case ("gemini", .content), ("gemini", .reasoningContent): ["parts.text"]
+        case ("gemini", .promptTokens): ["promptTokenCount"]
+        case ("gemini", .completionTokens): ["candidatesTokenCount"]
+        case ("gemini", .thinkingTokens): ["thoughtsTokenCount"]
+        case ("gemini", .totalTokens): ["totalTokenCount"]
+        case ("gemini", .cacheReadTokens): ["cachedContentTokenCount"]
+        case ("gemini", .finishReason): ["finishReason"]
+        case ("gemini-interactions", .content): ["content.text", "delta.text"]
+        case ("gemini-interactions", .reasoningContent): ["summary.text", "delta.content.text"]
+        case ("gemini-interactions", .promptTokens): ["total_input_tokens"]
+        case ("gemini-interactions", .completionTokens): ["total_output_tokens"]
+        case ("gemini-interactions", .thinkingTokens): ["total_thought_tokens"]
+        case ("gemini-interactions", .cacheReadTokens): ["total_cached_tokens"]
+        case ("gemini-interactions", .finishReason): ["interaction.status", "status"]
+        case ("gemini-interactions", .errorMessage): ["error.message", "errors.0.message", "interaction.errors.0.message"]
+        case ("openai-compatible", .totalTokens), ("openai-responses", .totalTokens), ("gemini-interactions", .totalTokens): ["total_tokens"]
+        case ("openai-compatible", .errorMessage), ("anthropic", .errorMessage), ("gemini", .errorMessage): ["error.message"]
+        default: []
+        }
+    }
+}

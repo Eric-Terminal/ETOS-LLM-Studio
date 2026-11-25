@@ -345,6 +345,17 @@ extension GeminiAdapter {
     }
     
     public func parseResponse(data: Data) throws -> ChatMessage {
+        try parseResponse(data: data, responseFieldMappings: nil)
+    }
+
+    public func parseResponse(data: Data, responseFieldMappings: ProviderResponseFieldMappings?) throws -> ChatMessage {
+        guard let mappings = responseFieldMappings, !mappings.isEmpty,
+              let payload = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return try parseMessage(data) }
+        return try ProviderMappedResponse(payload, format: .gemini, streaming: false, mappings: mappings)
+            .message(data: data, parse: parseMessage)
+    }
+
+    private func parseMessage(_ data: Data) throws -> ChatMessage {
         let apiResponse = try JSONDecoder().decode(GeminiResponse.self, from: data)
         
         // 检查错误
@@ -412,6 +423,10 @@ extension GeminiAdapter {
     }
     
     public func parseStreamingResponse(line: String) -> ChatMessagePart? {
+        parseStreamingResponse(line: line, responseFieldMappings: nil)
+    }
+
+    public func parseStreamingResponse(line: String, responseFieldMappings: ProviderResponseFieldMappings?) -> ChatMessagePart? {
         guard line.hasPrefix("data:") else { return nil }
         
         let dataString = String(line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines))
@@ -420,6 +435,14 @@ extension GeminiAdapter {
             return nil
         }
         
+        let part = parseChunk(data, dataString: dataString)
+        guard let mappings = responseFieldMappings, !mappings.isEmpty,
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return part }
+        return ProviderMappedResponse(payload, format: .gemini, streaming: true, mappings: mappings)
+            .streamingPart(part) { parseChunk($0, dataString: dataString) }
+    }
+
+    private func parseChunk(_ data: Data, dataString: String) -> ChatMessagePart? {
         do {
             let chunk = try JSONDecoder().decode(GeminiResponse.self, from: data)
             if let error = chunk.error {

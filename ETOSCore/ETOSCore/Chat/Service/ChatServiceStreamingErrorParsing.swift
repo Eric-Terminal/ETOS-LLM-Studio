@@ -9,6 +9,10 @@
 import Foundation
 
 extension ChatService {
+    func unparsedErrorDescription(_ body: String, provider: Provider) -> String {
+        provider.responseFieldMappings.errorMessage(in: Data(body.utf8), apiFormat: provider.apiFormat) ?? body
+    }
+
     func updateTrailingUnparsedStreamingResponse(
         with line: String,
         body: inout String,

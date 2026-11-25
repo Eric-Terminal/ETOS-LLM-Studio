@@ -430,12 +430,27 @@ extension OpenAIAdapter {
     }
 
     public func parseResponse(data: Data) throws -> ChatMessage {
-        if let object = try? JSONSerialization.jsonObject(with: data, options: []),
-           let payload = object as? [String: Any],
-           payload["output"] != nil || (payload["object"] as? String) == "response" {
-            return try parseResponsesMessage(from: payload)
-        }
+        try parseResponse(data: data, responseFieldMappings: nil)
+    }
 
+    public func parseResponse(data: Data, responseFieldMappings: ProviderResponseFieldMappings?) throws -> ChatMessage {
+        if let object = try? JSONSerialization.jsonObject(with: data, options: []),
+           let payload = object as? [String: Any] {
+            let isResponsesOutput = responseFieldMappings?.isEmpty == false
+                ? payload["choices"] == nil && payload["output"] is [[String: Any]]
+                : payload["output"] != nil
+            if isResponsesOutput || (payload["object"] as? String) == "response" {
+                return try parseResponsesMessage(from: payload, responseFieldMappings: responseFieldMappings)
+            }
+            if let mappings = responseFieldMappings, !mappings.isEmpty {
+                return try ProviderMappedResponse(payload, format: .chat, streaming: false, mappings: mappings)
+                    .message(data: data, parse: parseChatMessage)
+            }
+        }
+        return try parseChatMessage(data)
+    }
+
+    private func parseChatMessage(_ data: Data) throws -> ChatMessage {
         let apiResponse = try JSONDecoder().decode(OpenAIResponse.self, from: data)
         
         guard let message = apiResponse.choices.first?.message else {
@@ -476,6 +491,10 @@ extension OpenAIAdapter {
     }
 
     public func parseStreamingResponse(line: String) -> ChatMessagePart? {
+        parseStreamingResponse(line: line, responseFieldMappings: nil)
+    }
+
+    public func parseStreamingResponse(line: String, responseFieldMappings: ProviderResponseFieldMappings?) -> ChatMessagePart? {
         guard line.hasPrefix("data:") else { return nil }
         
         let dataString = String(line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines))
@@ -493,7 +512,12 @@ extension OpenAIAdapter {
            let payload = object as? [String: Any] {
             if let eventType = payload["type"] as? String,
                eventType.hasPrefix("response.") || eventType == "error" {
-                return parseResponsesStreamingEvent(payload)
+                return parseResponsesStreamingEvent(payload, responseFieldMappings: responseFieldMappings)
+            }
+            if let mappings = responseFieldMappings, !mappings.isEmpty {
+                let mapped = ProviderMappedResponse(payload, format: .chat, streaming: true, mappings: mappings)
+                let native = payload["choices"] == nil ? nil : parseChatChunk(data: data, dataString: dataString)
+                return mapped.streamingPart(native) { parseChatChunk(data: $0, dataString: dataString) }
             }
             if let error = payload["error"] as? [String: Any] {
                 return ChatMessagePart(
@@ -502,6 +526,10 @@ extension OpenAIAdapter {
             }
         }
         
+        return parseChatChunk(data: data, dataString: dataString)
+    }
+
+    private func parseChatChunk(data: Data, dataString: String) -> ChatMessagePart? {
         do {
             let chunk = try JSONDecoder().decode(OpenAIResponse.self, from: data)
             let tokenUsage = makeTokenUsage(from: chunk.usage)
