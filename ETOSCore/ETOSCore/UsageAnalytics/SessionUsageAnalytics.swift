@@ -14,6 +14,8 @@ struct SessionUsageAnalyticsSummary: Equatable, Sendable {
     var cacheReadTokens = 0
     var cacheWriteTokens = 0
     var totalTokens = 0
+    var nonCachedTokens = 0
+    var cacheableInputTokens = 0
     var estimatedCost: Double = 0
 
     /// 只统计真实请求事件，避免分支复制、删除消息或切换回答版本改变已经产生的用量。
@@ -34,15 +36,20 @@ struct SessionUsageAnalyticsSummary: Equatable, Sendable {
             }
             if let usage = event.tokenUsage {
                 summary.usageReportedRequestCount += 1
-                let input = max(0, usage.promptTokens ?? 0)
-                let output = max(0, usage.completionTokens ?? 0)
-                summary.inputTokens += input
-                summary.outputTokens += output
-                summary.thinkingTokens += max(0, usage.thinkingTokens ?? 0)
-                summary.cacheReadTokens += max(0, usage.cacheReadTokens ?? 0)
-                summary.cacheWriteTokens += max(0, usage.cacheWriteTokens ?? 0)
-                // 思考与缓存明细可能已包含在输入/输出中，不能再次叠加到总量。
-                summary.totalTokens += max(usage.totalTokens ?? 0, input + output)
+                let breakdown = UsageAnalyticsTokenBreakdown.resolve(
+                    for: usage, providerName: event.providerName, modelID: event.modelID
+                )
+                summary.inputTokens += breakdown.inputTokens
+                summary.outputTokens += breakdown.outputTokens
+                summary.thinkingTokens += breakdown.thinkingTokens
+                summary.cacheReadTokens += breakdown.cacheReadTokens
+                summary.cacheWriteTokens += breakdown.cacheWriteTokens
+                summary.totalTokens += breakdown.totalTokens
+                summary.nonCachedTokens += breakdown.nonCachedTokens
+                if usage.promptTokens != nil || usage.uncachedInputTokens != nil
+                    || usage.cacheWriteTokens != nil || usage.cacheReadTokens != nil {
+                    summary.cacheableInputTokens += breakdown.inputTokens + breakdown.cacheWriteTokens + breakdown.cacheReadTokens
+                }
             }
             let reference = MessageModelReference(
                 providerID: event.providerID, providerName: event.providerName,
@@ -72,6 +79,7 @@ struct SessionUsageAnalyticsSummary: Equatable, Sendable {
             "input_tokens": .int(inputTokens), "output_tokens": .int(outputTokens),
             "thinking_tokens": .int(thinkingTokens), "cache_read_tokens": .int(cacheReadTokens),
             "cache_write_tokens": .int(cacheWriteTokens), "total_tokens": .int(totalTokens),
+            "non_cached_tokens": .int(nonCachedTokens),
             "estimated_cost": pricedRequestCount > 0 ? .double(estimatedCost) : .null,
             "uses_current_pricing": .bool(true)
         ])

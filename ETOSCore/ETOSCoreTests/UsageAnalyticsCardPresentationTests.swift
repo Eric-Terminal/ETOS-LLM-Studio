@@ -44,14 +44,56 @@ struct UsageAnalyticsCardPresentationTests {
             cacheReadTokens: 1_200,
             totalTokens: 500
         )
-        #expect(UsageAnalyticsTokenBreakdown.nonCachedTokens(for: claudeSeparateStyle) == 500)
+        #expect(UsageAnalyticsTokenBreakdown.resolvedTotalTokens(for: claudeSeparateStyle) == 1_800)
+        #expect(UsageAnalyticsTokenBreakdown.nonCachedTokens(for: claudeSeparateStyle) == 600)
+
+        let explicitUncached = RequestLogTokenTotals(sentTokens: 300, cacheWriteTokens: 50, cacheReadTokens: 100, uncachedInputTokens: 300)
+        #expect(UsageAnalyticsCacheMetrics.hitRate(for: explicitUncached) == 100.0 / 450.0)
+    }
+
+    @Test("121.7M 卡片的每个色段与图例均按独立缓存净额占总量的比例展示")
+    func referenceCardTotalsMatchLegendAndBar() {
+        let totals = RequestLogTokenTotals(
+            sentTokens: 26_900_000, receivedTokens: 560_000,
+            cacheWriteTokens: 330_100, cacheReadTokens: 93_909_900
+        )
+        let breakdown = UsageAnalyticsTokenBreakdown.resolve(for: totals, providerName: "Anthropic")
+        let hero = UsageCompactFormatter.makeHeroPresentation(
+            tokenTotals: totals, tokenBreakdown: breakdown, costText: nil, cacheHitRate: nil,
+            dailyAverageTokens: nil, activeDayCount: nil, totalDayCount: nil, requestCount: 1
+        )
+        #expect(hero.compactTotalText == "121.7M")
+        #expect(hero.totalTokens == 121_700_000)
+        #expect(hero.nonCachedTokens == 27_790_100)
+        #expect(hero.legendItems.map(\.tokens) == [26_900_000, 330_100, 93_909_900, 560_000])
+        #expect(hero.legendItems.reduce(0) { $0 + $1.tokens } == hero.totalTokens)
+        #expect(hero.proportionSegments == hero.legendItems)
+        for segment in hero.proportionSegments {
+            #expect(segment.proportion == Double(segment.tokens) / Double(hero.totalTokens))
+        }
+    }
+
+    @Test("DeepSeek 看板从输入扣除缓存读取并从输出扣除思考")
+    func deepSeekDashboardUsesNetSegments() {
+        let card = UsageCompactFormatter.makeDashboardCardSnapshot(
+            scope: .day, selectedDayKey: "2026-11-22", todayDayKey: "2026-11-22", selectedDayShortTitle: "",
+            detail: .init(tokenTotals: .init(
+                sentTokens: 100_000, receivedTokens: 1_000, thinkingTokens: 400, cacheReadTokens: 80_000, totalTokens: 101_000
+            ))
+        )
+        let hero = card.hero
+        #expect(hero.legendItems.map(\.category) == [.input, .cacheWrite, .cacheRead, .output, .thinking])
+        #expect(hero.legendItems.map(\.tokens) == [20_000, 0, 80_000, 600, 400])
+        #expect(hero.proportionSegments.map(\.tokens) == [20_000, 80_000, 600, 400])
+        #expect(hero.legendItems.reduce(0) { $0 + $1.tokens } == hero.totalTokens)
+        #expect(hero.totalTokens == 101_000)
+        #expect(hero.nonCachedTokens == 21_000)
     }
 
     @Test("Hero 卡片在无思考 Token 时保持 2x2 四项图例，有思考时自动纳入")
     func heroLegendAdaptsToThinkingTokens() {
         let standard = UsageCompactFormatter.makeHeroPresentation(
             tokenTotals: .init(sentTokens: 1_000, receivedTokens: 200, cacheWriteTokens: 50, cacheReadTokens: 800, totalTokens: 1_200),
-            nonCachedTokens: 400,
             costText: "0.25",
             cacheHitRate: 0.75,
             dailyAverageTokens: 1_200,
@@ -66,7 +108,6 @@ struct UsageAnalyticsCardPresentationTests {
 
         let withThinking = UsageCompactFormatter.makeHeroPresentation(
             tokenTotals: .init(sentTokens: 1_000, receivedTokens: 200, thinkingTokens: 350, totalTokens: 1_200),
-            nonCachedTokens: 1_200,
             costText: nil,
             cacheHitRate: nil,
             dailyAverageTokens: nil,
@@ -77,6 +118,7 @@ struct UsageAnalyticsCardPresentationTests {
         )
         #expect(withThinking.legendItems.count == 5)
         #expect(withThinking.legendItems.last?.category == .thinking)
+        #expect(withThinking.totalTokens == 1_550)
     }
 
     @Test("长期跨度柱状图自动分桶聚合至最多 28 根柱子")

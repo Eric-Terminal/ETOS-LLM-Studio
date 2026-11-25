@@ -25,11 +25,13 @@ struct SessionUsageAnalyticsTests {
         #expect(summary.cancelledCount == 1)
         #expect(summary.usageReportedRequestCount == 3)
         #expect(summary.totalTokens == 420)
-        #expect(summary.inputTokens == 300)
-        #expect(summary.outputTokens == 120)
+        #expect(summary.inputTokens == 225)
+        #expect(summary.outputTokens == 90)
         #expect(summary.thinkingTokens == 30)
         #expect(summary.cacheReadTokens == 60)
         #expect(summary.cacheWriteTokens == 15)
+        #expect(summary.nonCachedTokens == 360)
+        #expect(summary.cacheableInputTokens == 300)
         #expect(summary.pricedRequestCount == 0)
     }
 
@@ -41,7 +43,49 @@ struct SessionUsageAnalyticsTests {
             event(sessionID: sessionID, usage: .init(promptTokens: nil, completionTokens: nil, totalTokens: 50))
         ], providers: [])
         #expect(summary.totalTokens == 175)
+        #expect(summary.nonCachedTokens == 175)
+        #expect(summary.cacheableInputTokens == 100)
+        let hero = SessionUsageAnalyticsPresentation(summary).heroCard
+        #expect(hero.proportionSegments.map(\.tokens) == [100, 25])
+        #expect(hero.proportionSegments.first?.proportion == 100.0 / 175.0)
         #expect(summary.usageReportedRequestCount == 2)
+    }
+
+    @Test("DeepSeek 会话中已命中的输入和已包含的思考各计一次")
+    func deepSeekSessionSplitsIncludedCacheAndThinking() {
+        let sessionID = UUID()
+        let summary = SessionUsageAnalyticsSummary.aggregate(sessionID: sessionID, events: [
+            event(sessionID: sessionID, modelID: "deepseek-reasoner", usage: .init(
+                promptTokens: 100_000, completionTokens: 1_000, totalTokens: 101_000,
+                thinkingTokens: 400, cacheReadTokens: 80_000
+            ))
+        ], providers: [])
+        let hero = SessionUsageAnalyticsPresentation(summary, locale: Locale(identifier: "en_US")).heroCard
+        #expect(hero.legendItems.map(\.tokens) == [20_000, 0, 80_000, 600, 400])
+        #expect(hero.totalTokens == 101_000)
+        #expect(hero.nonCachedTokens == 21_000)
+        #expect(hero.cacheHitRateText == "80.0%")
+        #expect(summary.cacheableInputTokens == 100_000)
+        #expect(summary.nonCachedTokens == hero.nonCachedTokens)
+    }
+
+    @Test("Gemini 独立报告的思考与正文都计入会话总量")
+    func geminiSessionPreservesSeparateThinking() {
+        let sessionID = UUID()
+        let summary = SessionUsageAnalyticsSummary.aggregate(sessionID: sessionID, events: [
+            event(sessionID: sessionID, modelID: "gemini", usage: .init(
+                promptTokens: 100, completionTokens: 60, totalTokens: 180, thinkingTokens: 20, cacheReadTokens: 40
+            )),
+            event(sessionID: sessionID, modelID: "gemini", usage: .init(
+                promptTokens: 50, completionTokens: 10, totalTokens: nil, thinkingTokens: 30
+            ))
+        ], providers: [])
+        #expect(summary.inputTokens == 110)
+        #expect(summary.cacheReadTokens == 40)
+        #expect(summary.outputTokens == 70)
+        #expect(summary.thinkingTokens == 50)
+        #expect(summary.totalTokens == 270)
+        #expect(summary.nonCachedTokens == 230)
     }
 
     @Test("按次计费无需 Token，显式零价与未配置价格分开呈现")
@@ -113,7 +157,11 @@ struct SessionUsageAnalyticsTests {
             ))
         ], providers: [provider])
         #expect(abs(summary.estimatedCost - 0.015384) < 0.000001)
-        #expect(summary.totalTokens == 2_551)
+        #expect(summary.totalTokens == 4_599)
+        #expect(summary.nonCachedTokens == 2_799)
+        #expect(summary.cacheableInputTokens == 4_096)
+        let hero = SessionUsageAnalyticsPresentation(summary, locale: Locale(identifier: "en_US")).heroCard
+        #expect(hero.cacheHitRateText == "43.9%")
     }
 
     private func provider(pricing: ModelPricing) -> Provider {

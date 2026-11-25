@@ -179,24 +179,18 @@ public struct UsageAnalyticsRankItem: Identifiable, Hashable, Sendable {
         errorCount: Int,
         tokenTotals: RequestLogTokenTotals? = nil,
         cacheHitRate: Double? = nil,
-        tokenShare: Double = 0
+        tokenShare: Double = 0,
+        tokenBreakdown: UsageTokenDisjointBreakdown? = nil
     ) {
-        let resolvedTokenTotals = tokenTotals ?? RequestLogTokenTotals(totalTokens: totalTokens)
-        let nonCacheTotalTokens = resolvedTokenTotals.sentTokens + resolvedTokenTotals.receivedTokens
-        let hasCacheTokens = resolvedTokenTotals.cacheWriteTokens > 0 || resolvedTokenTotals.cacheReadTokens > 0
-        let inferredTotalTokens: Int
-        if hasCacheTokens && nonCacheTotalTokens > 0 {
-            inferredTotalTokens = nonCacheTotalTokens
-        } else {
-            inferredTotalTokens = max(resolvedTokenTotals.totalTokens, nonCacheTotalTokens)
-        }
+        var resolvedTokenTotals = tokenTotals ?? RequestLogTokenTotals(totalTokens: totalTokens)
+        let breakdown = tokenBreakdown ?? UsageAnalyticsTokenBreakdown.resolve(for: resolvedTokenTotals)
         self.id = id
         self.title = title
         self.subtitle = subtitle
         self.requestCount = requestCount
-        self.totalTokens = hasCacheTokens && nonCacheTotalTokens > 0
-            ? inferredTotalTokens
-            : max(resolvedTokenTotals.totalTokens, totalTokens, inferredTotalTokens)
+        self.totalTokens = breakdown.cacheReadTokens > 0 || breakdown.cacheWriteTokens > 0
+            ? breakdown.totalTokens : max(totalTokens, breakdown.totalTokens)
+        resolvedTokenTotals.totalTokens = self.totalTokens
         self.costSummary = costSummary
         self.errorCount = errorCount
         self.tokenTotals = resolvedTokenTotals
@@ -242,6 +236,7 @@ public enum UsageAnalyticsCacheMetrics {
     }
 
     private static func usesSeparateCacheTokens(totals: RequestLogTokenTotals, providerName: String, modelID: String) -> Bool {
+        if let uncached = totals.uncachedInputTokens, totals.sentTokens == uncached { return true }
         let provider = providerName.lowercased()
         let model = modelID.lowercased()
         if provider.contains("anthropic") || model.contains("claude") {
@@ -259,6 +254,7 @@ public struct UsageAnalyticsDetailSnapshot: Hashable, Sendable {
     public var failedCount: Int
     public var cancelledCount: Int
     public var tokenTotals: RequestLogTokenTotals
+    public var tokenBreakdown: UsageTokenDisjointBreakdown? = nil
     public var costSummary: UsageAnalyticsCostSummary
     public var topModels: [UsageAnalyticsRankItem]
     public var sourceBreakdown: [UsageAnalyticsRankItem]

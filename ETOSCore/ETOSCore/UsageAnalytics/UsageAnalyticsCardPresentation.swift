@@ -271,29 +271,104 @@ public struct UsageDashboardCardSnapshot: Hashable, Sendable {
     }
 }
 
-public enum UsageAnalyticsTokenBreakdown {
-    /// 计算未命中缓存读取的净 Token 消耗，兼容缓存内含于输入与缓存独立计数两类服务商口径。
-    public static func nonCachedTokens(for totals: RequestLogTokenTotals) -> Int {
-        let inferredTotal = resolvedTotalTokens(for: totals)
-        guard inferredTotal > 0 else { return 0 }
+public struct UsageTokenDisjointBreakdown: Hashable, Sendable {
+    public var inputTokens: Int
+    public var cacheWriteTokens: Int
+    public var cacheReadTokens: Int
+    public var outputTokens: Int
+    public var thinkingTokens: Int
+    public var totalTokens: Int
+    public var nonCachedTokens: Int { max(0, totalTokens - cacheReadTokens) }
 
-        if let uncachedInput = totals.uncachedInputTokens {
-            return min(inferredTotal, max(0, uncachedInput) + max(0, totals.receivedTokens))
+    var cacheHitRate: Double? {
+        let inputSide = inputTokens + cacheWriteTokens + cacheReadTokens
+        return inputSide > 0 ? Double(cacheReadTokens) / Double(inputSide) : nil
+    }
+
+    public init(inputTokens: Int = 0, cacheWriteTokens: Int = 0, cacheReadTokens: Int = 0,
+                outputTokens: Int = 0, thinkingTokens: Int = 0, totalTokens: Int = 0) {
+        self.inputTokens = inputTokens
+        self.cacheWriteTokens = cacheWriteTokens
+        self.cacheReadTokens = cacheReadTokens
+        self.outputTokens = outputTokens
+        self.thinkingTokens = thinkingTokens
+        self.totalTokens = totalTokens
+    }
+}
+
+extension RequestLogTokenTotals {
+    init(usage: MessageTokenUsage?) {
+        self.init(
+            sentTokens: usage?.promptTokens ?? 0,
+            receivedTokens: usage?.completionTokens ?? 0,
+            thinkingTokens: usage?.thinkingTokens ?? 0,
+            cacheWriteTokens: usage?.cacheWriteTokens ?? 0,
+            cacheWriteFiveMinuteTokens: usage?.cacheWriteFiveMinuteTokens,
+            cacheWriteOneHourTokens: usage?.cacheWriteOneHourTokens,
+            cacheReadTokens: usage?.cacheReadTokens ?? 0,
+            totalTokens: usage?.totalTokens ?? 0,
+            uncachedInputTokens: usage?.uncachedInputTokens
+        )
+    }
+}
+
+public enum UsageAnalyticsTokenBreakdown {
+    /// 先在同一请求或同一模型桶内判定上游口径，跨模型只能叠加已经拆好的净额。
+    public static func resolve(
+        for totals: RequestLogTokenTotals, providerName: String = "", modelID: String = ""
+    ) -> UsageTokenDisjointBreakdown {
+        let sent = max(0, totals.sentTokens)
+        let received = max(0, totals.receivedTokens)
+        let write = max(0, totals.cacheWriteTokens)
+        let read = max(0, totals.cacheReadTokens)
+        let thinking = max(0, totals.thinkingTokens)
+        let rawTotal = max(0, totals.totalTokens)
+
+        let input: Int
+        if let uncached = totals.uncachedInputTokens {
+            input = max(0, uncached)
+        } else if read > sent || providerName.lowercased().contains("anthropic") || modelID.lowercased().contains("claude") {
+            input = sent
+        } else {
+            // 缓存写入只有在输入计数能容纳读、写两项时才从中扣除。
+            let afterRead = sent - read
+            input = afterRead >= write ? afterRead - write : afterRead
         }
-        if totals.cacheReadTokens > totals.sentTokens {
-            // Anthropic 等独立缓存口径下，sentTokens 已是未缓存输入。
-            return min(inferredTotal, max(0, totals.sentTokens) + max(0, totals.receivedTokens))
+        let inputSide = input + write + read
+        // Gemini 可独立报告思考量，OpenAI 兼容接口通常将思考包含在输出中。
+        let separateThinking = thinking > received
+            || (thinking > 0 && rawTotal > 0 && rawTotal >= inputSide + received + thinking)
+        let output = separateThinking ? received : received - thinking
+        let componentSum = inputSide + output + thinking
+        // 缓存代理可能把缓存重复加入上游总量。只有总量的请求仍保留其用量。
+        let total = componentSum > 0 && (write > 0 || read > 0) ? componentSum : max(rawTotal, componentSum)
+        return .init(inputTokens: input, cacheWriteTokens: write, cacheReadTokens: read,
+                     outputTokens: output, thinkingTokens: thinking, totalTokens: total)
+    }
+
+    public static func resolve(
+        for usage: MessageTokenUsage?, providerName: String = "", modelID: String = ""
+    ) -> UsageTokenDisjointBreakdown {
+        resolve(for: RequestLogTokenTotals(usage: usage), providerName: providerName, modelID: modelID)
+    }
+
+    public static func combine(_ breakdowns: some Sequence<UsageTokenDisjointBreakdown>) -> UsageTokenDisjointBreakdown {
+        breakdowns.reduce(into: UsageTokenDisjointBreakdown()) { sum, item in
+            sum.inputTokens += item.inputTokens
+            sum.cacheWriteTokens += item.cacheWriteTokens
+            sum.cacheReadTokens += item.cacheReadTokens
+            sum.outputTokens += item.outputTokens
+            sum.thinkingTokens += item.thinkingTokens
+            sum.totalTokens += item.totalTokens
         }
-        return max(0, inferredTotal - max(0, totals.cacheReadTokens))
+    }
+
+    public static func nonCachedTokens(for totals: RequestLogTokenTotals) -> Int {
+        resolve(for: totals).nonCachedTokens
     }
 
     public static func resolvedTotalTokens(for totals: RequestLogTokenTotals) -> Int {
-        let nonCacheTotalTokens = totals.sentTokens + totals.receivedTokens
-        let hasCacheTokens = totals.cacheWriteTokens > 0 || totals.cacheReadTokens > 0
-        if hasCacheTokens && nonCacheTotalTokens > 0 {
-            return nonCacheTotalTokens
-        }
-        return max(totals.totalTokens, nonCacheTotalTokens)
+        resolve(for: totals).totalTokens
     }
 }
 
@@ -367,9 +442,11 @@ public enum UsageCompactFormatter {
         return max(2, ceiling)
     }
 
+    /// 保留旧调用的 nonCachedTokens 标签；展示值始终由同一份总量和缓存读取量推导。
     public static func makeHeroPresentation(
         tokenTotals: RequestLogTokenTotals,
-        nonCachedTokens: Int,
+        tokenBreakdown: UsageTokenDisjointBreakdown? = nil,
+        nonCachedTokens _: Int = 0,
         costText: String?,
         cacheHitRate: Double?,
         dailyAverageTokens: Int?,
@@ -380,37 +457,26 @@ public enum UsageCompactFormatter {
         cancelledCount: Int = 0,
         locale: Locale = .autoupdatingCurrent
     ) -> UsageHeroCardPresentation {
-        let total = max(0, tokenTotals.totalTokens)
-        let baseEntries: [(UsageTokenCategory, Int)] = [
-            (.input, max(0, tokenTotals.sentTokens)),
-            (.cacheWrite, max(0, tokenTotals.cacheWriteTokens)),
-            (.cacheRead, max(0, tokenTotals.cacheReadTokens)),
-            (.output, max(0, tokenTotals.receivedTokens))
+        let breakdown = tokenBreakdown ?? UsageAnalyticsTokenBreakdown.resolve(for: tokenTotals)
+        let total = breakdown.totalTokens > 0 ? breakdown.totalTokens : max(0, tokenTotals.totalTokens)
+        let nonCached = max(0, total - breakdown.cacheReadTokens)
+        var entries: [(UsageTokenCategory, Int)] = [
+            (.input, breakdown.inputTokens),
+            (.cacheWrite, breakdown.cacheWriteTokens),
+            (.cacheRead, breakdown.cacheReadTokens),
+            (.output, breakdown.outputTokens)
         ]
-        var allEntries = baseEntries
-        if tokenTotals.thinkingTokens > 0 {
-            allEntries.append((.thinking, tokenTotals.thinkingTokens))
+        if breakdown.thinkingTokens > 0 {
+            entries.append((.thinking, breakdown.thinkingTokens))
         }
 
-        // 比例条按各可见分项之和归一化宽度，总 Token 大数字保持 Core 原生不重复累加口径。
-        let nonZeroEntries = allEntries.filter { $0.1 > 0 }
-        let segmentSum = nonZeroEntries.reduce(0) { $0 + $1.1 }
-
-        let proportionSegments = nonZeroEntries.map { category, count in
+        // 只报总量的请求也占总量，不能把它的份额摊入已知分项。
+        let legendItems = entries.map { category, count in
             UsageTokenSegmentPresentation(
                 category: category,
                 tokens: count,
                 compactValueText: tokens(count),
-                proportion: segmentSum > 0 ? Double(count) / Double(segmentSum) : 0
-            )
-        }
-
-        let legendItems = allEntries.map { category, count in
-            UsageTokenSegmentPresentation(
-                category: category,
-                tokens: count,
-                compactValueText: tokens(count),
-                proportion: segmentSum > 0 ? Double(count) / Double(segmentSum) : 0
+                proportion: total > 0 ? Double(count) / Double(total) : 0
             )
         }
 
@@ -457,8 +523,8 @@ public enum UsageCompactFormatter {
             totalTokens: total,
             compactTotalText: tokens(total),
             exactTotalText: decimal(total, locale: locale),
-            nonCachedTokens: max(0, nonCachedTokens),
-            nonCachedText: tokens(nonCachedTokens),
+            nonCachedTokens: nonCached,
+            nonCachedText: tokens(nonCached),
             costText: costText,
             dailyAverageText: dailyAverageTokens.map { tokens($0) },
             activeDaysText: activeDaysFormatted,
@@ -466,7 +532,7 @@ public enum UsageCompactFormatter {
             totalDayCount: max(1, totalDayCount ?? 1),
             requestCount: requestCount,
             requestSummaryText: requestSummary,
-            proportionSegments: proportionSegments,
+            proportionSegments: legendItems.filter { $0.tokens > 0 },
             legendItems: legendItems,
             cacheHitRateText: rateText,
             hasCacheHitRate: hasRate
@@ -484,7 +550,7 @@ public enum UsageCompactFormatter {
         let isToday = selectedDayKey == todayDayKey
         let hero = makeHeroPresentation(
             tokenTotals: detail.tokenTotals,
-            nonCachedTokens: detail.nonCachedTokens,
+            tokenBreakdown: detail.tokenBreakdown,
             costText: cost(detail.costSummary),
             cacheHitRate: detail.cacheHitRate,
             dailyAverageTokens: detail.dailyAverageTokens,

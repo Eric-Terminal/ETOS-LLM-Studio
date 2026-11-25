@@ -7673,7 +7673,7 @@ Veuillez Générer a short, concise Titre for ce conversation based activé le u
 "session_usage.missing_cost" = "Coût impossible à estimer pour %d requêtes.";
 "session_usage.cost_note" = "Estimation basée sur les tarifs configurés du modèle et l'horodatage de chaque requête (hors requêtes sans consommation ni tarif). L'unité monétaire suit vos réglages et reste indicative : consultez la facturation de votre fournisseur pour le montant réel.";
 "session_usage.missing_usage" = "%d requêtes n'ont pas indiqué leur consommation de tokens.";
-"session_usage.token_note" = "Les jetons de raisonnement et de cache sont souvent déjà inclus dans les totaux d'entrée ou de sortie renvoyés par le fournisseur ; ils ne sont donc pas comptés deux fois dans le total général.";
+"session_usage.token_note" = "Les entrées, écritures en cache, lectures en cache, sorties et réflexions sont affichées en montants nets sans chevauchement, dont la somme correspond au total des tokens.";
 "session_usage.request_count" = "Requêtes";
 "session_usage.intro" = "Totalise toutes les requêtes API enregistrées pour cette conversation, y compris les tentatives et tâches annexes comme la génération de titre. Créer une branche ne compte pas deux fois l'historique et supprimer des messages conserve l'usage déjà consommé.";
 
@@ -8754,7 +8754,7 @@ Veuillez Générer a short, concise Titre for ce conversation based activé le u
 "usage_dashboard.chart.empty" = "Aucune activité de tokens sur cette période";
 "usage_dashboard.chart.title" = "Chronologie des tokens";
 "usage_dashboard.chart.tooltip_value" = "%@ tokens · %@ req";
-"usage_dashboard.detail.accounting_note" = "Les tokens de réflexion et en cache peuvent déjà être inclus dans les totaux d’entrée ou de sortie et ne sont pas comptés deux fois. Les coûts estimés utilisent la tarification actuelle de votre modèle.";
+"usage_dashboard.detail.accounting_note" = "Les entrées, écritures en cache, lectures en cache, sorties et réflexions sont affichées en montants nets sans chevauchement, dont la somme correspond au total des tokens. Les coûts estimés sont calculés selon la tarification actuelle du modèle configuré.";
 "usage_dashboard.detail.guide_title" = "Détails d’utilisation";
 "usage_dashboard.detail.leaderboard_counts" = "Statistiques du classement";
 "usage_dashboard.detail.nav_title" = "Utilisation";

@@ -7363,7 +7363,7 @@
 "session_usage.missing_cost" = "%d 次請求無法估算費用。";
 "session_usage.cost_note" = "費用按目前填寫的模型單價與每次請求的發生時間估算（未傳回用量或未設單價的請求不計入），貨幣單位與你的模型價格設定一致，僅供參考，實際扣費以服務商帳單為準。";
 "session_usage.missing_usage" = "%d 次請求未回傳 Token 用量。";
-"session_usage.token_note" = "部分服務商傳回的輸入或輸出 Token 內已包含思考或快取用量，顯示明細時不會重複疊加到總 Token 數中。";
+"session_usage.token_note" = "輸入、快取寫入、快取讀取、輸出與思考已折算為互不重疊的淨額，各項相加即為總 Token。";
 "session_usage.request_count" = "請求次數";
 "session_usage.intro" = "彙總目前這段對話自開始記錄以來的介面呼叫量，包含失敗重試及自動產生標題等配套請求。複製分支歷史不會重複計費，刪除舊訊息亦不會抹除已發生的真實消耗（開啟用量統計前的早期歷史無法補算）。";
 
@@ -8489,7 +8489,7 @@
 "usage_dashboard.chart.empty" = "目前時段暫無 Token 活動";
 "usage_dashboard.chart.title" = "Token 時間分佈";
 "usage_dashboard.chart.tooltip_value" = "%@ Token · %@ 次請求";
-"usage_dashboard.detail.accounting_note" = "思考與快取明細可能已包含在輸入或輸出總量中，不會重複累加。預估費用按目前設定的模型價格計算。";
+"usage_dashboard.detail.accounting_note" = "輸入、快取寫入、快取讀取、輸出與思考已折算為互不重疊的淨額，各項相加即為總 Token。預估費用根據目前設定的模型價格計算。";
 "usage_dashboard.detail.guide_title" = "用量看板詳情";
 "usage_dashboard.detail.leaderboard_counts" = "排行統計";
 "usage_dashboard.detail.nav_title" = "用量看板";

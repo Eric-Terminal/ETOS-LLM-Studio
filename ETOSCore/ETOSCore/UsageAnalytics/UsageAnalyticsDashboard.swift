@@ -1,6 +1,12 @@
 import Foundation
 import Combine
 
+private extension UsageDailyModelTotal {
+    var tokenBreakdown: UsageTokenDisjointBreakdown {
+        UsageAnalyticsTokenBreakdown.resolve(for: tokenTotals, providerName: providerName, modelID: modelID)
+    }
+}
+
 @MainActor
 public final class UsageAnalyticsDashboardViewModel: ObservableObject {
     @Published public private(set) var state: UsageAnalyticsDashboardState
@@ -174,6 +180,13 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
     ) -> UsageAnalyticsDashboardState {
         let totalsByDayKey = Dictionary(uniqueKeysWithValues: dailyTotals.map { ($0.dayKey, $0) })
         let modelTotalsByDayKey = Dictionary(grouping: dailyModelTotals, by: \.dayKey)
+        // 缺少模型明细的历史日期只能从日汇总推断，其余日期先在各自模型桶内拆分。
+        var breakdownsByDayKey = modelTotalsByDayKey.mapValues { items in
+            UsageAnalyticsTokenBreakdown.combine(items.lazy.map(\.tokenBreakdown))
+        }
+        for day in dailyTotals where breakdownsByDayKey[day.dayKey] == nil {
+            breakdownsByDayKey[day.dayKey] = UsageAnalyticsTokenBreakdown.resolve(for: day.tokenTotals)
+        }
         let pricingByModelKey = makePricingLookup(from: providers)
         let today = Date()
         let effectiveSelectedDayKey = resolvedSelectedDayKey(
@@ -188,18 +201,21 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
             referenceDate: today,
             dailyTotals: dailyTotals,
             dailyModelTotals: dailyModelTotals,
+            breakdownsByDayKey: breakdownsByDayKey,
             pricingByModelKey: pricingByModelKey,
             calendar: calendar
         )
         let heatmapWeeks = makeHeatmapWeeks(
             referenceDate: today,
             totalsByDayKey: totalsByDayKey,
+            breakdownsByDayKey: breakdownsByDayKey,
             maxRequestCount: maxRequestCount,
             calendar: calendar
         )
         let monthDays = makeMonthDays(
             monthAnchor: effectiveDisplayedMonthAnchor,
             totalsByDayKey: totalsByDayKey,
+            breakdownsByDayKey: breakdownsByDayKey,
             maxRequestCount: maxRequestCount,
             calendar: calendar
         )
@@ -210,6 +226,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
             dailyTotals: dailyTotals,
             selectedDayEvents: selectedDayEvents,
             modelTotalsByDayKey: modelTotalsByDayKey,
+            breakdownsByDayKey: breakdownsByDayKey,
             pricingByModelKey: pricingByModelKey,
             calendar: calendar,
             locale: locale
@@ -218,6 +235,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         let summaryStats = makeSummaryStats(
             allDailyTotals: dailyTotals,
             allDailyModelTotals: dailyModelTotals,
+            breakdownsByDayKey: breakdownsByDayKey,
             sessionCount: sessionCount,
             messageCount: messageCount,
             calendar: calendar
@@ -242,6 +260,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         referenceDate: Date,
         dailyTotals: [UsageDailyTotal],
         dailyModelTotals: [UsageDailyModelTotal],
+        breakdownsByDayKey: [String: UsageTokenDisjointBreakdown],
         pricingByModelKey: [String: ModelPricing],
         calendar: Calendar
     ) -> [UsageAnalyticsOverviewCard] {
@@ -252,10 +271,10 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         let monthKeys = Set(rollingDayKeys(endingAt: referenceDate, dayCount: 30, calendar: calendar))
 
         return [
-            makeOverviewCard(scope: .day, title: NSLocalizedString("今日", comment: "Usage overview card title"), dayKeys: dayKeys, dailyTotals: dailyTotals, dailyModelTotals: dailyModelTotals, pricingByModelKey: pricingByModelKey),
-            makeOverviewCard(scope: .week, title: NSLocalizedString("近 7 天", comment: "Usage overview card title"), dayKeys: weekKeys, dailyTotals: dailyTotals, dailyModelTotals: dailyModelTotals, pricingByModelKey: pricingByModelKey),
-            makeOverviewCard(scope: .month, title: NSLocalizedString("近 30 天", comment: "Usage overview card title"), dayKeys: monthKeys, dailyTotals: dailyTotals, dailyModelTotals: dailyModelTotals, pricingByModelKey: pricingByModelKey),
-            makeOverviewCard(scope: .allTime, title: NSLocalizedString("全部", comment: "Usage overview card title"), dayKeys: nil, dailyTotals: dailyTotals, dailyModelTotals: dailyModelTotals, pricingByModelKey: pricingByModelKey)
+            makeOverviewCard(scope: .day, title: NSLocalizedString("今日", comment: "Usage overview card title"), dayKeys: dayKeys, dailyTotals: dailyTotals, dailyModelTotals: dailyModelTotals, breakdownsByDayKey: breakdownsByDayKey, pricingByModelKey: pricingByModelKey),
+            makeOverviewCard(scope: .week, title: NSLocalizedString("近 7 天", comment: "Usage overview card title"), dayKeys: weekKeys, dailyTotals: dailyTotals, dailyModelTotals: dailyModelTotals, breakdownsByDayKey: breakdownsByDayKey, pricingByModelKey: pricingByModelKey),
+            makeOverviewCard(scope: .month, title: NSLocalizedString("近 30 天", comment: "Usage overview card title"), dayKeys: monthKeys, dailyTotals: dailyTotals, dailyModelTotals: dailyModelTotals, breakdownsByDayKey: breakdownsByDayKey, pricingByModelKey: pricingByModelKey),
+            makeOverviewCard(scope: .allTime, title: NSLocalizedString("全部", comment: "Usage overview card title"), dayKeys: nil, dailyTotals: dailyTotals, dailyModelTotals: dailyModelTotals, breakdownsByDayKey: breakdownsByDayKey, pricingByModelKey: pricingByModelKey)
         ]
     }
 
@@ -265,12 +284,13 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         dayKeys: Set<String>?,
         dailyTotals: [UsageDailyTotal],
         dailyModelTotals: [UsageDailyModelTotal],
+        breakdownsByDayKey: [String: UsageTokenDisjointBreakdown],
         pricingByModelKey: [String: ModelPricing]
     ) -> UsageAnalyticsOverviewCard {
         let scopedTotals = dayKeys.map { keys in dailyTotals.filter { keys.contains($0.dayKey) } } ?? dailyTotals
         let scopedModels = dayKeys.map { keys in dailyModelTotals.filter { keys.contains($0.dayKey) } } ?? dailyModelTotals
         let requestCount = scopedTotals.reduce(0) { $0 + $1.requestCount }
-        let totalTokens = scopedTotals.reduce(0) { $0 + inferredTotalTokens($1.tokenTotals) }
+        let totalTokens = scopedTotals.reduce(0) { $0 + (breakdownsByDayKey[$1.dayKey]?.totalTokens ?? 0) }
         let costSummary = costSummary(for: scopedModels, pricingByModelKey: pricingByModelKey)
         let errorCount = scopedTotals.reduce(0) { $0 + $1.failedCount }
         let topModelName = aggregateModels(scopedModels, pricingByModelKey: pricingByModelKey).first?.title ?? NSLocalizedString("暂无", comment: "Usage analytics no top model")
@@ -289,6 +309,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
     private nonisolated static func makeHeatmapWeeks(
         referenceDate: Date,
         totalsByDayKey: [String: UsageDailyTotal],
+        breakdownsByDayKey: [String: UsageTokenDisjointBreakdown],
         maxRequestCount: Int,
         calendar: Calendar
     ) -> [UsageAnalyticsHeatmapWeek] {
@@ -305,6 +326,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
                 return makeCalendarDay(
                     date: date,
                     totalsByDayKey: totalsByDayKey,
+                    breakdownsByDayKey: breakdownsByDayKey,
                     maxRequestCount: maxRequestCount,
                     isInDisplayedMonth: true,
                     calendar: calendar
@@ -321,6 +343,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
     private nonisolated static func makeMonthDays(
         monthAnchor: Date,
         totalsByDayKey: [String: UsageDailyTotal],
+        breakdownsByDayKey: [String: UsageTokenDisjointBreakdown],
         maxRequestCount: Int,
         calendar: Calendar
     ) -> [UsageAnalyticsCalendarDay?] {
@@ -338,6 +361,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
                 makeCalendarDay(
                     date: date,
                     totalsByDayKey: totalsByDayKey,
+                    breakdownsByDayKey: breakdownsByDayKey,
                     maxRequestCount: maxRequestCount,
                     isInDisplayedMonth: true,
                     calendar: calendar
@@ -354,6 +378,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
     private nonisolated static func makeCalendarDay(
         date: Date,
         totalsByDayKey: [String: UsageDailyTotal],
+        breakdownsByDayKey: [String: UsageTokenDisjointBreakdown],
         maxRequestCount: Int,
         isInDisplayedMonth: Bool,
         calendar: Calendar
@@ -362,7 +387,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         let totals = totalsByDayKey[dayKey]
         let requestCount = totals?.requestCount ?? 0
         let errorCount = totals?.failedCount ?? 0
-        let totalTokens = totals.map { inferredTotalTokens($0.tokenTotals) } ?? 0
+        let totalTokens = breakdownsByDayKey[dayKey]?.totalTokens ?? 0
         return UsageAnalyticsCalendarDay(
             dayKey: dayKey,
             date: date,
@@ -382,6 +407,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         dailyTotals: [UsageDailyTotal],
         selectedDayEvents: [UsageAnalyticsEvent],
         modelTotalsByDayKey: [String: [UsageDailyModelTotal]],
+        breakdownsByDayKey: [String: UsageTokenDisjointBreakdown],
         pricingByModelKey: [String: ModelPricing],
         calendar: Calendar,
         locale: Locale
@@ -424,26 +450,26 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         var tokenTotals = scopedTotals.reduce(into: RequestLogTokenTotals()) { partial, item in
             mergeTokenTotals(item.tokenTotals, into: &partial)
         }
-        tokenTotals.totalTokens = inferredTotalTokens(tokenTotals)
+        let breakdown = UsageAnalyticsTokenBreakdown.combine(orderedDayKeys.lazy.compactMap { breakdownsByDayKey[$0] })
+        tokenTotals.totalTokens = breakdown.totalTokens
 
         let cost = costSummary(for: scopedModels, pricingByModelKey: pricingByModelKey)
         let topModels = aggregateModels(scopedModels, pricingByModelKey: pricingByModelKey)
         let sourceBreakdown = aggregateSources(scopedModels, pricingByModelKey: pricingByModelKey)
         let providerBreakdown = aggregateProviders(scopedModels, pricingByModelKey: pricingByModelKey)
-        let cacheHitRate = UsageAnalyticsCacheMetrics.hitRate(for: scopedModels) ?? UsageAnalyticsCacheMetrics.hitRate(for: tokenTotals)
         let tokenTrend = selectedScope == .day
             ? makeHourlyTokenTrend(events: selectedDayEvents, anchorDate: anchorDate, pricingByModelKey: pricingByModelKey, calendar: calendar)
             : makeDailyTokenTrend(
                 orderedDayKeys: orderedDayKeys,
                 totalsByDayKey: totalsByDayKey,
+                breakdownsByDayKey: breakdownsByDayKey,
                 scopedModels: scopedModels,
                 pricingByModelKey: pricingByModelKey,
                 calendar: calendar
             )
 
-        let nonCachedTokens = UsageAnalyticsTokenBreakdown.nonCachedTokens(for: tokenTotals)
         let totalDayCount = max(1, orderedDayKeys.count)
-        let activeDayCount = scopedTotals.filter { $0.requestCount > 0 || inferredTotalTokens($0.tokenTotals) > 0 }.count
+        let activeDayCount = scopedTotals.filter { $0.requestCount > 0 || (breakdownsByDayKey[$0.dayKey]?.totalTokens ?? 0) > 0 }.count
         let dailyAverageTokens = tokenTotals.totalTokens > 0
             ? Int((Double(tokenTotals.totalTokens) / Double(totalDayCount)).rounded())
             : 0
@@ -459,15 +485,16 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
             costSummary: cost,
             topModels: topModels,
             sourceBreakdown: sourceBreakdown,
-            cacheHitRate: cacheHitRate,
+            cacheHitRate: breakdown.cacheHitRate,
             tokenTrend: tokenTrend,
             providerBreakdown: providerBreakdown,
-            nonCachedTokens: nonCachedTokens,
+            nonCachedTokens: breakdown.nonCachedTokens,
             dailyAverageTokens: dailyAverageTokens,
             activeDayCount: activeDayCount,
             totalDayCount: totalDayCount
         )
 
+        snapshot.tokenBreakdown = breakdown
         let todayDayKey = UsageAnalyticsRuntimeContext.dayKey(for: referenceDate, calendar: calendar)
         snapshot.dashboardCard = UsageCompactFormatter.makeDashboardCardSnapshot(
             scope: selectedScope,
@@ -483,12 +510,13 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
     private nonisolated static func makeSummaryStats(
         allDailyTotals: [UsageDailyTotal],
         allDailyModelTotals: [UsageDailyModelTotal],
+        breakdownsByDayKey: [String: UsageTokenDisjointBreakdown],
         sessionCount: Int,
         messageCount: Int,
         calendar: Calendar
     ) -> UsageAnalyticsSummaryStats {
         // 摘要卡片始终统计全量，不跟随当前 scope
-        let totalTokens = allDailyTotals.reduce(0) { $0 + inferredTotalTokens($1.tokenTotals) }
+        let totalTokens = breakdownsByDayKey.values.reduce(0) { $0 + $1.totalTokens }
 
         let activeDayKeys = Set(allDailyTotals.filter { $0.requestCount > 0 }.map(\.dayKey))
         let activeDays = activeDayKeys.count
@@ -511,7 +539,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         var modelTokens: [String: Int] = [:]
         var allTokens = 0
         for m in allDailyModelTotals {
-            let tokens = inferredTotalTokens(m.tokenTotals)
+            let tokens = m.tokenBreakdown.totalTokens
             modelTokens[m.modelID, default: 0] += tokens
             allTokens += tokens
         }
@@ -577,6 +605,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
     private nonisolated static func makeDailyTokenTrend(
         orderedDayKeys: [String],
         totalsByDayKey: [String: UsageDailyTotal],
+        breakdownsByDayKey: [String: UsageTokenDisjointBreakdown],
         scopedModels: [UsageDailyModelTotal],
         pricingByModelKey: [String: ModelPricing],
         calendar: Calendar
@@ -589,7 +618,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
                 date: date,
                 dayLabel: compactDayTitle(for: date, calendar: calendar),
                 requestCount: total?.requestCount ?? 0,
-                totalTokens: total.map { inferredTotalTokens($0.tokenTotals) } ?? 0
+                totalTokens: breakdownsByDayKey[dayKey]?.totalTokens ?? 0
             )
         }
 
@@ -614,7 +643,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
                 costSummary: .init(),
                 tokensByDayKey: [:]
             )
-            let itemTokens = inferredTotalTokens(item.tokenTotals)
+            let itemTokens = item.tokenBreakdown.totalTokens
             bucket.totalTokens += itemTokens
             bucket.costSummary = bucket.costSummary.merging(costSummary(for: item, pricingByModelKey: pricingByModelKey))
             bucket.tokensByDayKey[item.dayKey, default: 0] += itemTokens
@@ -688,7 +717,9 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         for event in events {
             let hourKey = hourBucketKey(for: event.requestedAt, calendar: calendar)
             guard hourKeys.contains(hourKey) else { continue }
-            let eventTokens = inferredTotalTokens(tokenTotals(for: event.tokenUsage))
+            let eventTokens = UsageAnalyticsTokenBreakdown.resolve(
+                for: event.tokenUsage, providerName: event.providerName, modelID: event.modelID
+            ).totalTokens
             requestCountsByHour[hourKey, default: 0] += 1
             tokensByHour[hourKey, default: 0] += eventTokens
 
@@ -761,189 +792,70 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         _ items: [UsageDailyModelTotal],
         pricingByModelKey: [String: ModelPricing]
     ) -> [UsageAnalyticsRankItem] {
-        struct Bucket {
-            var providerName: String
-            var modelID: String
-            var requestCount: Int
-            var errorCount: Int
-            var tokenTotals: RequestLogTokenTotals
-            var costSummary: UsageAnalyticsCostSummary
-            var items: [UsageDailyModelTotal]
+        let groups = Dictionary(grouping: items) { "\($0.providerName)|\($0.modelID)" }
+        return rankItems(groups, pricingByModelKey: pricingByModelKey) { key, models in
+            (key, models[0].modelID, models[0].providerName)
         }
-
-        var buckets: [String: Bucket] = [:]
-        for item in items {
-            let key = "\(item.providerName)|\(item.modelID)"
-            var bucket = buckets[key] ?? Bucket(
-                providerName: item.providerName,
-                modelID: item.modelID,
-                requestCount: 0,
-                errorCount: 0,
-                tokenTotals: .init(),
-                costSummary: .init(),
-                items: []
-            )
-            bucket.requestCount += item.requestCount
-            bucket.errorCount += item.failedCount
-            mergeTokenTotals(item.tokenTotals, into: &bucket.tokenTotals)
-            bucket.costSummary = bucket.costSummary.merging(costSummary(for: item, pricingByModelKey: pricingByModelKey))
-            bucket.items.append(item)
-            buckets[key] = bucket
-        }
-
-        let totalTokens = buckets.values.reduce(0) { $0 + inferredTotalTokens($1.tokenTotals) }
-
-        return buckets
-            .map { key, value in
-                let bucketTotalTokens = inferredTotalTokens(value.tokenTotals)
-                let share = totalTokens > 0 ? Double(bucketTotalTokens) / Double(totalTokens) : 0
-                return UsageAnalyticsRankItem(
-                    id: key,
-                    title: value.modelID,
-                    subtitle: value.providerName,
-                    requestCount: value.requestCount,
-                    totalTokens: bucketTotalTokens,
-                    costSummary: value.costSummary,
-                    errorCount: value.errorCount,
-                    tokenTotals: value.tokenTotals,
-                    cacheHitRate: UsageAnalyticsCacheMetrics.hitRate(
-                        for: value.tokenTotals,
-                        providerName: value.providerName,
-                        modelID: value.modelID
-                    ),
-                    tokenShare: share
-                )
-            }
-            .sorted(by: rankComparator)
     }
 
     private nonisolated static func aggregateSources(
         _ items: [UsageDailyModelTotal],
         pricingByModelKey: [String: ModelPricing]
     ) -> [UsageAnalyticsRankItem] {
-        struct Bucket {
-            var source: UsageRequestSource
-            var requestCount: Int
-            var errorCount: Int
-            var tokenTotals: RequestLogTokenTotals
-            var costSummary: UsageAnalyticsCostSummary
-            var items: [UsageDailyModelTotal]
+        let groups = Dictionary(grouping: items, by: \.requestSource)
+        return rankItems(groups, pricingByModelKey: pricingByModelKey) { source, _ in
+            (source.rawValue, source.displayName, "")
         }
-
-        var buckets: [UsageRequestSource: Bucket] = [:]
-        for item in items {
-            var bucket = buckets[item.requestSource] ?? Bucket(
-                source: item.requestSource,
-                requestCount: 0,
-                errorCount: 0,
-                tokenTotals: .init(),
-                costSummary: .init(),
-                items: []
-            )
-            bucket.requestCount += item.requestCount
-            bucket.errorCount += item.failedCount
-            mergeTokenTotals(item.tokenTotals, into: &bucket.tokenTotals)
-            bucket.costSummary = bucket.costSummary.merging(costSummary(for: item, pricingByModelKey: pricingByModelKey))
-            bucket.items.append(item)
-            buckets[item.requestSource] = bucket
-        }
-
-        let totalTokens = buckets.values.reduce(0) { $0 + inferredTotalTokens($1.tokenTotals) }
-
-        return buckets.values
-            .map {
-                let bucketTotalTokens = inferredTotalTokens($0.tokenTotals)
-                let share = totalTokens > 0 ? Double(bucketTotalTokens) / Double(totalTokens) : 0
-                return UsageAnalyticsRankItem(
-                    id: $0.source.rawValue,
-                    title: $0.source.displayName,
-                    subtitle: "",
-                    requestCount: $0.requestCount,
-                    totalTokens: bucketTotalTokens,
-                    costSummary: $0.costSummary,
-                    errorCount: $0.errorCount,
-                    tokenTotals: $0.tokenTotals,
-                    cacheHitRate: UsageAnalyticsCacheMetrics.hitRate(for: $0.items),
-                    tokenShare: share
-                )
-            }
-            .sorted(by: rankComparator)
     }
 
     private nonisolated static func aggregateProviders(
         _ items: [UsageDailyModelTotal],
         pricingByModelKey: [String: ModelPricing]
     ) -> [UsageAnalyticsRankItem] {
-        struct Bucket {
-            var providerName: String
-            var modelIDs: Set<String>
-            var requestCount: Int
-            var errorCount: Int
-            var tokenTotals: RequestLogTokenTotals
-            var costSummary: UsageAnalyticsCostSummary
-            var items: [UsageDailyModelTotal]
-        }
-
-        var buckets: [String: Bucket] = [:]
-        for item in items {
-            let trimmed = item.providerName.trimmingCharacters(in: .whitespacesAndNewlines)
-            let displayProvider = trimmed.isEmpty
+        func providerTitle(_ item: UsageDailyModelTotal) -> String {
+            let name = item.providerName.trimmingCharacters(in: .whitespacesAndNewlines)
+            return name.isEmpty
                 ? NSLocalizedString("usage_dashboard.provider.unknown", value: "Unknown Provider", comment: "Fallback provider name")
-                : trimmed
-            let key = displayProvider.lowercased()
-            var bucket = buckets[key] ?? Bucket(
-                providerName: displayProvider,
-                modelIDs: [],
-                requestCount: 0,
-                errorCount: 0,
-                tokenTotals: .init(),
-                costSummary: .init(),
-                items: []
-            )
-            if !item.modelID.isEmpty {
-                bucket.modelIDs.insert(item.modelID)
-            }
-            bucket.requestCount += item.requestCount
-            bucket.errorCount += item.failedCount
-            mergeTokenTotals(item.tokenTotals, into: &bucket.tokenTotals)
-            bucket.costSummary = bucket.costSummary.merging(costSummary(for: item, pricingByModelKey: pricingByModelKey))
-            bucket.items.append(item)
-            buckets[key] = bucket
+                : name
         }
+        let groups = Dictionary(grouping: items) { providerTitle($0).lowercased() }
+        return rankItems(groups, pricingByModelKey: pricingByModelKey) { key, models in
+            let modelIDs = Set(models.map(\.modelID).filter { !$0.isEmpty })
+            let subtitle = modelIDs.count > 1 ? String(
+                format: NSLocalizedString("usage_dashboard.provider.model_count", value: "%d models", comment: "Provider active model count subtitle"),
+                modelIDs.count
+            ) : modelIDs.first ?? ""
+            return (key, providerTitle(models[0]), subtitle)
+        }
+    }
 
-        let totalTokens = buckets.values.reduce(0) { $0 + inferredTotalTokens($1.tokenTotals) }
-
-        return buckets
-            .map { key, value in
-                let bucketTotalTokens = inferredTotalTokens(value.tokenTotals)
-                let share = totalTokens > 0 ? Double(bucketTotalTokens) / Double(totalTokens) : 0
-                let subtitle: String
-                if value.modelIDs.count > 1 {
-                    subtitle = String(
-                        format: NSLocalizedString(
-                            "usage_dashboard.provider.model_count",
-                            value: "%d models",
-                            comment: "Provider active model count subtitle"
-                        ),
-                        value.modelIDs.count
-                    )
-                } else {
-                    subtitle = value.modelIDs.first ?? ""
-                }
-                return UsageAnalyticsRankItem(
-                    id: key,
-                    title: value.providerName,
-                    subtitle: subtitle,
-                    requestCount: value.requestCount,
-                    totalTokens: bucketTotalTokens,
-                    costSummary: value.costSummary,
-                    errorCount: value.errorCount,
-                    tokenTotals: value.tokenTotals,
-                    cacheHitRate: UsageAnalyticsCacheMetrics.hitRate(for: value.items),
-                    tokenShare: share
-                )
+    private nonisolated static func rankItems<Key: Hashable>(
+        _ groups: [Key: [UsageDailyModelTotal]],
+        pricingByModelKey: [String: ModelPricing],
+        labels: (Key, [UsageDailyModelTotal]) -> (id: String, title: String, subtitle: String)
+    ) -> [UsageAnalyticsRankItem] {
+        var rows = groups.map { key, items in
+            let label = labels(key, items)
+            let breakdown = UsageAnalyticsTokenBreakdown.combine(items.lazy.map(\.tokenBreakdown))
+            let rawTotals = items.reduce(into: RequestLogTokenTotals()) { mergeTokenTotals($1.tokenTotals, into: &$0) }
+            return UsageAnalyticsRankItem(
+                id: label.id, title: label.title, subtitle: label.subtitle,
+                requestCount: items.reduce(0) { $0 + $1.requestCount },
+                totalTokens: breakdown.totalTokens,
+                costSummary: costSummary(for: items, pricingByModelKey: pricingByModelKey),
+                errorCount: items.reduce(0) { $0 + $1.failedCount },
+                tokenTotals: rawTotals,
+                cacheHitRate: breakdown.cacheHitRate,
+                tokenBreakdown: breakdown
+            )
+        }
+        let total = rows.reduce(0) { $0 + $1.totalTokens }
+        if total > 0 {
+            for index in rows.indices {
+                rows[index].tokenShare = Double(rows[index].totalTokens) / Double(total)
             }
-            .sorted(by: rankComparator)
+        }
+        return rows.sorted(by: rankComparator)
     }
 
     private nonisolated static func mergeTokenTotals(_ source: RequestLogTokenTotals, into target: inout RequestLogTokenTotals) {
@@ -1005,7 +917,7 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         costSummary(
             providerName: event.providerName,
             modelID: event.modelID,
-            tokenTotals: tokenTotals(for: event.tokenUsage),
+            tokenTotals: RequestLogTokenTotals(usage: event.tokenUsage),
             requestCount: 1,
             requestedAt: event.requestedAt,
             pricingByModelKey: pricingByModelKey
@@ -1035,21 +947,6 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
         ])
     }
 
-    private nonisolated static func tokenTotals(for usage: MessageTokenUsage?) -> RequestLogTokenTotals {
-        guard let usage else { return .init() }
-        return RequestLogTokenTotals(
-            sentTokens: usage.promptTokens ?? 0,
-            receivedTokens: usage.completionTokens ?? 0,
-            thinkingTokens: usage.thinkingTokens ?? 0,
-            cacheWriteTokens: usage.cacheWriteTokens ?? 0,
-            cacheWriteFiveMinuteTokens: usage.cacheWriteFiveMinuteTokens,
-            cacheWriteOneHourTokens: usage.cacheWriteOneHourTokens,
-            cacheReadTokens: usage.cacheReadTokens ?? 0,
-            totalTokens: usage.totalTokens ?? 0,
-            uncachedInputTokens: usage.uncachedInputTokens
-        )
-    }
-
     private nonisolated static func tokenUsage(for totals: RequestLogTokenTotals) -> MessageTokenUsage? {
         let usage = MessageTokenUsage(
             promptTokens: totals.sentTokens > 0 ? totals.sentTokens : nil,
@@ -1067,15 +964,6 @@ public final class UsageAnalyticsDashboardViewModel: ObservableObject {
 
     private nonisolated static func modelKey(providerName: String, modelID: String) -> String {
         "\(providerName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())|\(modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
-    }
-
-    private nonisolated static func inferredTotalTokens(_ totals: RequestLogTokenTotals) -> Int {
-        let nonCacheTotalTokens = totals.sentTokens + totals.receivedTokens
-        let hasCacheTokens = totals.cacheWriteTokens > 0 || totals.cacheReadTokens > 0
-        if hasCacheTokens && nonCacheTotalTokens > 0 {
-            return nonCacheTotalTokens
-        }
-        return max(totals.totalTokens, nonCacheTotalTokens)
     }
 
     private nonisolated static func rankComparator(_ lhs: UsageAnalyticsRankItem, _ rhs: UsageAnalyticsRankItem) -> Bool {

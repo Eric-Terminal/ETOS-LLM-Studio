@@ -7590,7 +7590,7 @@
 "session_usage.missing_cost" = "%d 件のリクエストは料金を推定できません。";
 "session_usage.cost_note" = "料金は設定済みのモデル単価と各リクエストの発生時刻から概算されます（使用量または単価が未設定のものは除外）。通貨単位は価格設定に準拠します。あくまで目安であり、実際の請求額はプロバイダの明細をご確認ください。";
 "session_usage.missing_usage" = "%d 件のリクエストでトークン使用量が報告されていません。";
-"session_usage.token_note" = "思考トークンやキャッシュトークンは、プロバイダ側の入力または出力トークン合計にすでに含まれていることが多いため、総トークン数には二重加算されません。";
+"session_usage.token_note" = "入力、キャッシュ書き込み、キャッシュ読み取り、出力、および思考は重複しない純額として集計されており、合計が総トークン数になります。";
 "session_usage.request_count" = "リクエスト数";
 "session_usage.intro" = "この会話で記録されているすべての API リクエスト（リトライやタイトル自動生成などの補助タスクを含む）を集計します。会話を分岐しても過去の履歴が二重計上されることはなく、メッセージを削除しても消費済みの使用量は残ります（計測開始前のリクエストは含まれません）。";
 
@@ -8671,7 +8671,7 @@
 "usage_dashboard.chart.empty" = "この期間のトークン使用履歴はありません";
 "usage_dashboard.chart.title" = "トークン推移";
 "usage_dashboard.chart.tooltip_value" = "%@ トークン · %@ 件のリクエスト";
-"usage_dashboard.detail.accounting_note" = "思考およびキャッシュ分のトークンは入力または出力の合計にすでに含まれている場合があり、二重計上はされません。推定コストは現在設定されているモデル料金に基づいて計算されます。";
+"usage_dashboard.detail.accounting_note" = "入力、キャッシュ書き込み、キャッシュ読み取り、出力、および思考は重複しない純額として集計されており、合計が総トークン数になります。推定費用は現在設定されているモデル価格に基づいて計算されます。";
 "usage_dashboard.detail.guide_title" = "使用状況の詳細";
 "usage_dashboard.detail.leaderboard_counts" = "ランキング集計";
 "usage_dashboard.detail.nav_title" = "使用状況";

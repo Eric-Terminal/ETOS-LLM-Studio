@@ -182,12 +182,14 @@ struct MacUsageAnalyticsPresentation: Sendable {
             "current_streak": .int(stats.currentStreak), "most_used_model": .string(stats.mostUsedModel),
             "most_used_model_share": .double(stats.mostUsedModelShare)
         ])
+        let breakdown = selected.tokenBreakdown ?? UsageAnalyticsTokenBreakdown.resolve(for: selected.tokenTotals)
         guideDetail = .dictionary([
             "request_count": .int(selected.requestCount), "success_count": .int(selected.successCount),
             "failed_count": .int(selected.failedCount), "cancelled_count": .int(selected.cancelledCount),
-            "total_tokens": .int(selected.tokenTotals.totalTokens), "input_tokens": .int(selected.tokenTotals.sentTokens),
-            "output_tokens": .int(selected.tokenTotals.receivedTokens), "thinking_tokens": .int(selected.tokenTotals.thinkingTokens),
-            "cache_write_tokens": .int(selected.tokenTotals.cacheWriteTokens), "cache_read_tokens": .int(selected.tokenTotals.cacheReadTokens),
+            "total_tokens": .int(breakdown.totalTokens), "non_cached_tokens": .int(breakdown.nonCachedTokens),
+            "input_tokens": .int(breakdown.inputTokens), "output_tokens": .int(breakdown.outputTokens),
+            "thinking_tokens": .int(breakdown.thinkingTokens),
+            "cache_write_tokens": .int(breakdown.cacheWriteTokens), "cache_read_tokens": .int(breakdown.cacheReadTokens),
             "cache_hit_rate": selected.cacheHitRate.map(JSONValue.double) ?? .null,
             "estimated_cost": selected.costSummary.isEmpty ? .null : .double(selected.costSummary.totals.reduce(0) { $0 + $1.totalCost })
         ])

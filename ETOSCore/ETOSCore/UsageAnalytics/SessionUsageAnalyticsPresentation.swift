@@ -55,19 +55,19 @@ struct SessionUsageAnalyticsPresentation: Sendable {
             metric("failed_count", NSLocalizedString("失败", comment: ""), summary.failedCount),
             metric("cancelled_count", NSLocalizedString("已取消", comment: ""), summary.cancelledCount)
         ]
-        let sessionTotals = RequestLogTokenTotals(
-            sentTokens: summary.inputTokens,
-            receivedTokens: summary.outputTokens,
-            thinkingTokens: summary.thinkingTokens,
+        let breakdown = UsageTokenDisjointBreakdown(
+            inputTokens: summary.inputTokens,
             cacheWriteTokens: summary.cacheWriteTokens,
             cacheReadTokens: summary.cacheReadTokens,
+            outputTokens: summary.outputTokens,
+            thinkingTokens: summary.thinkingTokens,
             totalTokens: summary.totalTokens
         )
         heroCard = UsageCompactFormatter.makeHeroPresentation(
-            tokenTotals: sessionTotals,
-            nonCachedTokens: UsageAnalyticsTokenBreakdown.nonCachedTokens(for: sessionTotals),
+            tokenTotals: .init(totalTokens: summary.totalTokens),
+            tokenBreakdown: breakdown,
             costText: heroCostText,
-            cacheHitRate: UsageAnalyticsCacheMetrics.hitRate(for: sessionTotals),
+            cacheHitRate: summary.cacheableInputTokens > 0 ? Double(summary.cacheReadTokens) / Double(summary.cacheableInputTokens) : nil,
             dailyAverageTokens: nil,
             activeDayCount: nil,
             totalDayCount: nil,

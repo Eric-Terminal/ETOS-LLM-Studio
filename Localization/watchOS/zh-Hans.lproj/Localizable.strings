@@ -7357,7 +7357,7 @@
 "session_usage.missing_cost" = "%d 次请求无法估算费用。";
 "session_usage.cost_note" = "费用按当前填写的模型单价与每次请求的发生时间估算（未返回用量或未设单价的请求不计入），货币单位与你的模型价格设置一致，仅供参考，实际扣费以服务商账单为准。";
 "session_usage.missing_usage" = "%d 次请求未返回 Token 用量。";
-"session_usage.token_note" = "部分服务商返回的输入或输出 Token 里已包含思考或缓存用量，展示明细时不会重复叠加到总 Token 数中。";
+"session_usage.token_note" = "输入、缓存写入、缓存读取、输出与思考已折算为互不重叠的净额，各项相加即为总 Token。";
 "session_usage.request_count" = "请求次数";
 "session_usage.intro" = "汇总当前这段对话自记录以来的接口调用量，包含失败重试及自动生成标题等配套请求。复制分支历史不会重复计费，删掉旧消息也不会抹除已发生的真实消耗（开启用量统计前的早期历史无法补算）。";
 
@@ -8483,7 +8483,7 @@
 "usage_dashboard.chart.empty" = "当前时段暂无 Token 活动";
 "usage_dashboard.chart.title" = "Token 时间分布";
 "usage_dashboard.chart.tooltip_value" = "%@ Token · %@ 次请求";
-"usage_dashboard.detail.accounting_note" = "思考与缓存明细可能已包含在输入或输出总量中，不会重复累加。预估费用基于当前配置的模型价格计算。";
+"usage_dashboard.detail.accounting_note" = "输入、缓存写入、缓存读取、输出与思考已折算为互不重叠的净额，各项相加即为总 Token。预估费用基于当前配置的模型价格计算。";
 "usage_dashboard.detail.guide_title" = "用量看板详情";
 "usage_dashboard.detail.leaderboard_counts" = "排行统计";
 "usage_dashboard.detail.nav_title" = "用量看板";

@@ -253,17 +253,14 @@ public struct UsageTokenProportionBar: View {
                 Capsule(style: .continuous)
                     .fill(Color.primary.opacity(0.08))
                     .frame(width: totalWidth, height: barHeight)
-            } else if segments.count == 1, let single = segments.first {
-                Capsule(style: .continuous)
-                    .fill(single.category.tintColor)
-                    .frame(width: totalWidth, height: barHeight)
             } else {
-                let widths = resolvedSegmentWidths(totalWidth: totalWidth, gap: 2.0)
-                HStack(spacing: 2.0) {
-                    ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
+                let gap: CGFloat = 2
+                let usableWidth = max(0, totalWidth - CGFloat(segments.count - 1) * gap)
+                HStack(spacing: gap) {
+                    ForEach(segments) { segment in
                         Rectangle()
                             .fill(segment.category.tintColor)
-                            .frame(width: widths[index], height: barHeight)
+                            .frame(width: usableWidth * CGFloat(segment.proportion), height: barHeight)
                     }
                 }
                 .frame(width: totalWidth, height: barHeight, alignment: .leading)
@@ -281,32 +278,6 @@ public struct UsageTokenProportionBar: View {
         )
     }
 
-    private func resolvedSegmentWidths(totalWidth: CGFloat, gap: CGFloat) -> [CGFloat] {
-        let count = segments.count
-        guard count > 0 else { return [] }
-        let totalGaps = CGFloat(max(0, count - 1)) * gap
-        let usableWidth = max(0, totalWidth - totalGaps)
-        guard usableWidth > 0 else {
-            return Array(repeating: 0, count: count)
-        }
-
-        let minSegmentWidth = min(3.5, usableWidth / CGFloat(count))
-        var rawWidths = segments.map { max(minSegmentWidth, usableWidth * CGFloat($0.proportion)) }
-        let rawSum = rawWidths.reduce(0, +)
-        let overflow = rawSum - usableWidth
-
-        if overflow > 0.01 {
-            let shrinkableIndices = rawWidths.indices.filter { rawWidths[$0] > minSegmentWidth + 0.1 }
-            let shrinkableCapacity = shrinkableIndices.reduce(CGFloat(0)) { $0 + (rawWidths[$1] - minSegmentWidth) }
-            if shrinkableCapacity > 0 {
-                for index in shrinkableIndices {
-                    let capacity = rawWidths[index] - minSegmentWidth
-                    rawWidths[index] -= overflow * (capacity / shrinkableCapacity)
-                }
-            }
-        }
-        return rawWidths
-    }
 }
 
 // MARK: - 第一张大白卡：Hero Token 总览 + 多色分段比例条 + 缓存命中率
@@ -602,7 +573,7 @@ public struct UsageSummaryPreviewCard: View {
 
                 if !compactLayout {
                     HStack(spacing: 12) {
-                        ForEach(snapshot.hero.legendItems.prefix(4)) { item in
+                        ForEach(snapshot.hero.legendItems) { item in
                             HStack(spacing: 5) {
                                 Circle()
                                     .fill(item.category.tintColor)
@@ -1230,7 +1201,7 @@ public struct UsageDashboardDetailContentView: View {
             Text(
                 NSLocalizedString(
                     "usage_dashboard.detail.accounting_note",
-                    value: "Thinking and cached tokens may already be included in input or output totals and are not double-counted. Estimated costs use your current model pricing.",
+                    value: "Input, cache write, cache read, output, and thinking are shown as non-overlapping net amounts that sum to total tokens. Estimated costs use your current model pricing.",
                     comment: "Accounting footnote at the bottom of usage detail dashboard"
                 )
             )

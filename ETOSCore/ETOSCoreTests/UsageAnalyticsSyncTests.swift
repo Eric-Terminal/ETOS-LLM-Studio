@@ -341,6 +341,7 @@ struct UsageAnalyticsSyncTests {
         #expect(viewModel.state.activeOverviewCard?.totalTokens == 3_000)
         #expect(viewModel.state.detail.tokenTotals.totalTokens == 3_000)
         #expect(viewModel.state.detail.topModels.first?.totalTokens == 3_000)
+        #expect(viewModel.state.detail.cacheHitRate == 200.0 / 1_000.0)
 
         let expectedCost = 0.0008 + 0.004 + 0.0009 + 0.0001
         let overviewCost = try #require(viewModel.state.activeOverviewCard?.costSummary.totals.first)
@@ -351,6 +352,55 @@ struct UsageAnalyticsSyncTests {
 
         let modelCost = try #require(viewModel.state.detail.topModels.first?.costSummary.totals.first)
         #expect(abs(modelCost.totalCost - expectedCost) < 0.000001)
+    }
+
+    @Test("同日混用模型时，概览、日历、排行和两种趋势共用逐桶净额")
+    @MainActor
+    func dashboardCombinesMixedModelAccounting() async throws {
+        let originalBundles = Persistence.loadUsageStatsDayBundles()
+        defer {
+            Persistence.clearUsageAnalyticsData()
+            _ = Persistence.mergeUsageStatsDayBundles(originalBundles)
+        }
+        Persistence.clearUsageAnalyticsData()
+        let date = Date(timeIntervalSince1970: 1_744_416_000)
+        let samples: [(String, String, MessageTokenUsage)] = [
+            ("网关", "CLAUDE", .init(promptTokens: 200, completionTokens: 50, totalTokens: nil,
+                                   cacheWriteTokens: 20, cacheReadTokens: 80)),
+            ("网关", "gemini", .init(promptTokens: 100, completionTokens: 60, totalTokens: 180,
+                                   thinkingTokens: 20, cacheReadTokens: 40)),
+            ("DeepSeek", "deepseek-reasoner", .init(promptTokens: 1_000, completionTokens: 100, totalTokens: 1_100,
+                                                   thinkingTokens: 40, cacheReadTokens: 800))
+        ]
+        for (provider, model, usage) in samples {
+            Persistence.appendUsageAnalyticsEvent(makeEvent(
+                eventID: UUID(), requestSource: .chat, sessionID: nil, providerID: nil, providerName: provider,
+                modelID: model, requestedAt: date, status: .success, tokenUsage: usage
+            ))
+        }
+        let dayKey = UsageAnalyticsRuntimeContext.dayKey(for: date)
+        let dashboard = UsageAnalyticsDashboardViewModel(selectedDayKey: dayKey, displayedMonthAnchor: date)
+        try await waitForDashboard(dashboard) { !$0.state.isLoading }
+        let day = dashboard.state
+        #expect(day.overviewCards.first { $0.scope == .allTime }?.totalTokens == 1_630)
+        #expect(day.summaryStats.totalTokens == 1_630)
+        #expect(day.monthDays.compactMap { $0 }.first { $0.dayKey == dayKey }?.totalTokens == 1_630)
+        #expect(day.detail.tokenTotals.sentTokens == 1_300)
+        #expect(day.detail.tokenTotals.receivedTokens == 210)
+        #expect(day.detail.tokenTotals.totalTokens == 1_630)
+        #expect(day.detail.dailyAverageTokens == 1_630)
+        #expect(day.detail.nonCachedTokens == 710)
+        #expect(day.detail.cacheHitRate == 920.0 / 1_400.0)
+        #expect(day.detail.dashboardCard.hero.legendItems.map(\.tokens) == [460, 20, 920, 170, 60])
+        #expect(day.detail.providerBreakdown.map(\.totalTokens) == [1_100, 530])
+        #expect(day.detail.topModels.map(\.totalTokens) == [1_100, 350, 180])
+        #expect(day.detail.sourceBreakdown.first?.totalTokens == 1_630)
+        #expect(day.detail.tokenTrend.dailyPoints.filter { $0.totalTokens > 0 }.map(\.totalTokens) == [1_630])
+        dashboard.selectScope(.allTime)
+        try await waitForDashboard(dashboard) { !$0.state.isLoading }
+        let trend = dashboard.state.detail.tokenTrend
+        #expect(trend.dailyPoints.map(\.totalTokens) == [1_630])
+        #expect(trend.modelSeries.map(\.totalTokens) == [1_100, 350, 180])
     }
 
     private func makeEvent(

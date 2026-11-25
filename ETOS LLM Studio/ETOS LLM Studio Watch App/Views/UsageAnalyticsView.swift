@@ -187,6 +187,7 @@ struct UsageAnalyticsView: View {
                 label: NSLocalizedString("当前详情", comment: "手表用量统计向导字段"),
                 value: {
                     let detail = viewModel.state.detail
+                    let breakdown = detail.tokenBreakdown ?? UsageAnalyticsTokenBreakdown.resolve(for: detail.tokenTotals)
                     return .dictionary([
                         "title": .string(detail.title),
                         "subtitle": .string(detail.subtitle),
@@ -194,8 +195,8 @@ struct UsageAnalyticsView: View {
                         "success_count": .int(detail.successCount),
                         "failed_count": .int(detail.failedCount),
                         "cancelled_count": .int(detail.cancelledCount),
-                        "total_tokens": .int(detail.tokenTotals.totalTokens),
-                        "non_cached_tokens": .int(detail.nonCachedTokens)
+                        "total_tokens": .int(breakdown.totalTokens),
+                        "non_cached_tokens": .int(breakdown.nonCachedTokens)
                     ])
                 }
             )
@@ -501,6 +502,7 @@ private struct WatchUsageAnalyticsDetailView: View {
                 label: NSLocalizedString("当前详情", comment: "手表用量看板向导详情摘要"),
                 value: {
                     let detail = viewModel.state.detail
+                    let breakdown = detail.tokenBreakdown ?? UsageAnalyticsTokenBreakdown.resolve(for: detail.tokenTotals)
                     return .dictionary([
                         "title": .string(detail.title),
                         "subtitle": .string(detail.subtitle),
@@ -508,13 +510,13 @@ private struct WatchUsageAnalyticsDetailView: View {
                         "success_count": .int(detail.successCount),
                         "failed_count": .int(detail.failedCount),
                         "cancelled_count": .int(detail.cancelledCount),
-                        "total_tokens": .int(detail.tokenTotals.totalTokens),
-                        "non_cached_tokens": .int(detail.nonCachedTokens),
-                        "input_tokens": .int(detail.tokenTotals.sentTokens),
-                        "output_tokens": .int(detail.tokenTotals.receivedTokens),
-                        "thinking_tokens": .int(detail.tokenTotals.thinkingTokens),
-                        "cache_write_tokens": .int(detail.tokenTotals.cacheWriteTokens),
-                        "cache_read_tokens": .int(detail.tokenTotals.cacheReadTokens),
+                        "total_tokens": .int(breakdown.totalTokens),
+                        "non_cached_tokens": .int(breakdown.nonCachedTokens),
+                        "input_tokens": .int(breakdown.inputTokens),
+                        "output_tokens": .int(breakdown.outputTokens),
+                        "thinking_tokens": .int(breakdown.thinkingTokens),
+                        "cache_write_tokens": .int(breakdown.cacheWriteTokens),
+                        "cache_read_tokens": .int(breakdown.cacheReadTokens),
                         "cache_hit_rate": detail.cacheHitRate.map(JSONValue.double) ?? .null,
                         "provider_count": .int(detail.providerBreakdown.count),
                         "model_count": .int(detail.topModels.count),

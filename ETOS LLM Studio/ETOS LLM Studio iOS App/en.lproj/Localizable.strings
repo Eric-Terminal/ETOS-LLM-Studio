@@ -7597,7 +7597,7 @@
 "session_usage.missing_cost" = "%d requests could not be priced.";
 "session_usage.cost_note" = "Estimated from your configured model prices and each request’s timestamp (skipping requests without usage or pricing). Uses your chosen pricing unit for reference only—check your provider dashboard for actual billing.";
 "session_usage.missing_usage" = "%d requests did not report token usage.";
-"session_usage.token_note" = "Reasoning and cache tokens are often already counted inside input or output totals by the provider, so they aren’t added twice to the grand total.";
+"session_usage.token_note" = "Input, cache write, cache read, output, and thinking are shown as non-overlapping net amounts that sum to total tokens.";
 "session_usage.request_count" = "Requests";
 "session_usage.intro" = "Totals all recorded API requests for this conversation, including retries and helper tasks like title generation. Branching a chat doesn’t double-count past history, and deleting messages keeps usage already spent (requests made before tracking began aren’t included).";
 
@@ -8678,7 +8678,7 @@
 "usage_dashboard.chart.empty" = "No token activity in this period";
 "usage_dashboard.chart.title" = "Token Timeline";
 "usage_dashboard.chart.tooltip_value" = "%@ tokens · %@ req";
-"usage_dashboard.detail.accounting_note" = "Thinking and cached tokens may already be included in input or output totals and are not double-counted. Estimated costs use your current model pricing.";
+"usage_dashboard.detail.accounting_note" = "Input, cache write, cache read, output, and thinking are shown as non-overlapping net amounts that sum to total tokens. Estimated costs use your current model pricing.";
 "usage_dashboard.detail.guide_title" = "Usage Details";
 "usage_dashboard.detail.leaderboard_counts" = "Leaderboard Counts";
 "usage_dashboard.detail.nav_title" = "Usage";

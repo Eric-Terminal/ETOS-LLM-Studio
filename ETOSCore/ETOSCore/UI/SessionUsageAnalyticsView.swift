@@ -156,7 +156,7 @@ public struct SessionUsageAnalyticsView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                    Text(NSLocalizedString("session_usage.token_note", value: "Thinking and cache details may already be included in input or output tokens and are not added to the total again.", comment: "会话 Token 明细口径"))
+                    Text(NSLocalizedString("session_usage.token_note", value: "Input, cache write, cache read, output, and thinking are shown as non-overlapping net amounts that sum to total tokens.", comment: "会话 Token 明细口径"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                     Text(NSLocalizedString("session_usage.cost_note", value: "Estimates use current model prices and each request's time. Missing usage or prices are excluded. Amounts use the unit configured in model pricing and are not a provider bill.", comment: "会话费用统计口径"))
@@ -259,7 +259,7 @@ public struct SessionUsageAnalyticsView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Text(NSLocalizedString("session_usage.token_note", value: "Thinking and cache details may already be included in input or output tokens and are not added to the total again.", comment: "会话 Token 明细口径"))
+            Text(NSLocalizedString("session_usage.token_note", value: "Input, cache write, cache read, output, and thinking are shown as non-overlapping net amounts that sum to total tokens.", comment: "会话 Token 明细口径"))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
             Text(NSLocalizedString("session_usage.cost_note", value: "Estimates use current model prices and each request's time. Missing usage or prices are excluded. Amounts use the unit configured in model pricing and are not a provider bill.", comment: "会话费用统计口径"))
