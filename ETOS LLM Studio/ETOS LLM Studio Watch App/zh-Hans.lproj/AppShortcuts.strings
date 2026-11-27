@@ -2,3 +2,8 @@
 "保存到 ${applicationName} 记忆" = "保存到 ${applicationName} 记忆";
 "查看 ${applicationName} Agent 状态" = "查看 ${applicationName} Agent 状态";
 "询问 ${applicationName}" = "询问 ${applicationName}";
+
+"用 ${applicationName} 发送消息" = "用 ${applicationName} 发送消息";
+"用 ${applicationName} 继续会话" = "用 ${applicationName} 继续会话";
+"列出 ${applicationName} 会话" = "列出 ${applicationName} 会话";
+"打开 ${applicationName} 会话" = "打开 ${applicationName} 会话";

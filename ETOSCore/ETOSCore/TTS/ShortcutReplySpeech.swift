@@ -9,6 +9,7 @@ enum ShortcutReplySpeech {
     struct Preference: Codable, Hashable, Sendable {
         let runID: UUID
         let readAloud: Bool
+        var managesNotifications: Bool? = nil
     }
 
     struct Part: Equatable, Sendable {

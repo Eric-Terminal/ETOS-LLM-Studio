@@ -2,3 +2,8 @@
 "保存到 ${applicationName} 记忆" = "Enregistrer dans la mémoire de ${applicationName}";
 "查看 ${applicationName} Agent 状态" = "Vérifier l’état de l’Agent dans ${applicationName}";
 "询问 ${applicationName}" = "Demander à ${applicationName}";
+
+"用 ${applicationName} 发送消息" = "Envoyer un message avec ${applicationName}";
+"用 ${applicationName} 继续会话" = "Poursuivre une conversation avec ${applicationName}";
+"列出 ${applicationName} 会话" = "Lister les conversations de ${applicationName}";
+"打开 ${applicationName} 会话" = "Ouvrir une conversation dans ${applicationName}";

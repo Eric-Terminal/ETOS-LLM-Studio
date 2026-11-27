@@ -40,6 +40,7 @@ extension ChatService {
         existingInputMessageID: UUID? = nil,
         requestedLocalAgentMode: LocalAgentMode? = nil,
         shortcutReadAloud: Bool? = nil,
+        shortcutSubmission: ShortcutChatSubmission? = nil,
         onMessagesPrepared: ChatSendPresentationHandler? = nil
     ) async {
         await waitForInitialPersistenceStateIfNeeded()
@@ -59,7 +60,7 @@ extension ChatService {
         }
 
         // 新增后台等待前固定目标与模型；输入准备期间切换界面不能改写本轮路由。
-        let runConfiguredModelIdentifier = conversationRun?.requestConfiguration.modelIdentifier
+        let runConfiguredModelIdentifier = shortcutSubmission?.modelID ?? conversationRun?.requestConfiguration.modelIdentifier
         let runConfiguredModel = runConfiguredModelIdentifier.flatMap { identifier in
             activatedConversationModels.first(where: { $0.id == identifier })
         }
@@ -92,14 +93,12 @@ extension ChatService {
 
         // 只有图像类型模型进入独立生图通道，聊天模型的图片输出由对话响应处理。
         // 已排队的 Run 必须使用入队时固化的模型；用户后来切换全局模型不能污染它。
-        if let conversationRun, runConfiguredModelIdentifier != nil, runConfiguredModel == nil {
+        if runConfiguredModelIdentifier != nil, runConfiguredModel == nil {
             let reason = NSLocalizedString("错误: 没有选中的可用模型。请在设置中激活一个模型。", comment: "No active model error")
             addErrorMessage(reason, sessionID: currentSession.id)
-            _ = Persistence.updateConversationRunStatus(
-                id: conversationRun.id,
-                status: .failed,
-                errorMessage: reason
-            )
+            if let conversationRun {
+                _ = Persistence.updateConversationRunStatus(id: conversationRun.id, status: .failed, errorMessage: reason)
+            }
             requestStatusSubject.send(.error)
             return
         }
@@ -124,6 +123,7 @@ extension ChatService {
                 runnableModel: selectedModel,
                 targetSessionID: currentSession.id,
                 shortcutReadAloud: shortcutReadAloud ?? conversationRun?.shortcutReadAloud,
+                shortcutSubmission: shortcutSubmission,
                 onMessagesPrepared: onMessagesPrepared
             )
             return
@@ -263,14 +263,16 @@ extension ChatService {
                 selectedAgentMCPServerIDs: steeringMCPServerIDs
             )
             var steeringRun = ConversationRun(
+                id: shortcutSubmission?.id ?? UUID(),
                 sessionID: currentSession.id,
                 triggerEventID: eventID,
                 status: .queued,
                 requestConfiguration: steeringConfiguration
             )
             steeringRun.shortcutReadAloud = shortcutReadAloud
-            _ = Persistence.saveConversationRun(steeringRun)
-            _ = Persistence.saveConversationEvent(
+            steeringRun.requestConfiguration.shortcutSpeech?.managesNotifications = shortcutSubmission != nil
+            let savedRun = Persistence.saveConversationRun(steeringRun)
+            let savedEvent = savedRun && Persistence.saveConversationEvent(
                 ConversationEvent(
                     id: eventID,
                     destinationSessionID: currentSession.id,
@@ -280,6 +282,12 @@ extension ChatService {
                     payloadJSON: encodeConversationToolResult(["source": "user_steering"])
                 )
             )
+            guard savedEvent else {
+                if savedRun { _ = Persistence.updateConversationRunStatus(id: steeringRun.id, status: .failed) }
+                addErrorMessage(ETOSSystemEntryError.persistenceUnavailable.localizedDescription, sessionID: currentSession.id)
+                return
+            }
+            await shortcutSubmission?.accepted(currentSession)
             publishParticipantActivityIfNeeded(
                 sessionID: currentSession.id,
                 messageID: triggerMessage.id
@@ -441,6 +449,7 @@ extension ChatService {
         )
         let isNewRootRun = conversationRun == nil
         var runtimeRun = conversationRun ?? ConversationRun(
+            id: shortcutSubmission?.id ?? UUID(),
             sessionID: currentSession.id,
             requestConfiguration: requestConfiguration
         )
@@ -448,8 +457,15 @@ extension ChatService {
         runtimeRun.startedAt = runtimeRun.startedAt ?? Date()
         runtimeRun.requestConfiguration = requestConfiguration
         runtimeRun.shortcutReadAloud = shortcutReadAloud ?? conversationRun?.shortcutReadAloud
+        runtimeRun.requestConfiguration.shortcutSpeech?.managesNotifications = shortcutSubmission != nil || conversationRun?.shortcutManagesNotifications == true
         runtimeRun.loadingMessageID = loadingMessage.id
-        _ = Persistence.saveConversationRun(runtimeRun)
+        let savedRun = Persistence.saveConversationRun(runtimeRun)
+        if !savedRun, shortcutSubmission != nil {
+            addErrorMessage(ETOSSystemEntryError.persistenceUnavailable.localizedDescription, sessionID: currentSession.id)
+            emitSessionRequestStatus(.error, sessionID: currentSession.id)
+            return
+        }
+        await shortcutSubmission?.accepted(currentSession)
         if isNewRootRun {
             _ = Persistence.saveConversationExecutionBudget(
                 ConversationExecutionBudget(
@@ -474,7 +490,8 @@ extension ChatService {
                 conversationRunID: runtimeRun.id,
                 rootConversationRunID: runtimeRun.rootRunID,
                 shortcutReadAloud: runtimeRun.shortcutReadAloud,
-                shortcutInvocation: shortcutReadAloud == true ? ShortcutReplySpeech.invocation : nil
+                shortcutManagesNotifications: runtimeRun.shortcutManagesNotifications,
+                shortcutInvocation: conversationRun == nil && shortcutReadAloud == true ? ShortcutReplySpeech.invocation : nil
             ),
             for: currentSession.id
         )

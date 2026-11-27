@@ -3,7 +3,7 @@ import Foundation
 /// 系统可以在首屏出现前解析会话参数。查询和执行都要遵守与前台相同的解锁状态。
 public enum SystemChatShortcuts {
     @MainActor
-    private static func prepareAccess() async throws {
+    static func prepareAccess() async throws {
         try await Task.detached(priority: .userInitiated) {
             guard !DatabaseEncryptionManager.shared.requiresManualUnlock else {
                 throw ETOSSystemEntryError.databaseLocked
@@ -122,7 +122,7 @@ public enum SystemChatShortcuts {
         await AppLocalNotificationCenter.shared.requestOpenChatSession(id: sessionID)
     }
 
-    private static func visibleSession(id: UUID) throws -> ChatSession {
+    static func visibleSession(id: UUID) throws -> ChatSession {
         guard let session = Persistence.loadChatSession(id: id), !session.isTemporary, !session.isEmbeddedSubagent else {
             throw ETOSSystemEntryError.sessionNotFound
         }

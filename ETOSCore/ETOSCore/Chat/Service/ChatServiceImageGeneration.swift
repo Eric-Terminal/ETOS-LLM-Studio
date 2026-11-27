@@ -18,6 +18,7 @@ extension ChatService {
         runtimeOverrideParameters: [String: JSONValue] = [:],
         targetSessionID: UUID? = nil,
         shortcutReadAloud: Bool? = nil,
+        shortcutSubmission: ShortcutChatSubmission? = nil,
         onMessagesPrepared: ChatSendPresentationHandler? = nil
     ) async {
         let currentSessionSnapshot = currentSessionSubject.value
@@ -175,6 +176,7 @@ extension ChatService {
             ))
         }
         let loadingMessage = ChatMessage(
+            id: shortcutSubmission?.id ?? UUID(),
             role: .assistant,
             content: "",
             requestedAt: requestedAt,
@@ -198,6 +200,7 @@ extension ChatService {
             return
         }
         let messages = messagesSnapshot(for: currentSession.id)
+        await shortcutSubmission?.accepted(currentSession)
         scheduleUserMessageAchievementDetectionIfNeeded(
             content: trimmedPrompt,
             userMessageCount: messages.filter { $0.role == .user }.count,
@@ -257,6 +260,7 @@ extension ChatService {
                     prompt: trimmedPrompt
                 ),
                 shortcutReadAloud: shortcutReadAloud,
+                shortcutManagesNotifications: shortcutSubmission != nil,
                 shortcutInvocation: shortcutReadAloud == true ? ShortcutReplySpeech.invocation : nil
             ),
             for: currentSession.id

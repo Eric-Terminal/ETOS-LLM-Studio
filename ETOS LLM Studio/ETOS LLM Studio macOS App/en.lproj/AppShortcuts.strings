@@ -1,2 +1,9 @@
 "询问 ${applicationName}" = "Ask ${applicationName}";
 "用 ${applicationName} 新建 Agent 任务" = "Start a new Agent task with ${applicationName}";
+
+"用 ${applicationName} 发送消息" = "Send a message with ${applicationName}";
+"用 ${applicationName} 继续会话" = "Continue a conversation with ${applicationName}";
+"列出 ${applicationName} 会话" = "List ${applicationName} conversations";
+"打开 ${applicationName} 会话" = "Open a conversation in ${applicationName}";
+"保存到 ${applicationName} 记忆" = "Save to ${applicationName} memory";
+"查看 ${applicationName} Agent 状态" = "Check ${applicationName} Agent status";

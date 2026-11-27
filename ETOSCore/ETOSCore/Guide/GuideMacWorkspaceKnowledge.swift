@@ -62,7 +62,7 @@ public enum GuideMacWorkspaceKnowledge {
             • 本机会话浏览器：从输入框快捷栏或工具中心打开，标签页按会话相互隔离。当 AI 正在浏览网页时，你可以随时点击“接管”亲自操作（如完成登录验证），交还控制权后不会擅自发新消息；开启“保留登录状态”后，新标签会复用本应用在 Mac 上独立的网站登录数据（与系统 Safari 互不干扰）。向导看不到网址、网页正文或 Cookie，也不能操控网页。
 
             七、语音朗读（TTS）与语音输入
-            • 在系统快捷指令中，将「听写文本」接到「继续指定会话」，选好目标会话即可。展开动作可关闭默认开启的「自动朗读回复」。该开关控制这次任务的工具进度和回复，与聊天窗口的自动朗读设置独立。
+            • 在 TTS 设置开启「回复完成后自动朗读」并保存，再在系统快捷指令中将「听写文本」接到「跟进会话」。展开动作可添加附件、打开「等待结果」或关闭「发送通知」。需要把回答交给下一个动作时，开启「等待结果」并选取「回复内容」。
             • 语音输出（TTS）：支持系统自带音色与 12 种云端协议。朗读模式、回复后自动朗读、系统语速/音调/音色、云端倍速等参数修改后需点保存生效；后台继续播放、音频缓存、正文过滤与切换当前服务则立即保存。自动朗读只针对当前会话刚刚生成完毕的新回复，不因打开历史、取消或失败而播放。服务编辑页可拿未保存草稿试听，也可将已缓存的云端语音导出为音频文件；已有密钥在向导中只写不可读，向导不能试听、播放、导出、保存或删除服务。
             • 语音输入：在设置中选好模式（转文字或直接发原始音频）、格式（AAC/WAV）与转写模型后，点聊天框旁的麦克风打开录音窗口——只有点击“开始”才会申请麦克风权限并开始录音（若系统权限弹窗出现较晚，迟到授权不会重新录音；取消识别也不会自动换其他语言重试）。录完可试听重录：选文字模式时需你点击“转写”（转写前核对模型配置，若中途改过设置重开录音窗即可），结果可修改后再插入输入框；选原始音频模式时会将录音挂为待发附件（未发出的录音只留在内存中），两种模式的最终发送仍手动进行。录音窗口对向导不包含录音、路径或识别正文，向导也不能替你录音、转写、播放、插入、发送或授予权限。
 
@@ -128,7 +128,7 @@ public enum GuideMacWorkspaceKnowledge {
             • Session Browser: open from Quick Actions or Tool Center with tabs isolated per conversation. Click Take Control anytime to interact with a page yourself (for example to sign in), and optionally enable Keep Login State so new tabs share persistent app-local website data separate from Safari. The guide never reads URLs, page content or Cookies and cannot drive the browser.
 
             7. Text to Speech (TTS) and Speech Input
-            • In Shortcuts, connect Dictate Text to Continue Session and choose a conversation. Expand the action to turn off Auto-read Replies. This switch controls spoken tool updates and replies for this task, independently of the chat window’s autoplay setting.
+            • Enable autoplay in TTS settings and save, then connect Dictate Text to Follow Up Session in Shortcuts. Expand the action to attach files, wait for the result, or turn off notifications. To pass the answer to the next action, enable Wait for Result and select Response Text from the output.
             • Text to Speech: supports macOS system voices and all 12 cloud TTS protocols. Mode, autoplay after replies, system rate/pitch/voice and cloud speed stay in a draft until Save, while background playback, caching, text filtering and active service selection save immediately. Reply autoplay triggers only when a live request finishes in the current chat—never when opening history or after a cancelled/failed request. Existing API keys are write-only, and the guide cannot preview, play, export, save or delete TTS services.
             • Speech Input: configure transcription vs. raw-audio mode, AAC/WAV format and your speech model in Settings, then click the chat microphone to open the recording window. Only clicking Start requests microphone permission and begins recording (late permission approval never starts recording on its own, and cancellation does not retry other locales). After stopping, click Transcribe to review and insert text into your draft (reopen the window if you changed speech model settings meanwhile), or attach raw audio—Unsent audio stays in memory until you manually send the message. Recording state never exposes audio, file paths or transcript text to the guide, and the guide cannot record, transcribe, play, insert, send or grant permission.
 

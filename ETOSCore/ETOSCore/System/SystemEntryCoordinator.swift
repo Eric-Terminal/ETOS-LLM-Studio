@@ -43,6 +43,20 @@ public struct ETOSSystemEntryTaskResult: Sendable {
 }
 
 public struct ETOSSystemEntryStatus: Sendable {
+    public var localizedDescription: String {
+        let label: String
+        switch status {
+        case .queued: label = NSLocalizedString("等待中", comment: "")
+        case .running: label = NSLocalizedString("运行中", comment: "")
+        case .waitingForApproval: label = NSLocalizedString("等待批准", comment: "")
+        case .waitingForInput: label = NSLocalizedString("等待输入", comment: "")
+        case .completed: label = NSLocalizedString("已完成", comment: "")
+        case .failed: label = NSLocalizedString("失败", comment: "")
+        case .cancelled: label = NSLocalizedString("已取消", comment: "")
+        }
+        return String(format: NSLocalizedString("%@：%@", comment: ""), sessionName, label)
+    }
+
     public let sessionID: UUID
     public let sessionName: String
     public let status: ETOSTaskSnapshotStatus
@@ -77,6 +91,7 @@ public final class SystemEntryCoordinator {
         kind: ETOSSystemEntryRequestKind = .appIntent,
         activate: Bool = true,
         shortcutReadAloud: Bool? = nil,
+        shortcutSubmission: ShortcutChatSubmission? = nil,
         fileAttachments: [FileAttachment] = [],
         imageAttachments: [ImageAttachment] = []
     ) async throws -> ETOSSystemEntryTaskResult {
@@ -101,7 +116,7 @@ public final class SystemEntryCoordinator {
         if activate {
             await chatService.selectSession(session)
         }
-        await send(trimmed, to: session.id, shortcutReadAloud: shortcutReadAloud,
+        await send(trimmed, to: session.id, shortcutReadAloud: shortcutReadAloud, shortcutSubmission: shortcutSubmission,
                    fileAttachments: fileAttachments, imageAttachments: imageAttachments)
         return result
     }
@@ -112,6 +127,7 @@ public final class SystemEntryCoordinator {
         requestID: UUID,
         kind: ETOSSystemEntryRequestKind = .appIntent,
         shortcutReadAloud: Bool? = nil,
+        shortcutSubmission: ShortcutChatSubmission? = nil,
         fileAttachments: [FileAttachment] = [],
         imageAttachments: [ImageAttachment] = []
     ) async throws -> ETOSSystemEntryTaskResult {
@@ -142,6 +158,7 @@ public final class SystemEntryCoordinator {
             trimmed,
             to: sessionID,
             shortcutReadAloud: shortcutReadAloud,
+            shortcutSubmission: shortcutSubmission,
             fileAttachments: fileAttachments,
             imageAttachments: imageAttachments
         )
@@ -149,6 +166,7 @@ public final class SystemEntryCoordinator {
     }
 
     public func stop(sessionID: UUID) async throws {
+        try await SystemChatShortcuts.prepareAccess()
         let sessionExists = await Task.detached(priority: .userInitiated) {
             Persistence.loadChatSession(id: sessionID) != nil
         }.value
@@ -157,6 +175,7 @@ public final class SystemEntryCoordinator {
     }
 
     public func status(sessionID: UUID? = nil) async throws -> ETOSSystemEntryStatus {
+        try await SystemChatShortcuts.prepareAccess()
         let storedSession = await Task.detached(priority: .userInitiated) {
             if let sessionID { return Persistence.loadChatSession(id: sessionID) }
             return Persistence.loadChatSessions().first
@@ -177,6 +196,7 @@ public final class SystemEntryCoordinator {
     }
 
     public func saveMemory(_ content: String, shortcutName: String) async throws -> MemoryItem {
+        try await SystemChatShortcuts.prepareAccess()
         let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw ETOSSystemEntryError.emptyPrompt }
         let item = await Task.detached(priority: .userInitiated) { [memoryManager] in
@@ -195,6 +215,7 @@ public final class SystemEntryCoordinator {
     }
 
     public func searchMemory(_ query: String, limit: Int = 5) async throws -> [MemoryItem] {
+        try await SystemChatShortcuts.prepareAccess()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw ETOSSystemEntryError.emptyPrompt }
         return await Task.detached(priority: .userInitiated) { [memoryManager] in
@@ -209,6 +230,7 @@ public final class SystemEntryCoordinator {
         _ content: String,
         to sessionID: UUID,
         shortcutReadAloud: Bool?,
+        shortcutSubmission: ShortcutChatSubmission?,
         fileAttachments: [FileAttachment] = [],
         imageAttachments: [ImageAttachment] = []
     ) async {
@@ -233,7 +255,8 @@ public final class SystemEntryCoordinator {
             imageAttachments: imageAttachments,
             fileAttachments: fileAttachments,
             targetSessionID: sessionID,
-            shortcutReadAloud: shortcutReadAloud
+            shortcutReadAloud: shortcutReadAloud,
+            shortcutSubmission: shortcutSubmission
         )
     }
 

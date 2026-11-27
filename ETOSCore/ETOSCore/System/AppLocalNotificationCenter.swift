@@ -253,6 +253,21 @@ public final class AppLocalNotificationCenter: NSObject, ObservableObject {
     }
 
     @discardableResult
+    func postShortcutTaskNotification(session: ETOSSessionSummary, requestID: UUID, failed: Bool = false) async -> Bool {
+        guard AppConfigStore.shared.enableBackgroundReplyNotification, await requestAuthorizationIfNeeded(),
+              (try? AppLockManager.shared.requireUnlockedForShortcut()) != nil else { return false }
+        let content = UNMutableNotificationContent()
+        content.title = failed ? NSLocalizedString("失败", comment: "") : NSLocalizedString("任务已开始", value: "Task started", comment: "")
+        content.body = session.name
+        content.threadIdentifier = appLocalNotificationChatReplyIdentifierPrefix
+        content.userInfo = Self.chatReplyFinishedUserInfo(sessionID: session.id)
+        content.sound = .default
+        return await addNotificationRequest(UNNotificationRequest(
+            identifier: "shortcut.\(requestID).\(failed ? "failed" : "started")", content: content, trigger: nil
+        ))
+    }
+
+    @discardableResult
     public func postChatReplyFinishedNotification(
         sessionID: UUID,
         sessionName: String?,

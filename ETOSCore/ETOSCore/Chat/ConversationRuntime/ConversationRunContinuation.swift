@@ -188,7 +188,8 @@ extension ChatService {
                 imageGenerationContext: nil,
                 conversationRunID: run.id,
                 rootConversationRunID: run.rootRunID,
-                shortcutReadAloud: run.shortcutReadAloud
+                shortcutReadAloud: run.shortcutReadAloud,
+                shortcutManagesNotifications: run.shortcutManagesNotifications
             ),
             for: run.sessionID
         )

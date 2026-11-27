@@ -446,6 +446,10 @@ extension ChatViewModel {
                 case .started:
                     prepareBackgroundReplyNotificationContext(for: event.sessionID, messages: event.messages)
                 case .finished:
+                    if event.shortcutManagesNotifications {
+                        pendingReplyNotificationContextBySessionID.removeValue(forKey: event.sessionID)
+                        break
+                    }
                     if event.sessionID == currentSession?.id {
                         notifyIfAssistantReplyFinishedInBackground(for: event.sessionID, messages: event.messages)
                         if !event.shortcutControlsSpeech { autoPlayLatestAssistantMessageIfNeeded() }

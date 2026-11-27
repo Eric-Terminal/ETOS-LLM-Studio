@@ -125,12 +125,14 @@ public class ChatService {
         /// 固定事件发生时的消息，通知不能依赖异步渲染缓存或稍后切换到的会话。
         public let messages: [ChatMessage]
         public let shortcutControlsSpeech: Bool
+        public let shortcutManagesNotifications: Bool
 
-        public init(sessionID: UUID, status: SessionRequestStatus, messages: [ChatMessage], shortcutControlsSpeech: Bool = false) {
+        public init(sessionID: UUID, status: SessionRequestStatus, messages: [ChatMessage], shortcutControlsSpeech: Bool = false, shortcutManagesNotifications: Bool = false) {
             self.sessionID = sessionID
             self.status = status
             self.messages = messages
             self.shortcutControlsSpeech = shortcutControlsSpeech
+            self.shortcutManagesNotifications = shortcutManagesNotifications
         }
     }
 
@@ -238,6 +240,7 @@ public class ChatService {
         var conversationRunID: UUID? = nil
         var rootConversationRunID: UUID? = nil
         var shortcutReadAloud: Bool? = nil
+        var shortcutManagesNotifications = false
         var shortcutInvocation: ShortcutReplySpeech.Invocation?
         var hasFinishedResponse = false
     }
@@ -726,7 +729,8 @@ public class ChatService {
                 : []
             sessionRequestStatusSubject.send(SessionRequestStatusEvent(
                 sessionID: sessionID, status: status, messages: messages,
-                shortcutControlsSpeech: context?.shortcutReadAloud != nil
+                shortcutControlsSpeech: context?.shortcutReadAloud != nil,
+                shortcutManagesNotifications: context?.shortcutManagesNotifications == true
             ))
             switch status {
             case .started:

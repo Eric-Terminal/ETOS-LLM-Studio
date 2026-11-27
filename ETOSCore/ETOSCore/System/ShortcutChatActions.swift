@@ -1,0 +1,158 @@
+import AppIntents
+import Foundation
+import UniformTypeIdentifiers
+
+/// 只有消息和运行记录都已写入后才通知快捷指令进入下一步。
+public final class ShortcutChatSubmission: Sendable {
+    let id: UUID
+    let modelID: String?
+    private let sendsNotifications: Bool
+    private let onAccepted: @Sendable (ETOSSessionSummary) -> Void
+    @MainActor private(set) var startNotification: Task<Void, Never>?
+
+    init(id: UUID, modelID: String?, sendsNotifications: Bool = false,
+         onAccepted: @escaping @Sendable (ETOSSessionSummary) -> Void) {
+        self.id = id
+        self.modelID = modelID
+        self.sendsNotifications = sendsNotifications
+        self.onAccepted = onAccepted
+    }
+
+    @MainActor
+    func accepted(_ session: ChatSession) {
+        let target = ETOSSessionSummary(id: session.id, name: session.name)
+        onAccepted(target)
+        if sendsNotifications {
+            // 通知授权或通知中心的延迟不能阻塞本次模型请求。
+            startNotification = Task { [id] in
+                _ = await AppLocalNotificationCenter.shared.postShortcutTaskNotification(session: target, requestID: id)
+            }
+        }
+    }
+}
+
+public struct ShortcutChatResult: Sendable {
+    public let session: ETOSSessionSummary
+    public let response: String?
+
+    public var dialogText: String {
+        response.map { String($0.prefix(500)) } ?? NSLocalizedString("消息已发送。", comment: "")
+    }
+}
+
+extension SystemChatShortcuts {
+    @concurrent
+    public static func modelChoices() async throws -> [(id: String, name: String)] {
+        try await prepareAccess()
+        let service = ChatService.shared
+        await service.waitForInitialPersistenceStateIfNeeded()
+        return service.activatedConversationModels.map { choice in
+            let name = choice.model.displayName.isEmpty ? choice.model.modelName : choice.model.displayName
+            return (choice.id, "\(name) · \(choice.provider.name)")
+        }
+    }
+
+    @concurrent
+    public static func submit(
+        _ prompt: String, sessionID: UUID?, mode: LocalAgentMode = .chat, title: String? = nil,
+        attachments: [IntentFile] = [], modelID: String? = nil, waitForResult: Bool,
+        sendNotifications: Bool, readAloud: Bool? = nil, requestID: UUID = UUID()
+    ) async throws -> ShortcutChatResult {
+#if os(iOS)
+        // 快捷指令可以在接收消息后立即返回，后台时间须由实际处理这条消息的任务持有。
+        let backgroundTask = await ApplicationBackgroundTaskLease(name: "chat.shortcut.submit")
+#endif
+        try await prepareAccess()
+        let service = ChatService.shared
+        await service.waitForInitialPersistenceStateIfNeeded()
+        if let sessionID { _ = try visibleSession(id: sessionID) }
+        if let modelID, !service.activatedConversationModels.contains(where: { $0.id == modelID }) {
+            throw NSError(domain: "Shortcuts", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: NSLocalizedString("错误: 没有选中的可用模型。请在设置中激活一个模型。", comment: "")
+            ])
+        }
+        var images: [ImageAttachment] = []
+        var files: [FileAttachment] = []
+        for attachment in attachments {
+            let type = attachment.type ?? UTType(filenameExtension: (attachment.filename as NSString).pathExtension)
+            let mime = type?.preferredMIMEType ?? "application/octet-stream"
+            if type?.conforms(to: .image) == true {
+                images.append(ImageAttachment(data: attachment.data, mimeType: mime, fileName: attachment.filename))
+            } else {
+                files.append(FileAttachment(data: attachment.data, mimeType: mime, fileName: attachment.filename))
+            }
+        }
+        let speaks: Bool
+        if let readAloud { speaks = readAloud }
+        else { speaks = try await TTSConfigurationLibrary.shared.snapshot().settings.autoPlayAfterAssistantResponse }
+
+        let (updates, output) = AsyncThrowingStream<ShortcutChatResult, Error>.makeStream()
+        let submission = ShortcutChatSubmission(id: requestID, modelID: modelID, sendsNotifications: sendNotifications) { target in
+            if !waitForResult { output.yield(ShortcutChatResult(session: target, response: nil)) }
+        }
+        let worker = Task { @MainActor [images, files] in
+#if os(iOS)
+            defer { backgroundTask.end() }
+#endif
+            do {
+                try await ShortcutReplySpeech.withPlayback(enabled: speaks) {
+                    let coordinator = SystemEntryCoordinator.shared
+                    let receipt: ETOSSystemEntryTaskResult
+                    if let sessionID {
+                        receipt = try await coordinator.continueTask(
+                            sessionID: sessionID, prompt: prompt, requestID: requestID, shortcutReadAloud: speaks,
+                            shortcutSubmission: submission, fileAttachments: files, imageAttachments: images)
+                    } else {
+                        receipt = try await coordinator.startTask(
+                            prompt: prompt, mode: mode, title: title, requestID: requestID, activate: false,
+                            shortcutReadAloud: speaks, shortcutSubmission: submission, fileAttachments: files, imageAttachments: images)
+                    }
+                    await submission.startNotification?.value
+                    let result = try await shortcutResult(receipt, requestID: requestID,
+                                                          waitForResult: waitForResult, sendNotifications: sendNotifications)
+                    // 文本交给下一步后，播放任务仍持有自己的音频会话，直到最后一段读完。
+                    if waitForResult || receipt.wasAlreadyHandled { output.yield(result) }
+                }
+                output.finish()
+            } catch { output.finish(throwing: error) }
+        }
+        return try await withTaskCancellationHandler {
+            var iterator = updates.makeAsyncIterator()
+            guard let result = try await iterator.next() else { throw CancellationError() }
+            try Task.checkCancellation()
+            try await AppLockManager.shared.requireUnlockedForShortcut()
+            return result
+        } onCancel: { worker.cancel() }
+    }
+
+    @concurrent
+    private static func shortcutResult(
+        _ receipt: ETOSSystemEntryTaskResult, requestID: UUID, waitForResult: Bool, sendNotifications: Bool
+    ) async throws -> ShortcutChatResult {
+        let session = try visibleSession(id: receipt.sessionID)
+        let target = ETOSSessionSummary(id: session.id, name: session.name)
+        if receipt.wasAlreadyHandled && !waitForResult { return ShortcutChatResult(session: target, response: nil) }
+        do {
+            // 会话可能连续收到两个快捷指令。只跟随本次运行，包含等待工具或排队后生成的新消息 ID。
+            guard let store = Persistence.activeGRDBStore() else { throw ETOSSystemEntryError.persistenceUnavailable }
+            let messageID = try await store.shortcutReplyID(for: requestID)
+            try Task.checkCancellation()
+            try await AppLockManager.shared.requireUnlockedForShortcut()
+            let messages = ChatService.shared.messagesSnapshot(for: session.id)
+            guard let reply = messages.last(where: { $0.id == messageID }), reply.role == .assistant,
+                  !reply.isReceivingStream, !reply.content.isEmpty, (reply.toolCalls ?? []).isEmpty else {
+                throw ETOSSystemEntryError.noTextReply
+            }
+            if sendNotifications && !receipt.wasAlreadyHandled && AppConfigStore.boolValue(for: .enableBackgroundReplyNotification) {
+                _ = await AppLocalNotificationCenter.shared.postChatReplyFinishedNotification(
+                    sessionID: session.id, sessionName: target.name, snippet: String(reply.content.prefix(120)), messageID: reply.id)
+            }
+            return ShortcutChatResult(session: target, response: waitForResult ? reply.content : nil)
+        } catch {
+            if sendNotifications && !receipt.wasAlreadyHandled && !(error is CancellationError) {
+                _ = await AppLocalNotificationCenter.shared.postShortcutTaskNotification(session: target, requestID: requestID, failed: true)
+            }
+            throw error
+        }
+    }
+}

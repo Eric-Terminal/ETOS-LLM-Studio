@@ -1,2 +1,9 @@
 "询问 ${applicationName}" = "詢問 ${applicationName}";
 "用 ${applicationName} 新建 Agent 任务" = "用 ${applicationName} 建立 Agent 任務";
+
+"用 ${applicationName} 发送消息" = "用 ${applicationName} 傳送訊息";
+"用 ${applicationName} 继续会话" = "用 ${applicationName} 繼續對話";
+"列出 ${applicationName} 会话" = "列出 ${applicationName} 對話";
+"打开 ${applicationName} 会话" = "開啟 ${applicationName} 對話";
+"保存到 ${applicationName} 记忆" = "儲存到 ${applicationName} 記憶";
+"查看 ${applicationName} Agent 状态" = "查看 ${applicationName} Agent 狀態";

@@ -2,3 +2,8 @@
 "保存到 ${applicationName} 记忆" = "${applicationName}のメモリに保存";
 "查看 ${applicationName} Agent 状态" = "${applicationName}のAgentステータスを確認";
 "询问 ${applicationName}" = "${applicationName} に質問";
+
+"用 ${applicationName} 发送消息" = "${applicationName} でメッセージを送信";
+"用 ${applicationName} 继续会话" = "${applicationName} で会話を続ける";
+"列出 ${applicationName} 会话" = "${applicationName} の会話を一覧表示";
+"打开 ${applicationName} 会话" = "${applicationName} の会話を開く";

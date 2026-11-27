@@ -8876,3 +8876,24 @@ Por favor Generar a short, concise Título for este conversation based encendido
 "responseFields.deletePath" = "Eliminar ruta";
 "responseFields.emptyDraftEntry" = "(Ruta vacía)";
 "responseFields.detailFooter" = "Las rutas duplicadas en un mismo campo se fusionan al guardar. Los cambios permanecen en el borrador hasta guardar el proveedor.";
+
+"任务已开始" = "Tarea iniciada";
+"等待结果" = "Esperar el resultado";
+"发送通知" = "Enviar notificaciones";
+"开启后，可将回复内容传给下一步。" = "Activa esta opción para pasar la respuesta a la siguiente acción.";
+"任务开始和结束时通知，遵循应用的通知设置。" = "Notifica al iniciar y terminar la tarea, según los ajustes de la app.";
+"返回回答文本，可选择已有会话继续提问。" = "Devuelve la respuesta como texto. Puedes continuar una conversación existente.";
+"向 ETOS 询问${prompt}" = "Preguntar a ETOS ${prompt}";
+"向 ETOS 发送${prompt}" = "Enviar ${prompt} a ETOS";
+"在 ETOS 中执行${prompt}" = "Ejecutar ${prompt} en ETOS";
+"读取${session}的最近回复" = "Obtener la última respuesta de ${session}";
+"查看${session}的状态" = "Ver el estado de ${session}";
+"停止${session}的任务" = "Detener la tarea de ${session}";
+"将${content}保存到记忆" = "Guardar ${content} en la memoria";
+"搜索包含${query}的记忆" = "Buscar recuerdos que contengan ${query}";
+"打开${session}" = "Abrir ${session}";
+"打开${memory}" = "Abrir ${memory}";
+"发送提示" = "Enviar indicación";
+"跟进会话" = "Continuar conversación";
+"获取会话状态" = "Obtener estado de la conversación";
+"快捷指令提示词" = "Indicación";

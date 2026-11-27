@@ -283,6 +283,10 @@ public struct ConversationRun: Identifiable, Codable, Hashable, Sendable {
         }
     }
 
+    var shortcutManagesNotifications: Bool {
+        shortcutReadAloud != nil && requestConfiguration.shortcutSpeech?.managesNotifications == true
+    }
+
     public let id: UUID
     public let sessionID: UUID
     public let rootRunID: UUID

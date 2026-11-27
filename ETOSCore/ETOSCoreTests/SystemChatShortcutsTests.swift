@@ -64,7 +64,19 @@ extension ChatServiceTests {
         #expect(id != foreground.id)
         #expect(Persistence.localAgentMode(sessionID: id) == .chat)
         let requestID = UUID()
-        _ = try await entry.continueTask(sessionID: id, prompt: "再问一次", requestID: requestID, shortcutReadAloud: false)
+        let (accepted, acceptance) = AsyncStream<UUID>.makeStream()
+        let submission = ShortcutChatSubmission(id: requestID, modelID: nil) { session in
+            acceptance.yield(session.id)
+        }
+        _ = try await entry.continueTask(sessionID: id, prompt: "再问一次", requestID: requestID, shortcutReadAloud: false,
+                                         shortcutSubmission: submission)
+        acceptance.finish()
+        var iterator = accepted.makeAsyncIterator()
+        #expect(await iterator.next() == id)
+        let store = try #require(Persistence.activeGRDBStore())
+        let replyID = try await store.shortcutReplyID(for: requestID)
+        #expect(chatService.messagesSnapshot(for: id).first(where: { $0.id == replyID })?.content == "聊天回复")
+        #expect(Persistence.loadConversationRun(id: requestID)?.shortcutManagesNotifications == true)
         #expect(Persistence.loadLatestConversationRun(sessionID: id)?.shortcutReadAloud == false)
         let repeated = try await entry.continueTask(sessionID: id, prompt: "再问一次", requestID: requestID, shortcutReadAloud: true)
         #expect(repeated.wasAlreadyHandled)
@@ -77,5 +89,26 @@ extension ChatServiceTests {
         #expect(matches.map(\.id) == [id])
         let restored = try await SystemChatShortcuts.sessions(identifiers: [foreground.id, UUID(), id])
         #expect(restored.map(\.id) == [foreground.id, id])
+    }
+
+    @MainActor
+    @Test("同时等待同一会话的两次运行时，返回各自最终的回复编号")
+    func shortcutWaitsForItsOwnRun() async throws {
+        await cleanup()
+        let session = chatService.createSavedSession(name: "并发快捷指令")
+        let first = ConversationRun(sessionID: session.id, status: .queued, requestConfiguration: .init())
+        let second = ConversationRun(sessionID: session.id, status: .running, requestConfiguration: .init())
+        #expect(Persistence.saveConversationRun(first))
+        #expect(Persistence.saveConversationRun(second))
+        let store = try #require(Persistence.activeGRDBStore())
+        async let firstReply = store.shortcutReplyID(for: first.id)
+        async let secondReply = store.shortcutReplyID(for: second.id)
+        let firstID = UUID(), secondID = UUID()
+        #expect(Persistence.updateConversationRunStatus(id: second.id, status: .completed, loadingMessageID: secondID))
+        let receivedSecond = try await secondReply
+        #expect(receivedSecond == secondID)
+        #expect(Persistence.updateConversationRunStatus(id: first.id, status: .completed, loadingMessageID: firstID))
+        let receivedFirst = try await firstReply
+        #expect(receivedFirst == firstID)
     }
 }
