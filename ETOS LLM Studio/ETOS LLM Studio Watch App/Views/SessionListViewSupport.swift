@@ -77,6 +77,7 @@ struct BatchSelectableSessionRow: View {
             HStack(spacing: 8) {
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(isSelected ? Color.accentColor : Color.secondary)
+                RoleplayGroupAvatar(sessionID: session.id)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(session.name)
                         .etFont(.footnote)
@@ -440,6 +441,7 @@ struct SessionRowView: View {
     var body: some View {
         Button(action: { onSessionSelected(session, nil) }) {
             HStack(alignment: .center) {
+                RoleplayGroupAvatar(sessionID: session.id)
                 VStack(alignment: .leading, spacing: 3) {
                     MarqueeText(content: session.name, uiFont: .preferredFont(forTextStyle: .headline))
                         .foregroundColor(.primary)

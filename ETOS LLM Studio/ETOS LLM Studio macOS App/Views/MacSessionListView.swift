@@ -96,6 +96,7 @@ struct MacSessionListView: View {
         List(selection: Binding(get: { workspace.currentSession?.id }, set: { workspace.selectSession($0) })) {
             ForEach(model.snapshot.sessions) { row in
                 HStack {
+                    RoleplayGroupAvatar(sessionID: row.id)
                     VStack(alignment: .leading) {
                         Text(row.session.name).lineLimit(1)
                         if !row.subtitle.isEmpty { Text(row.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1) }

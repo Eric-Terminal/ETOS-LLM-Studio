@@ -11,6 +11,7 @@ struct MacRoleplayCharacterDetail: View {
     var body: some View {
         Form {
             if let row = model.snapshot.charactersByID[characterID] {
+                RoleplayCharacterGroupDetail(card: row.character)
                 Section(NSLocalizedString("角色资料", comment: "")) {
                     NavigationLink(NSLocalizedString("avatar.set", value: "Set Avatar", comment: "")) {
                         ChatAvatarEditorView(target: .character(characterID))
@@ -63,7 +64,7 @@ struct MacRoleplayCharacterDetail: View {
                 .readOnly("has_avatar", label: NSLocalizedString("头像", comment: ""), value: { .bool(model.snapshot.charactersByID[characterID]?.character.avatarFileName != nil) }),
                 .readOnly("regex_requires_navigation", label: NSLocalizedString("角色正则", comment: ""), value: { .bool(true) }),
                 .readOnly("scripts_require_navigation", label: NSLocalizedString("助手脚本", comment: ""), value: { .bool(true) })
-            ]
+            ] + (model.snapshot.charactersByID[characterID].map { [RoleplayCharacterGroupDetail.guide($0.character)] } ?? [])
         )
     }
 

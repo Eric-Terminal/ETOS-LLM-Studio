@@ -417,6 +417,7 @@ struct RoleplayCharacterProfileEditorView: View {
                 minimumHeight: 180
             )
 
+            RoleplayCharacterGroupFields(card: $character)
             Section(NSLocalizedString("候选开场白", comment: "Alternate greetings")) {
                 if greetingDrafts.isEmpty {
                     Text(NSLocalizedString("暂无候选开场白。", comment: "No alternate greetings"))
@@ -496,6 +497,12 @@ struct RoleplayCharacterProfileEditorView: View {
                 ? NSLocalizedString("新增角色卡", comment: "Add character card title")
                 : NSLocalizedString("角色卡资料", comment: "Character card profile title")
         )
+        .guideSettingsPageContext(id: GuidePageID(rawValue: "roleplay-character-profile-\(character.id)"),
+            title: NSLocalizedString("角色卡资料", comment: ""), documents: [.init(id: "roleplay", title: "Roleplay")],
+            settings: isSaving ? [] : RoleplayCharacterGroupFields.profileGuide($character, tags: $tagsText, variables: $initialVariablesJSON,
+                greetings: Binding(get: { greetingDrafts.map(\.text) }, set: { values in
+                    greetingDrafts = values.enumerated().map { RoleplayGreetingDraft(number: $0.offset + 1, text: $0.element) }
+                })))
         .navigationBarTitleDisplayMode(.inline)
         .alert(
             NSLocalizedString("无法保存角色卡", comment: "Unable to save character card"),

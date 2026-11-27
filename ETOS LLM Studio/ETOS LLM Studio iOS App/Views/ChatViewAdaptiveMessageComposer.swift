@@ -98,6 +98,14 @@ extension TelegramMessageComposer {
                         accessibilityReduceMotion ? .opacity : .scale(scale: 0.82, anchor: .trailing)
                             .combined(with: .opacity)
                     )
+
+                if showsGroupDirectorButton {
+                    groupDirectorMenuButton(size: adaptiveControlSize)
+                        .transition(
+                            accessibilityReduceMotion ? .opacity : .scale(scale: 0.82, anchor: .trailing)
+                                .combined(with: .opacity)
+                        )
+                }
             }
 
             adaptiveCenterContainer(participatesInGlassContainer: false)
@@ -139,6 +147,18 @@ extension TelegramMessageComposer {
                         accessibilityReduceMotion ? .opacity : .scale(scale: 0.82, anchor: .trailing)
                             .combined(with: .opacity)
                     )
+
+                if showsGroupDirectorButton {
+                    groupDirectorMenuButton(
+                        size: adaptiveControlSize,
+                        participatesInGlassContainer: true
+                    )
+                        .glassEffectID("adaptive-group-director", in: adaptiveGlassNamespace)
+                        .transition(
+                            accessibilityReduceMotion ? .opacity : .scale(scale: 0.82, anchor: .trailing)
+                                .combined(with: .opacity)
+                        )
+                }
             }
 
             adaptiveCenterContainer(participatesInGlassContainer: true)

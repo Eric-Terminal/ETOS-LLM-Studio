@@ -24,27 +24,74 @@ struct MacRoleplayBindingView: View {
     private var editable: Bool { loaded && !loading && !changedExternally && !saving && !workspace.isRestoringData }
 
     var body: some View {
-        NavigationStack {
+        let currentBinding = draft.preparedBinding()
+        return NavigationStack {
             Form {
                 Section { LabeledContent(NSLocalizedString("当前会话", comment: ""), value: session.name) }
                 if loaded {
                     Section(NSLocalizedString("角色与用户身份", comment: "")) {
-                        Picker(NSLocalizedString("绑定角色卡", comment: ""), selection: Binding(get: { draft.characterID }, set: selectCharacter)) {
-                            Text(NSLocalizedString("未绑定", comment: "")).tag("")
-                            ForEach(catalog.characters) { Text($0.name).tag($0.id) }
-                            if !catalog.characterIDSet.contains(draft.characterID) {
-                                Text(NSLocalizedString("角色卡不存在或已被删除。", comment: "")).tag(draft.characterID)
+                        if currentBinding.isGroupChat {
+                            NavigationLink {
+                                RoleplayGroupEditorView(sessionID: session.id, draft: currentBinding, applyDraft: { group in
+                                    draft.groupDraft = group
+                                    draft.characterID = group.characterIDs.first?.uuidString ?? ""
+                                })
+                            } label: {
+                                HStack {
+                                    RoleplayGroupAvatar(sessionID: session.id)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(catalog.groupTitle(for: currentBinding))
+                                            .foregroundStyle(.primary)
+                                        Text(catalog.groupMemberSummary(for: currentBinding))
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                }
                             }
-                        }
-                        Picker(NSLocalizedString("用户身份", comment: ""), selection: $draft.personaID) {
-                            Text(NSLocalizedString("默认用户", comment: "")).tag("")
-                            ForEach(catalog.personas) { Text($0.name).tag($0.id) }
-                            if !catalog.personaIDSet.contains(draft.personaID) {
-                                Text(NSLocalizedString("已选身份不可用", comment: "")).tag(draft.personaID)
+
+                            Picker(NSLocalizedString("用户身份", comment: ""), selection: $draft.personaID) {
+                                Text(NSLocalizedString("默认用户", comment: "")).tag("")
+                                ForEach(catalog.personas) { Text($0.name).tag($0.id) }
+                                if !catalog.personaIDSet.contains(draft.personaID) {
+                                    Text(NSLocalizedString("已选身份不可用", comment: "")).tag(draft.personaID)
+                                }
+                            }
+
+                            Button {
+                                draft.exitGroupChat()
+                            } label: {
+                                Label(RoleplayGroupText.exitGroupMode, systemImage: "person.fill")
+                            }
+                        } else {
+                            Picker(NSLocalizedString("绑定角色卡", comment: ""), selection: Binding(get: { draft.characterID }, set: selectCharacter)) {
+                                Text(NSLocalizedString("未绑定", comment: "")).tag("")
+                                ForEach(catalog.characters) { Text($0.name).tag($0.id) }
+                                if !catalog.characterIDSet.contains(draft.characterID) {
+                                    Text(NSLocalizedString("角色卡不存在或已被删除。", comment: "")).tag(draft.characterID)
+                                }
+                            }
+                            Picker(NSLocalizedString("用户身份", comment: ""), selection: $draft.personaID) {
+                                Text(NSLocalizedString("默认用户", comment: "")).tag("")
+                                ForEach(catalog.personas) { Text($0.name).tag($0.id) }
+                                if !catalog.personaIDSet.contains(draft.personaID) {
+                                    Text(NSLocalizedString("已选身份不可用", comment: "")).tag(draft.personaID)
+                                }
+                            }
+                            NavigationLink {
+                                RoleplayGroupEditorView(sessionID: session.id, draft: currentBinding, applyDraft: { group in
+                                    draft.groupDraft = group
+                                    draft.characterID = group.characterIDs.first?.uuidString ?? ""
+                                })
+                            } label: {
+                                Label(
+                                    draft.characterID.isEmpty ? RoleplayGroupText.setupSessionGroup : RoleplayGroupText.expandToGroup,
+                                    systemImage: "person.2.badge.plus"
+                                )
                             }
                         }
                     }
-                    if !greetings.rows.isEmpty {
+                    if !currentBinding.isGroupChat, !greetings.rows.isEmpty {
                         Section(NSLocalizedString("开场白", comment: "")) {
                             Picker(NSLocalizedString("候选开场白", comment: ""), selection: $draft.greetingIndex) {
                                 ForEach(greetings.rows) { Text($0.title).tag($0.id) }
@@ -116,6 +163,8 @@ struct MacRoleplayBindingView: View {
             .readOnly("requires_save", label: NSLocalizedString("修改后需要保存", comment: ""), value: { .bool(true) }),
             .readOnly("data_requires_navigation", label: NSLocalizedString("宏与变量", comment: ""), value: { .bool(true) }),
             .readOnly("original_references", label: NSLocalizedString("角色与用户身份", comment: ""), value: { draft.originalReferences }),
+            .readOnly("group_id", label: RoleplayGroupText.group, value: { draft.preparedBinding().groupID.map { .string($0.uuidString) } ?? .null }),
+            .readOnly("members", label: RoleplayGroupText.members, value: { .array(draft.preparedBinding().characterIDs.map { .string($0.uuidString) }) }),
             .readOnly("editable", label: NSLocalizedString("状态", comment: ""), value: { .bool(editable && !confirmingRemoval) }),
             .readOnly("available_characters", label: NSLocalizedString("角色卡", comment: ""), value: { catalog.charactersValue }),
             .readOnly("available_personas", label: NSLocalizedString("可用用户身份", comment: ""), value: { catalog.personasValue }),
@@ -130,7 +179,7 @@ struct MacRoleplayBindingView: View {
             .bool("html_rendering_enabled", label: NSLocalizedString("自动渲染 HTML", comment: ""), get: { draft.htmlRenderingEnabled }, set: { draft.htmlRenderingEnabled = $0 }),
             .bool("helper_scripts_enabled", label: NSLocalizedString("启用助手脚本", comment: ""), get: { draft.helperScriptsEnabled }, set: { draft.helperScriptsEnabled = $0 })
         ]
-        if !greetings.rows.isEmpty {
+        if !draft.preparedBinding().isGroupChat, !greetings.rows.isEmpty {
             fields.append(.string("greeting_index", label: NSLocalizedString("开场白索引", comment: ""),
                                   allowedValues: greetings.guideIDs, allowsEmpty: false, get: { String(draft.greetingIndex) }, set: {
                 if let index = Int($0), greetings.byIndex[index] != nil { draft.greetingIndex = index }
@@ -153,8 +202,12 @@ struct MacRoleplayBindingView: View {
         let result = await Task.detached(priority: .userInitiated) {
             let service = ChatService.shared
             let latest = service.roleplayBinding(sessionID: sessionID)
-            let catalog = MacRoleplayBindingCatalog.prepare(characters: service.loadRoleplayCharacters(), personas: service.loadPersonaProfiles(),
-                                                           original: wasLoaded ? original : latest)
+            let catalog = MacRoleplayBindingCatalog.prepare(
+                characters: service.loadRoleplayCharacters(),
+                personas: service.loadPersonaProfiles(),
+                groups: service.loadRoleplayGroups(),
+                original: wasLoaded ? original : latest
+            )
             let initialDraft = MacRoleplayBindingDraft(sessionID: sessionID, original: latest, preferredPersonaID: service.preferredRoleplayPersonaID())
             return (latest, initialDraft, catalog)
         }.value

@@ -247,13 +247,31 @@ struct ChatBubble: View {
                     Spacer(minLength: usesNoBubbleStyle ? 0 : rowSpacerReserveWidth)
                 }
                 if !isOutgoing, avatarModel.showsSideAvatar(role: avatarPresentation.role) {
-                    ChatMessageAvatar(role: avatarPresentation.role, sessionID: roleplaySessionID, showsImage: avatarPresentation.showsAvatar)
+                    ChatMessageAvatar(
+                        role: avatarPresentation.role,
+                        sessionID: roleplaySessionID,
+                        message: message,
+                        showsImage: avatarPresentation.showsAvatar
+                    )
                         .padding(.trailing, CGFloat(avatarModel.layout.messageSpacing))
                 }
                 VStack(alignment: isOutgoing ? .trailing : .leading, spacing: CGFloat(avatarModel.layout.messageSpacing)) {
-                    if avatarPresentation.showsAvatar, avatarModel.showsHeader(role: avatarPresentation.role) {
-                        ChatAvatarHeader(role: avatarPresentation.role, sessionID: roleplaySessionID,
-                                         date: message.responseMetrics?.requestStartedAt ?? message.requestedAt, outgoing: isOutgoing)
+                    if avatarPresentation.showsAvatar {
+                        if avatarModel.showsRoleplaySpeaker(message, sessionID: roleplaySessionID) {
+                            RoleplaySpeakerBadge(
+                                message,
+                                sessionID: roleplaySessionID,
+                                showsCompactAvatar: !avatarModel.showsSideAvatar(role: avatarPresentation.role)
+                            )
+                        } else if avatarModel.showsHeader(role: avatarPresentation.role) {
+                            ChatAvatarHeader(
+                                role: avatarPresentation.role,
+                                sessionID: roleplaySessionID,
+                                message: message,
+                                date: message.responseMetrics?.requestStartedAt ?? message.requestedAt,
+                                outgoing: isOutgoing
+                            )
+                        }
                     }
                     switch message.role {
                     case .user:

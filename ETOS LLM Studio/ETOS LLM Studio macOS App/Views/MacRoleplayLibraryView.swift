@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct MacRoleplayLibraryView: View {
-    private enum Library: String, CaseIterable { case characters, personas }
+    private enum Library: String, CaseIterable { case characters, groups, personas }
     @ObservedObject var model: MacRoleplayModel
     @EnvironmentObject private var workspace: MacWorkspaceModel
     @State private var library = Library.characters
@@ -20,60 +20,78 @@ struct MacRoleplayLibraryView: View {
         VStack {
             Picker(NSLocalizedString("角色扮演与酒馆兼容", comment: ""), selection: $library) {
                 Text(NSLocalizedString("角色卡", comment: "")).tag(Library.characters)
+                Text(RoleplayGroupText.library).tag(Library.groups)
                 Text(NSLocalizedString("用户身份", comment: "")).tag(Library.personas)
-            }.pickerStyle(.segmented).padding(.horizontal)
-            List {
-                Section {
-                    MacSettingsIntroCard(id: "roleplay-library", title: NSLocalizedString("角色扮演与酒馆兼容", comment: ""),
-                                         details: NSLocalizedString("Mac 角色资料使用说明", comment: ""), documentID: "roleplay")
-                }
-                if library == .characters {
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+
+            if library == .groups {
+                RoleplayGroupLibraryView(isGuideActive: library == .groups, showsIntroSection: true)
+            } else {
+                List {
                     Section {
-                        Button(NSLocalizedString("新增角色卡", comment: "")) { edit(RoleplayCharacter(name: "", sourceSpec: "chara_card_v2", sourceSpecVersion: "2.0"), isNew: true) }
-                        Button(NSLocalizedString("从文件导入", comment: "")) { importing = true }
-                        PhotosPicker(selection: $photo, matching: .images, preferredItemEncoding: .current) {
-                            Label(NSLocalizedString("从照片选择", comment: ""), systemImage: "photo.on.rectangle")
-                        }
+                        MacSettingsIntroCard(
+                            id: "roleplay-library",
+                            title: NSLocalizedString("角色扮演与酒馆兼容", comment: ""),
+                            details: NSLocalizedString("Mac 角色资料使用说明", comment: ""),
+                            documentID: "roleplay"
+                        )
                     }
-                    Section(NSLocalizedString("角色卡", comment: "")) {
-                        ForEach(model.snapshot.characters) { row in
-                            NavigationLink {
-                                MacRoleplayCharacterDetail(model: model, characterID: row.id)
-                            } label: {
-                                VStack(alignment: .leading) {
-                                    Text(row.character.name)
-                                    if !row.preview.isEmpty { Text(row.preview).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
-                                    if !row.format.isEmpty { Text(row.format).font(.caption).foregroundStyle(.secondary) }
+                    if library == .characters {
+                        Section {
+                            Button(NSLocalizedString("新增角色卡", comment: "")) {
+                                edit(RoleplayCharacter(name: "", sourceSpec: "chara_card_v2", sourceSpecVersion: "2.0"), isNew: true)
+                            }
+                            Button(NSLocalizedString("从文件导入", comment: "")) { importing = true }
+                            PhotosPicker(selection: $photo, matching: .images, preferredItemEncoding: .current) {
+                                Label(NSLocalizedString("从照片选择", comment: ""), systemImage: "photo.on.rectangle")
+                            }
+                        }
+                        Section(NSLocalizedString("角色卡", comment: "")) {
+                            ForEach(model.snapshot.characters) { row in
+                                NavigationLink {
+                                    MacRoleplayCharacterDetail(model: model, characterID: row.id)
+                                } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(row.character.name)
+                                        if !row.preview.isEmpty { Text(row.preview).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
+                                        if !row.format.isEmpty { Text(row.format).font(.caption).foregroundStyle(.secondary) }
+                                    }
+                                }
+                                .contextMenu {
+                                    Button(NSLocalizedString("编辑", comment: "")) { edit(row.character) }
+                                    Button(NSLocalizedString("删除", comment: ""), role: .destructive) { deletingCharacter = row.character }
                                 }
                             }
-                            .contextMenu {
-                                Button(NSLocalizedString("编辑", comment: "")) { edit(row.character) }
-                                Button(NSLocalizedString("删除", comment: ""), role: .destructive) { deletingCharacter = row.character }
+                        }
+                    } else {
+                        Section {
+                            Button(NSLocalizedString("新增用户身份", comment: "")) {
+                                editingPersona = MacRoleplayPersonaDraft(persona: PersonaProfile(name: ""), isNew: true)
                             }
                         }
-                    }
-                } else {
-                    Section {
-                        Button(NSLocalizedString("新增用户身份", comment: "")) { editingPersona = MacRoleplayPersonaDraft(persona: PersonaProfile(name: ""), isNew: true) }
-                    }
-                    Section(NSLocalizedString("用户身份", comment: "")) {
-                        ForEach(model.snapshot.personas) { row in
-                            Button { editingPersona = MacRoleplayPersonaDraft(persona: row.persona) } label: {
-                                VStack(alignment: .leading) {
-                                    Text(row.persona.name).foregroundStyle(.primary)
-                                    if !row.preview.isEmpty { Text(row.preview).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
+                        Section(NSLocalizedString("用户身份", comment: "")) {
+                            ForEach(model.snapshot.personas) { row in
+                                Button { editingPersona = MacRoleplayPersonaDraft(persona: row.persona) } label: {
+                                    VStack(alignment: .leading) {
+                                        Text(row.persona.name).foregroundStyle(.primary)
+                                        if !row.preview.isEmpty { Text(row.preview).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
+                                    }
+                                }
+                                .contextMenu {
+                                    Button(NSLocalizedString("删除", comment: ""), role: .destructive) { deletingPersona = row.persona }
                                 }
                             }
-                            .contextMenu { Button(NSLocalizedString("删除", comment: ""), role: .destructive) { deletingPersona = row.persona } }
                         }
                     }
+                    if model.isLoading || model.isWorking { ProgressView(NSLocalizedString("正在加载…", comment: "")) }
+                    if let error = model.error { Text(error).font(.footnote).foregroundStyle(.red) }
                 }
-                if model.isLoading || model.isWorking { ProgressView(NSLocalizedString("正在加载…", comment: "")) }
-                if let error = model.error { Text(error).font(.footnote).foregroundStyle(.red) }
+                .searchable(text: $model.query, prompt: NSLocalizedString("搜索", comment: ""))
             }
         }
         .disabled(model.isWorking || workspace.isRestoringData)
-        .searchable(text: $model.query, prompt: NSLocalizedString("搜索", comment: ""))
         .navigationTitle(NSLocalizedString("角色扮演与酒馆兼容", comment: ""))
         .sheet(item: $editingCharacter) { MacRoleplayCharacterEditor(model: model, draft: $0) }
         .sheet(item: $editingPersona) { MacRoleplayPersonaEditor(model: model, draft: $0) }
@@ -108,7 +126,9 @@ struct MacRoleplayLibraryView: View {
         }
         .guideSettingsPageContext(
             id: GuidePageID(rawValue: "mac-roleplay-library-\(library.rawValue)-\(deletingCharacter != nil || deletingPersona != nil ? "delete" : "list")"),
-            title: NSLocalizedString("角色扮演与酒馆兼容", comment: ""), documents: [GuideDocumentReference(id: "roleplay", title: "Roleplay")],
+            title: NSLocalizedString("角色扮演与酒馆兼容", comment: ""),
+            documents: [GuideDocumentReference(id: "roleplay", title: "Roleplay")],
+            isActive: library != .groups,
             settings: [
                 .readOnly("working", label: NSLocalizedString("状态", comment: ""), value: { .bool(model.isWorking) }),
                 .readOnly("deleting_id", label: NSLocalizedString("删除", comment: ""), value: { .string(deletingCharacter?.id.uuidString ?? deletingPersona?.id.uuidString ?? "") })

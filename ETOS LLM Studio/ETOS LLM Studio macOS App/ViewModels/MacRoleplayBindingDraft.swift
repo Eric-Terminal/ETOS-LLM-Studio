@@ -23,6 +23,8 @@ struct MacRoleplayGreetingCatalog: Sendable {
 struct MacRoleplayBindingCatalog: Sendable {
     var characters: [MacRoleplayBindingChoice] = []
     var personas: [MacRoleplayBindingChoice] = []
+    var cardsByID: [UUID: RoleplayCharacter] = [:]
+    var groupNamesByID: [UUID: String] = [:]
     var characterIDs: [String] = []
     var personaIDs: [String] = []
     var characterIDSet = Set<String>()
@@ -31,8 +33,15 @@ struct MacRoleplayBindingCatalog: Sendable {
     var personasValue: JSONValue = .array([])
     var greetings: [String: MacRoleplayGreetingCatalog] = [:]
 
-    static func prepare(characters: [RoleplayCharacter], personas: [PersonaProfile], original: SessionRoleplayBinding?) -> Self {
+    static func prepare(
+        characters: [RoleplayCharacter],
+        personas: [PersonaProfile],
+        groups: [RoleplayGroup] = [],
+        original: SessionRoleplayBinding?
+    ) -> Self {
         var result = Self()
+        result.cardsByID = Dictionary(uniqueKeysWithValues: characters.map { ($0.id, $0) })
+        result.groupNamesByID = Dictionary(groups.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         result.characters = characters.map { .init(id: $0.id.uuidString, name: $0.name) }
         result.personas = personas.map { .init(id: $0.id.uuidString, name: $0.name) }
         // 缺失引用仍可展示和保存，只有用户明确更换时才移除。
@@ -57,11 +66,21 @@ struct MacRoleplayBindingCatalog: Sendable {
                 MacRoleplayGreetingChoice(id: item.0, title: String(format: NSLocalizedString("开场白 %d", comment: ""), number + 1), text: item.1)
             }
             result.greetings[character.id.uuidString] = MacRoleplayGreetingCatalog(
-                rows: rows, byIndex: Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) }), guideIDs: rows.map { String($0.id) },
+                rows: rows,
+                byIndex: Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) }),
+                guideIDs: rows.map { String($0.id) },
                 guideValue: .array(rows.map { .dictionary(["index": .int($0.id), "preview": .string($0.text)]) })
             )
         }
         return result
+    }
+
+    func groupTitle(for binding: SessionRoleplayBinding) -> String {
+        binding.groupID.flatMap { groupNamesByID[$0] } ?? RoleplayGroupText.group
+    }
+
+    func groupMemberSummary(for binding: SessionRoleplayBinding) -> String {
+        RoleplayGroupText.memberSummary(ids: binding.characterIDs, cardsByID: cardsByID)
     }
 }
 
@@ -69,6 +88,7 @@ struct MacRoleplayBindingDraft: Sendable {
     let sessionID: UUID
     let original: SessionRoleplayBinding?
     let originalReferences: JSONValue
+    var groupDraft: SessionRoleplayBinding?
     var characterID: String
     var personaID: String
     var greetingIndex: Int
@@ -90,8 +110,10 @@ struct MacRoleplayBindingDraft: Sendable {
     }
 
     func preparedBinding() -> SessionRoleplayBinding {
-        var value = original ?? SessionRoleplayBinding(sessionID: sessionID)
-        if characterID != (original?.characterIDs.first?.uuidString ?? "") {
+        var value = groupDraft ?? original ?? SessionRoleplayBinding(sessionID: sessionID)
+        if characterID != (value.characterIDs.first?.uuidString ?? "") {
+            value.groupID = nil
+            value.groupSettings = .init()
             value.characterIDs = UUID(uuidString: characterID).map { [$0] } ?? []
         }
         value.personaID = UUID(uuidString: personaID)
@@ -99,5 +121,15 @@ struct MacRoleplayBindingDraft: Sendable {
         value.htmlRenderingEnabled = htmlRenderingEnabled
         value.helperScriptsEnabled = helperScriptsEnabled
         return value
+    }
+
+    mutating func exitGroupChat() {
+        var base = preparedBinding()
+        let firstCharacter = base.characterIDs.first
+        base.groupID = nil
+        base.groupSettings = .init()
+        base.characterIDs = firstCharacter.map { [$0] } ?? []
+        groupDraft = base
+        characterID = firstCharacter?.uuidString ?? ""
     }
 }

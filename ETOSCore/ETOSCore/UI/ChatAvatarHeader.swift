@@ -8,27 +8,29 @@ public struct ChatAvatarHeader: View {
     @State private var timestamp = ""
     private let role: MessageRole
     private let sessionID: UUID?
+    private let message: ChatMessage?
     private let date: Date?
     private let outgoing: Bool
 
-    public init(role: MessageRole, sessionID: UUID?, date: Date?, outgoing: Bool) {
+    public init(role: MessageRole, sessionID: UUID?, message: ChatMessage? = nil, date: Date?, outgoing: Bool) {
         self.role = role
         self.sessionID = sessionID
+        self.message = message
         self.date = date
         self.outgoing = outgoing
     }
 
     public var body: some View {
         HStack {
-            if !outgoing { ChatMessageAvatar(role: role, sessionID: sessionID) }
+            if !outgoing { ChatMessageAvatar(role: role, sessionID: sessionID, message: message) }
             VStack(alignment: outgoing ? .trailing : .leading) {
-                Text(model.displayName(role: role, sessionID: sessionID))
+                Text(model.displayName(role: role, sessionID: sessionID, message: message))
                     .font(.caption).fontWeight(.medium).lineLimit(1)
                 if model.layout.showsTimestamp, !timestamp.isEmpty {
                     Text(timestamp).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            if outgoing { ChatMessageAvatar(role: role, sessionID: sessionID) }
+            if outgoing { ChatMessageAvatar(role: role, sessionID: sessionID, message: message) }
         }
         .task(id: "\(date?.timeIntervalSince1970 ?? 0)|\(locale.identifier)|\(timeZone.identifier)|\(model.layout.showsTimestamp)") {
             timestamp = ""

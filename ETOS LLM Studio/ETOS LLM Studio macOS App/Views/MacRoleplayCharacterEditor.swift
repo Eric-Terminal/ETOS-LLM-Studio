@@ -22,6 +22,7 @@ struct MacRoleplayCharacterEditor: View {
                 textSection(NSLocalizedString("性格摘要", comment: ""), text: $draft.character.personality)
                 textSection(NSLocalizedString("场景", comment: ""), text: $draft.character.scenario)
                 textSection(NSLocalizedString("首条消息", comment: ""), text: $draft.character.firstMessage)
+                RoleplayCharacterGroupFields(card: $draft.character)
                 Section(NSLocalizedString("候选开场白", comment: "")) {
                     ForEach($draft.greetings) { $greeting in
                         NavigationLink(String(format: NSLocalizedString("开场白 %d", comment: ""), greeting.number)) {
@@ -65,7 +66,6 @@ struct MacRoleplayCharacterEditor: View {
                 documents: [GuideDocumentReference(id: "roleplay", title: "Roleplay")], settings: saving || workspace.isRestoringData ? [
                     .readOnly("working", label: NSLocalizedString("状态", comment: ""), value: { .bool(true) })
                 ] : [
-                    .readOnly("requires_save", label: NSLocalizedString("修改后需要保存", comment: ""), value: { .bool(true) }),
                     .string("name", label: NSLocalizedString("名称", comment: ""), allowsEmpty: false, get: { draft.character.name }, set: { draft.character.name = $0 }),
                     .string("creator", label: NSLocalizedString("作者", comment: ""), get: { draft.character.creator }, set: { draft.character.creator = $0 }),
                     .string("version", label: NSLocalizedString("版本", comment: ""), get: { draft.character.characterVersion }, set: { draft.character.characterVersion = $0 }),
@@ -80,7 +80,7 @@ struct MacRoleplayCharacterEditor: View {
                     .string("creator_notes", label: NSLocalizedString("创作者备注", comment: ""), get: { draft.character.creatorNotes }, set: { draft.character.creatorNotes = $0 }),
                     .readOnly("greetings", label: NSLocalizedString("候选开场白", comment: ""), value: { .int(draft.greetings.count) }),
                     .readOnly("variables_require_navigation", label: NSLocalizedString("初始变量", comment: ""), value: { .bool(true) })
-                ]
+                ] + RoleplayCharacterGroupFields.guide($draft.character)
             )
         }
         .modifier(MacGuideInspector())

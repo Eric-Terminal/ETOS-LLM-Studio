@@ -16,6 +16,7 @@ private enum RoleplaySettingsTab: String {
     case session
     case characters
     case personas
+    case groups
 }
 
 struct RoleplaySettingsView: View {
@@ -39,6 +40,9 @@ struct RoleplaySettingsView: View {
                 }
                 .tag(RoleplaySettingsTab.characters)
 
+            RoleplayGroupLibraryView(isGuideActive: selectedTab == .groups)
+                .tabItem { Label(RoleplayGroupText.library, systemImage: "person.3") }
+                .tag(RoleplaySettingsTab.groups)
             PersonaLibraryView(isGuideActive: selectedTab == .personas)
                 .tabItem {
                     Label(NSLocalizedString("用户身份", comment: "Roleplay personas tab"), systemImage: "person.text.rectangle")
@@ -302,6 +306,7 @@ private struct RoleplayCharacterDetailView: View {
                 }
             }
 
+            RoleplayCharacterGroupDetail(card: character)
             Section(NSLocalizedString("角色定义", comment: "Character definition section")) {
                 preview(NSLocalizedString("角色描述", comment: "Character description"), character.description)
                 preview(NSLocalizedString("性格摘要", comment: "Character personality summary"), character.personality)
@@ -382,6 +387,7 @@ private struct RoleplayCharacterDetailView: View {
             title: String(format: NSLocalizedString("角色卡：%@", comment: "角色卡详情向导标题"), character.name),
             documents: [GuideDocumentReference(id: "roleplay", title: "Roleplay")],
             settings: [
+                RoleplayCharacterGroupDetail.guide(character),
                 .readOnly("id", label: NSLocalizedString("角色卡 ID", comment: "角色卡详情向导字段"), value: { .string(character.id.uuidString) }),
                 .readOnly("has_avatar", label: NSLocalizedString("头像", comment: ""), value: { .bool(character.avatarFileName != nil) }),
                 .readOnly("name", label: NSLocalizedString("名称", comment: "角色卡详情向导字段"), value: { .string(character.name) }),
@@ -720,13 +726,16 @@ private struct RoleplaySessionBindingView: View {
     @Binding var currentSession: ChatSession?
     let isGuideActive: Bool
 
-    @State private var characters: [RoleplayCharacter] = []
-    @State private var personas: [PersonaProfile] = []
+    @State private var options = RoleplaySessionBindingOptions()
+    @State private var revision = UUID()
+    @State private var pendingWrite: Task<Void, Never>?
+    private var characters: [RoleplayCharacter] { options.characters }
+    private var personas: [PersonaProfile] { options.personas }
     @State private var selectedCharacterID: UUID?
     @State private var selectedPersonaID: UUID?
     @State private var selectedGreetingIndex = 0
-    @State private var greetingOptions: [GreetingOption] = []
-    @State private var selectedGreetingPreview: String?
+    private var greetingOptions: [RoleplaySessionBindingOptions.Greeting] { selectedCharacterID.flatMap { options.greetings[$0] } ?? [] }
+    private var selectedGreetingPreview: String? { selectedCharacterID.flatMap { options.previews[$0]?[selectedGreetingIndex] } }
     @State private var htmlRenderingEnabled = true
     @State private var helperScriptsEnabled = true
 
@@ -739,17 +748,59 @@ private struct RoleplaySessionBindingView: View {
                 )
             } else {
                 Section(NSLocalizedString("角色与用户身份", comment: "Roleplay character and persona section")) {
-                    Picker(NSLocalizedString("角色卡", comment: "Roleplay character card"), selection: selectedCharacterBinding) {
-                        Text(NSLocalizedString("未绑定", comment: "Not bound")).tag(UUID?.none)
-                        ForEach(characters) { character in
-                            Text(character.name).tag(Optional(character.id))
+                    if options.binding?.isGroupChat == true, let sessionID = currentSession?.id {
+                        NavigationLink {
+                            RoleplayGroupEditorView(sessionID: sessionID)
+                        } label: {
+                            HStack {
+                                RoleplayGroupAvatar(sessionID: sessionID)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(options.presetGroupName ?? RoleplayGroupText.group)
+                                        .foregroundStyle(.primary)
+                                    Text(options.groupMemberSummary)
+                                        .etFont(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                            }
                         }
-                    }
 
-                    Picker(NSLocalizedString("用户身份", comment: "Roleplay persona"), selection: selectedPersonaBinding) {
-                        Text(NSLocalizedString("默认用户", comment: "Default user persona")).tag(UUID?.none)
-                        ForEach(personas) { persona in
-                            Text(persona.name).tag(Optional(persona.id))
+                        Picker(NSLocalizedString("用户身份", comment: "Roleplay persona"), selection: selectedPersonaBinding) {
+                            Text(NSLocalizedString("默认用户", comment: "Default user persona")).tag(UUID?.none)
+                            ForEach(personas) { persona in
+                                Text(persona.name).tag(Optional(persona.id))
+                            }
+                        }
+
+                        Button {
+                            exitGroupMode()
+                        } label: {
+                            Label(RoleplayGroupText.exitGroupMode, systemImage: "person.fill")
+                        }
+                    } else {
+                        Picker(NSLocalizedString("角色卡", comment: "Roleplay character card"), selection: selectedCharacterBinding) {
+                            Text(NSLocalizedString("未绑定", comment: "Not bound")).tag(UUID?.none)
+                            ForEach(characters) { character in
+                                Text(character.name).tag(Optional(character.id))
+                            }
+                        }
+
+                        Picker(NSLocalizedString("用户身份", comment: "Roleplay persona"), selection: selectedPersonaBinding) {
+                            Text(NSLocalizedString("默认用户", comment: "Default user persona")).tag(UUID?.none)
+                            ForEach(personas) { persona in
+                                Text(persona.name).tag(Optional(persona.id))
+                            }
+                        }
+
+                        if let sessionID = currentSession?.id {
+                            NavigationLink {
+                                RoleplayGroupEditorView(sessionID: sessionID)
+                            } label: {
+                                Label(
+                                    selectedCharacterID == nil ? RoleplayGroupText.setupSessionGroup : RoleplayGroupText.expandToGroup,
+                                    systemImage: "person.2.badge.plus"
+                                )
+                            }
                         }
                     }
                 }
@@ -784,7 +835,7 @@ private struct RoleplaySessionBindingView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                if !greetingOptions.isEmpty {
+                if options.binding?.isGroupChat != true, !greetingOptions.isEmpty {
                     Section(NSLocalizedString("开场白", comment: "Roleplay greeting section")) {
                         Picker(NSLocalizedString("候选开场白", comment: "Alternate greeting picker"), selection: selectedGreetingBinding) {
                             ForEach(greetingOptions) { option in
@@ -803,10 +854,8 @@ private struct RoleplaySessionBindingView: View {
                 }
 
                 Section {
-                    Toggle(NSLocalizedString("自动渲染 HTML", comment: "Auto-render roleplay HTML"), isOn: $htmlRenderingEnabled)
-                        .onChange(of: htmlRenderingEnabled) { _, _ in persist() }
-                    Toggle(NSLocalizedString("启用助手脚本", comment: "Enable roleplay helper scripts"), isOn: $helperScriptsEnabled)
-                        .onChange(of: helperScriptsEnabled) { _, _ in persist() }
+                    Toggle(NSLocalizedString("自动渲染 HTML", comment: "Auto-render roleplay HTML"), isOn: Binding(get: { htmlRenderingEnabled }, set: { htmlRenderingEnabled = $0; persist() }))
+                    Toggle(NSLocalizedString("启用助手脚本", comment: "Enable roleplay helper scripts"), isOn: Binding(get: { helperScriptsEnabled }, set: { helperScriptsEnabled = $0; persist() }))
                 } header: {
                     Text(NSLocalizedString("酒馆兼容", comment: "Tavern compatibility section"))
                 } footer: {
@@ -831,9 +880,10 @@ private struct RoleplaySessionBindingView: View {
             }
         }
         .navigationTitle(NSLocalizedString("当前会话", comment: "Roleplay current session title"))
-        .task { load() }
-        .onReceive(NotificationCenter.default.publisher(for: RoleplayStore.didChangeNotification)) { _ in
-            load()
+        .task(id: revision) { await loadOptions() }
+        .onChange(of: currentSession?.id) { _, _ in revision = UUID() }
+        .onReceive(NotificationCenter.default.publisher(for: RoleplayStore.didChangeNotification)) { note in
+            if note.userInfo?[RoleplayStore.changeKindUserInfoKey] as? String == RoleplayStore.libraryChangeKind { revision = UUID() }
         }
         .guideSettingsPageContext(
             id: "settings-roleplay-session",
@@ -850,24 +900,26 @@ private struct RoleplaySessionBindingView: View {
         }
         return [
             .readOnly("session_id", label: NSLocalizedString("会话 ID", comment: "角色扮演向导字段"), value: { .string(session.id.uuidString) }),
+            .readOnly("group_id", label: RoleplayGroupText.group, value: { options.binding?.groupID.map { .string($0.uuidString) } ?? .null }),
+            .readOnly("members", label: RoleplayGroupText.members, value: { .array((options.binding?.characterIDs ?? []).map { .string($0.uuidString) }) }),
             .string(
                 "character_id",
                 label: NSLocalizedString("绑定角色卡", comment: "角色扮演向导字段"),
-                allowedValues: [""] + characters.map { $0.id.uuidString },
+                allowedValues: options.characterIDs,
                 get: { selectedCharacterID?.uuidString ?? "" },
                 set: { rawValue in selectedCharacterBinding.wrappedValue = UUID(uuidString: rawValue) }
             ),
             .string(
                 "persona_id",
                 label: NSLocalizedString("绑定用户身份", comment: "角色扮演向导字段"),
-                allowedValues: [""] + personas.map { $0.id.uuidString },
+                allowedValues: options.personaIDs,
                 get: { selectedPersonaID?.uuidString ?? "" },
                 set: { rawValue in selectedPersonaBinding.wrappedValue = UUID(uuidString: rawValue) }
             ),
             .integer(
                 "greeting_index",
                 label: NSLocalizedString("开场白索引", comment: "角色扮演向导字段"),
-                range: 0...max(0, greetingOptions.map(\.index).max() ?? 0),
+                range: 0...(greetingOptions.last?.index ?? 0),
                 get: { selectedGreetingIndex },
                 set: { selectedGreetingBinding.wrappedValue = $0 }
             ),
@@ -888,19 +940,14 @@ private struct RoleplaySessionBindingView: View {
         ]
     }
 
-    private struct GreetingOption: Identifiable {
-        let index: Int
-        let number: Int
-        let text: String
-        var id: Int { index }
-    }
+
 
     private var selectedCharacterBinding: Binding<UUID?> {
         Binding(
             get: { selectedCharacterID },
             set: { characterID in
                 selectedCharacterID = characterID
-                updateGreetingOptions(for: characterID, preferredIndex: nil)
+                selectedGreetingIndex = greetingOptions.first?.index ?? 0
                 persist(seedGreeting: true)
             }
         )
@@ -911,7 +958,6 @@ private struct RoleplaySessionBindingView: View {
             get: { selectedPersonaID },
             set: { personaID in
                 selectedPersonaID = personaID
-                ChatService.shared.setPreferredRoleplayPersonaID(personaID)
                 persist()
             }
         )
@@ -922,91 +968,43 @@ private struct RoleplaySessionBindingView: View {
             get: { selectedGreetingIndex },
             set: { greetingIndex in
                 selectedGreetingIndex = greetingIndex
-                selectedGreetingPreview = greetingOptions.first { $0.index == greetingIndex }?.text
                 persist(seedGreeting: true)
             }
         )
     }
 
-    private func updateGreetingOptions(for characterID: UUID?, preferredIndex: Int?) {
-        guard let characterID,
-              let character = characters.first(where: { $0.id == characterID }) else {
-            greetingOptions = []
-            selectedGreetingIndex = 0
-            selectedGreetingPreview = nil
-            return
-        }
-        let available = ([character.firstMessage] + character.alternateGreetings).enumerated().compactMap { index, text -> (Int, String)? in
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? nil : (index, trimmed)
-        }
-        greetingOptions = available.enumerated().map { displayIndex, item in
-            GreetingOption(index: item.0, number: displayIndex + 1, text: item.1)
-        }
-        let availableIndices = Set(greetingOptions.map(\.index))
-        selectedGreetingIndex = preferredIndex.flatMap { availableIndices.contains($0) ? $0 : nil }
-            ?? greetingOptions.first?.index
-            ?? 0
-        selectedGreetingPreview = greetingOptions.first { $0.index == selectedGreetingIndex }?.text
-    }
-
-    private func load() {
-        Task {
-            let loaded = await Task.detached(priority: .utility) {
-                (
-                    ChatService.shared.loadRoleplayCharacters(),
-                    ChatService.shared.loadPersonaProfiles()
-                )
-            }.value
-            characters = loaded.0
-            personas = loaded.1
-            loadBinding()
-        }
-    }
-
-    private func loadBinding() {
-        guard let sessionID = currentSession?.id,
-              let binding = ChatService.shared.roleplayBinding(sessionID: sessionID) else {
-            selectedCharacterID = nil
-            selectedPersonaID = ChatService.shared.preferredRoleplayPersonaID()
-            selectedGreetingIndex = 0
-            htmlRenderingEnabled = true
-            helperScriptsEnabled = true
-            updateGreetingOptions(for: nil, preferredIndex: nil)
-            return
-        }
-        selectedCharacterID = binding.characterIDs.first
-        selectedPersonaID = binding.personaID
-        updateGreetingOptions(for: selectedCharacterID, preferredIndex: binding.selectedGreetingIndex)
-        htmlRenderingEnabled = binding.htmlRenderingEnabled
-        helperScriptsEnabled = binding.helperScriptsEnabled
+    private func loadOptions() async {
+        let id = currentSession?.id
+        await pendingWrite?.value
+        let next = await Task.detached(priority: .utility) { RoleplaySessionBindingOptions.load(sessionID: id) }.value
+        guard !Task.isCancelled, currentSession?.id == id else { return }
+        options = next
+        selectedCharacterID = next.binding?.characterIDs.first
+        selectedPersonaID = next.binding == nil ? next.preferredPersonaID : next.binding?.personaID
+        let index = next.binding?.selectedGreetingIndex ?? 0
+        selectedGreetingIndex = selectedCharacterID.flatMap { next.previews[$0]?[index] } == nil ? greetingOptions.first?.index ?? 0 : index
+        htmlRenderingEnabled = next.binding?.htmlRenderingEnabled ?? true
+        helperScriptsEnabled = next.binding?.helperScriptsEnabled ?? true
     }
 
     private func persist(seedGreeting: Bool = false) {
-        guard let sessionID = currentSession?.id else { return }
-        let characterIDs = selectedCharacterID.map { [$0] } ?? []
-        let additionalWorldbookIDs = ChatService.shared
-            .roleplayBinding(sessionID: sessionID)?
-            .additionalWorldbookIDs ?? []
-        // 未绑定角色时仍保留非默认承载设置；恢复默认后才移除空绑定。
-        guard !characterIDs.isEmpty
-                || selectedPersonaID != nil
-                || !additionalWorldbookIDs.isEmpty
-                || !htmlRenderingEnabled
-                || !helperScriptsEnabled else {
-            ChatService.shared.unbindRoleplay(sessionID: sessionID)
-            return
+        guard let id = currentSession?.id else { return }
+        let previous = pendingWrite, character = selectedCharacterID, persona = selectedPersonaID
+        let index = selectedGreetingIndex, html = htmlRenderingEnabled, scripts = helperScriptsEnabled
+        pendingWrite = Task.detached {
+            await previous?.value
+            ChatService.shared.updateRoleplaySelection(sessionID: id, characterID: character, personaID: persona,
+                                                      greetingIndex: index, html: html, scripts: scripts, seed: seedGreeting)
         }
-        ChatService.shared.bindRoleplay(
-            sessionID: sessionID,
-            characterIDs: characterIDs,
-            personaID: selectedPersonaID,
-            additionalWorldbookIDs: additionalWorldbookIDs,
-            selectedGreetingIndex: selectedGreetingIndex,
-            htmlRenderingEnabled: htmlRenderingEnabled,
-            helperScriptsEnabled: helperScriptsEnabled,
-            seedGreetingIfEmpty: seedGreeting
-        )
+    }
+
+    private func exitGroupMode() {
+        guard let id = currentSession?.id else { return }
+        let previous = pendingWrite
+        pendingWrite = Task.detached {
+            await previous?.value
+            ChatService.shared.exitRoleplayGroupMode(sessionID: id)
+        }
     }
 
     private func updateContextIsolation(

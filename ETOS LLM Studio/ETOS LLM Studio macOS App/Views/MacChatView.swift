@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ETOSCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -32,6 +33,7 @@ struct MacChatView: View {
     @State private var showsRequestControls = false
     @State private var showsBrowser = false
     @State private var linuxJobsTarget: MacLinuxJobsTarget?
+    @State private var groupSettingsTarget: MacLinuxJobsTarget?
     @State private var speechSource: MacSpeechInputSource?
     @State private var transcriptExport: MacTranscriptExportTarget?
 
@@ -158,10 +160,10 @@ struct MacChatView: View {
         .coordinateSpace(name: MacMessageEntryMotion.coordinateSpace)
         .modifier(MacSessionAchievementTriggers())
         .onAppear { isVisible = true; workspace.setRoleplayHostVisible(true); refreshSlashCommands() }
-        .onDisappear { isVisible = false; sendMotion.cancel(); importing = false; showsBrowser = false; linuxJobsTarget = nil; speechSource = nil; workspace.setRoleplayHostVisible(false); slashComposer.invalidate(); slashDestination = nil; showsSlashModelPicker = false }
-        .onChange(of: workspace.currentSession?.id) { _, _ in sendMotion.cancel(); showsBrowser = false; linuxJobsTarget = nil; speechSource = nil; slashComposer.invalidate(); refreshSlashCommands() }
+        .onDisappear { isVisible = false; sendMotion.cancel(); importing = false; showsBrowser = false; linuxJobsTarget = nil; groupSettingsTarget = nil; speechSource = nil; workspace.setRoleplayHostVisible(false); slashComposer.invalidate(); slashDestination = nil; showsSlashModelPicker = false }
+        .onChange(of: workspace.currentSession?.id) { _, _ in sendMotion.cancel(); showsBrowser = false; linuxJobsTarget = nil; groupSettingsTarget = nil; speechSource = nil; slashComposer.invalidate(); refreshSlashCommands() }
         .onChange(of: workspace.canManageLocalModels) { _, available in if !available { sendMotion.cancel() }; refreshSlashCommands() }
-        .onChange(of: appLock.state) { _, state in if state == .locked { sendMotion.cancel(); slashComposer.invalidate(); slashDestination = nil; showsSlashModelPicker = false } }
+        .onChange(of: appLock.state) { _, state in if state == .locked { sendMotion.cancel(); groupSettingsTarget = nil; slashComposer.invalidate(); slashDestination = nil; showsSlashModelPicker = false } }
         .onChange(of: workspace.draft) { _, _ in refreshSlashCommands(inputChanged: true) }
         .onChange(of: configuration.enableSlashCommands) { _, _ in refreshSlashCommands() }
         .onReceive(workspace.slashCommands.$revision) { _ in refreshSlashCommands() }
@@ -220,6 +222,16 @@ struct MacChatView: View {
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button(NSLocalizedString("关闭", comment: "")) { linuxJobsTarget = nil } } }
             }.frame(minWidth: 620, minHeight: 480)
         }
+        .sheet(item: $groupSettingsTarget) { target in
+            NavigationStack {
+                RoleplayGroupEditorView(
+                    sessionID: target.sessionID,
+                    showsCancelButton: true,
+                    wrap: { AnyView($0.modifier(MacGuideInspector())) }
+                )
+            }
+            .frame(minWidth: 540, minHeight: 520)
+        }
         .sheet(isPresented: $showsBrowser) {
             NavigationStack {
                 MacBrowserView(sessionID: workspace.currentSession?.id, isTemporary: workspace.temporaryChatMemoryMode != nil,
@@ -255,7 +267,7 @@ struct MacChatView: View {
         guard isVisible, workspace.canManageLocalModels, !showsSessionAnalytics, !importing,
               editingMessage == nil, transcriptExport == nil, rewritingMessage == nil,
               deletingMessage == nil, !showsRequestControls, !showsBrowser,
-              linuxJobsTarget == nil, speechSource == nil, slashDestination == nil, !showsSlashModelPicker else { return false }
+              linuxJobsTarget == nil, groupSettingsTarget == nil, speechSource == nil, slashDestination == nil, !showsSlashModelPicker else { return false }
         return !workspace.tts.isExportPanelOpen && !workspace.backgrounds.isPresentingMedia && !workspace.fonts.isImportPanelOpen
             && workspace.contextCompression.optionsSession == nil && !workspace.contextCompression.showsDetails
     }
@@ -348,6 +360,10 @@ struct MacChatView: View {
 
     private var composer: some View {
         VStack(alignment: .leading) {
+            if isVisible, workspace.canManageLocalModels, let id = workspace.currentSession?.id {
+                RoleplayGroupDirector(sessionID: id, text: $workspace.draft, isEditing: composerFocused,
+                                      wrap: { AnyView($0.modifier(MacGuideInspector())) }).id(id)
+            }
             if configuration.enableSlashCommands {
                 MacSlashCommandSuggestionsView(model: slashComposer) { suggestion, text, sessionID in
                     guard workspace.draft == text, workspace.currentSession?.id == sessionID,
@@ -427,6 +443,22 @@ struct MacChatView: View {
                 if workspace.isImportingAttachments { ProgressView().controlSize(.small) }
                 MacChatQuickActionsView()
                     .help(NSLocalizedString("聊天快捷功能", comment: ""))
+                if isVisible, workspace.canManageLocalModels, let sessionID = workspace.currentSession?.id {
+                    RoleplayGroupDirectorMenu(
+                        sessionID: sessionID,
+                        text: $workspace.draft,
+                        isEditing: composerFocused,
+                        onOpenSettings: { groupSettingsTarget = MacLinuxJobsTarget(sessionID: sessionID) }
+                    ) { isAutoActive in
+                        Label(
+                            RoleplayGroupText.group,
+                            systemImage: isAutoActive ? "person.2.wave.2.fill" : "person.2.wave.2"
+                        )
+                        .foregroundStyle(isAutoActive ? Color.accentColor : Color.primary)
+                    }
+                    .menuIndicator(.hidden)
+                    .help(RoleplayGroupText.group)
+                }
                 Button { showsBrowser = true } label: { Label(NSLocalizedString("浏览器", comment: ""), systemImage: "safari") }
                     .disabled(workspace.currentSession == nil || !workspace.canManageLocalModels || workspace.browser.isSuspended)
                     .help(NSLocalizedString("浏览器", comment: ""))
@@ -492,23 +524,29 @@ private struct MacMessageRow: View {
     private var textColor: Color { textPalette.body ?? (row.message.role == .error ? .red : (outgoing ? .white : .primary)) }
 
     var body: some View {
+        let sessionID = workspace.currentSession?.id
         // 长消息与底部操作栏不应把头像推离气泡顶部。
         HStack(alignment: .top, spacing: 0) {
             if !outgoing, avatarModel.showsSideAvatar(role: row.avatarPresentation.role) {
-                ChatMessageAvatar(role: row.avatarPresentation.role, sessionID: workspace.currentSession?.id,
-                                  showsImage: row.avatarPresentation.showsAvatar)
+                ChatMessageAvatar(role: row.avatarPresentation.role, sessionID: sessionID,
+                                  message: row.message, showsImage: row.avatarPresentation.showsAvatar)
                     .padding(.trailing, CGFloat(avatarModel.layout.messageSpacing))
             }
             VStack(alignment: outgoing ? .trailing : .leading, spacing: CGFloat(avatarModel.layout.messageSpacing)) {
-                if row.avatarPresentation.showsAvatar, avatarModel.showsHeader(role: row.avatarPresentation.role) {
-                    ChatAvatarHeader(role: row.avatarPresentation.role, sessionID: workspace.currentSession?.id,
-                                     date: row.message.responseMetrics?.requestStartedAt ?? row.message.requestedAt, outgoing: outgoing)
+                if row.avatarPresentation.showsAvatar {
+                    if avatarModel.showsRoleplaySpeaker(row.message, sessionID: sessionID) {
+                        RoleplaySpeakerBadge(row.message, sessionID: sessionID,
+                                             showsCompactAvatar: !avatarModel.showsSideAvatar(role: row.avatarPresentation.role))
+                    } else if avatarModel.showsHeader(role: row.avatarPresentation.role) {
+                        ChatAvatarHeader(role: row.avatarPresentation.role, sessionID: sessionID, message: row.message,
+                                         date: row.message.responseMetrics?.requestStartedAt ?? row.message.requestedAt, outgoing: outgoing)
+                    }
                 }
                 bubble
             }
             if outgoing, avatarModel.showsSideAvatar(role: row.avatarPresentation.role) {
-                ChatMessageAvatar(role: row.avatarPresentation.role, sessionID: workspace.currentSession?.id,
-                                  showsImage: row.avatarPresentation.showsAvatar)
+                ChatMessageAvatar(role: row.avatarPresentation.role, sessionID: sessionID,
+                                  message: row.message, showsImage: row.avatarPresentation.showsAvatar)
                     .padding(.leading, CGFloat(avatarModel.layout.messageSpacing))
             }
         }
@@ -516,10 +554,12 @@ private struct MacMessageRow: View {
     }
 
     private var bubble: some View {
-        VStack(alignment: .leading) {
-            if !avatarModel.showsHeader(role: row.message.role) || row.activity.isActive {
+        let hidesRoleTitle = avatarModel.showsHeader(role: row.message.role)
+            || avatarModel.showsRoleplaySpeaker(row.message, sessionID: workspace.currentSession?.id)
+        return VStack(alignment: .leading) {
+            if !hidesRoleTitle || row.activity.isActive {
                 HStack {
-                    if !avatarModel.showsHeader(role: row.message.role) {
+                    if !hidesRoleTitle {
                         Text(row.roleTitle).font(.caption).foregroundStyle(.secondary)
                     }
                     if row.activity.isActive { ProgressView().controlSize(.mini) }

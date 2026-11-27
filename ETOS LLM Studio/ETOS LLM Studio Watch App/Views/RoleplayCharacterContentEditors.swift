@@ -268,6 +268,7 @@ struct WatchRoleplayCharacterProfileEditorView: View {
             watchMultilineSection(NSLocalizedString("场景", comment: "Character scenario"), text: $character.scenario)
             watchMultilineSection(NSLocalizedString("首条消息", comment: "Character first message"), text: $character.firstMessage)
 
+            RoleplayCharacterGroupFields(card: $character, wrap: { AnyView($0.watchGuideEntry()) })
             Section(NSLocalizedString("候选开场白", comment: "Alternate greetings")) {
                 if greetingDrafts.isEmpty {
                     Text(NSLocalizedString("暂无候选开场白。", comment: "No alternate greetings"))
@@ -334,6 +335,13 @@ struct WatchRoleplayCharacterProfileEditorView: View {
                 ? NSLocalizedString("新增角色卡", comment: "Add character card title")
                 : NSLocalizedString("角色卡资料", comment: "Character card profile title")
         )
+        .guideSettingsPageContext(id: GuidePageID(rawValue: "roleplay-character-profile-\(character.id)"),
+            title: NSLocalizedString("角色卡资料", comment: ""), documents: [.init(id: "roleplay", title: "Roleplay")],
+            settings: isSaving ? [] : RoleplayCharacterGroupFields.profileGuide($character, tags: $tagsText, variables: $initialVariablesJSON,
+                greetings: Binding(get: { greetingDrafts.map(\.text) }, set: { values in
+                    greetingDrafts = values.enumerated().map { WatchRoleplayGreetingDraft(number: $0.offset + 1, text: $0.element) }
+                })))
+        .watchGuideEntry()
     }
 
     private func watchMultilineSection(_ title: String, text: Binding<String>) -> some View {

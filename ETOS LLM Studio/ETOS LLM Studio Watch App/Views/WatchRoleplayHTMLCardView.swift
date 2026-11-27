@@ -64,7 +64,10 @@ struct WatchRoleplayHTMLCardView: View {
                 let worldbooks = ChatService.shared.loadWorldbooks()
                 let variables = snapshot.mergedVariables(messageID: messageID, versionIndex: versionIndex)
                 let binding = store.binding(sessionID: sessionID)
-                let character = binding?.characterIDs.first.flatMap(store.character(id:))
+                let sourceMessage = chatMessages.first { $0.id == messageID }
+                let unassigned = binding?.isGroupChat == true && sourceMessage?.role == .assistant
+                let speakerID = sourceMessage?.roleplayCharacterID ?? (unassigned ? nil : binding?.characterIDs.first)
+                let character = speakerID.flatMap(store.character(id:))
                 let persona = binding?.personaID.flatMap(store.persona(id:))
                 let primaryWorldbookName = character?.embeddedWorldbookID.flatMap { id in
                     worldbooks.first(where: { $0.id == id })?.name
@@ -87,7 +90,7 @@ struct WatchRoleplayHTMLCardView: View {
                             source: document.source,
                             variables: variables,
                             userName: persona?.name ?? "User",
-                            characterName: character?.name ?? "Assistant",
+                            characterName: character?.name ?? sourceMessage?.roleplayCharacterNameSnapshot ?? "Assistant",
                             userAvatarPath: persona?.avatarFileName ?? "",
                             characterAvatarPath: character?.avatarFileName ?? "",
                             characterAssets: character?.assets ?? [],

@@ -89,6 +89,14 @@ extension TelegramMessageComposer {
                     embeddedInCard: true
                 )
 
+                if showsGroupDirectorButton {
+                    groupDirectorMenuButton(
+                        size: 40,
+                        embeddedInCard: true
+                    )
+                        .transition(accessibilityReduceMotion ? .opacity : .scale(scale: 0.82).combined(with: .opacity))
+                }
+
                 if adaptiveShowsRequestControlsButton {
                     cardRequestControlsButton
                         .transition(accessibilityReduceMotion ? .opacity : .scale(scale: 0.82).combined(with: .opacity))

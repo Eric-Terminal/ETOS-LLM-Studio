@@ -150,8 +150,10 @@ public struct ChatAvatarEditorView: View {
     public var body: some View {
         Form {
             Section {
-                ChatAvatarImage(fileName: fileName, isUser: isUser)
-                    .accessibilityLabel(NSLocalizedString("头像", value: "Avatar", comment: ""))
+                Group {
+                    if case .group(let id) = target { RoleplayGroupAvatar(groupID: id) }
+                    else { ChatAvatarImage(fileName: fileName, isUser: isUser) }
+                }.accessibilityLabel(NSLocalizedString("头像", value: "Avatar", comment: ""))
                 #if !os(watchOS)
                 PhotosPicker(selection: $photo, matching: .images) {
                     Label(NSLocalizedString("从照片选择", value: "Choose from Photos", comment: ""), systemImage: "photo")
@@ -164,7 +166,7 @@ public struct ChatAvatarEditorView: View {
                 Button(NSLocalizedString("从 URL 载入头像", value: "Load Avatar from URL", comment: "")) { loadURL() }
                 #endif
                 if fileName != nil {
-                    Button(NSLocalizedString("avatar.clear", value: "Clear Avatar", comment: ""), role: .destructive) { save(nil) }
+                    Button(clearTitle, role: .destructive) { save(nil) }
                 }
             } footer: {
                 Text(NSLocalizedString("avatar.editor_help", value: "Changes save immediately. Clearing this image uses the next available avatar or a system symbol.", comment: ""))
@@ -218,6 +220,11 @@ public struct ChatAvatarEditorView: View {
             }
         }
         #endif
+    }
+
+    private var clearTitle: String {
+        if case .group = target { return RoleplayGroupText.restoreCollage }
+        return NSLocalizedString("avatar.clear", value: "Clear Avatar", comment: "")
     }
 
     private var isUser: Bool {

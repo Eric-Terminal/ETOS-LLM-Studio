@@ -159,6 +159,7 @@ struct BatchSelectableSessionRow: View {
     var body: some View {
         SessionRowCard(isCurrent: false) {
             SessionListRowContentBody(
+                sessionID: session.id,
                 title: session.name,
                 subtitle: session.topicPrompt,
                 footnote: nil,
@@ -223,6 +224,7 @@ struct SessionRow: View {
 
     private var normalBody: some View {
         SessionListRowContentBody(
+            sessionID: session.id,
             title: session.name,
             subtitle: primarySubtitle,
             footnote: secondarySubtitle,
@@ -440,6 +442,7 @@ struct SessionRow: View {
 
 /// 卡片内部的文本结构，独立于卡片外壳，便于复用。
 struct SessionListRowContentBody: View {
+    let sessionID: UUID?
     let title: String
     let subtitle: String?
     let footnote: String?
@@ -449,6 +452,7 @@ struct SessionListRowContentBody: View {
     let runtimeStatus: ConversationRunStatus?
 
     init(
+        sessionID: UUID? = nil,
         title: String,
         subtitle: String?,
         footnote: String?,
@@ -457,6 +461,7 @@ struct SessionListRowContentBody: View {
         isRunning: Bool,
         runtimeStatus: ConversationRunStatus? = nil
     ) {
+        self.sessionID = sessionID
         self.title = title
         self.subtitle = subtitle
         self.footnote = footnote
@@ -468,6 +473,7 @@ struct SessionListRowContentBody: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
+            if let sessionID { RoleplayGroupAvatar(sessionID: sessionID) }
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
                     .etFont(.system(size: 15.5, weight: .semibold))

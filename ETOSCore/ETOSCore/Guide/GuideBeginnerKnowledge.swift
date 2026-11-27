@@ -47,6 +47,8 @@ enum GuideBeginnerKnowledge {
 
             4. 想让不同角色都遵循同一个习惯？去「设置 → 提示词」选用全局系统提示词。例如写「用简短的对话推进故事」，角色卡继续提供各自的人设和开场白。
 
+            想让几张卡同场对话，在「群组库」点「新建群组」，加上角色、排好顺序并保存，再点「开启群聊」。想沿用已有聊天，从「当前会话 → 群聊」添加成员。输入 @ 可在手机或 Mac 选择角色名。点聊天中的「群聊」可以继续一轮、指定成员或禁言。只想自己导演时，将发言顺序改为「手动点名」。
+
             To start roleplaying, import a PNG, JSON or CHARX character card under Roleplay & Tavern Compatibility, then create your persona. Bind the character, persona and greeting to the chat you want. Import a separate lorebook in Worldbook and bind it to that chat. For cards with interactive scenes, enable Markdown and HTML rendering, and enable helper scripts only for cards you trust. The inline content menu can export an image or HTML. Global instructions are in Settings → Prompts.
             """
         ),

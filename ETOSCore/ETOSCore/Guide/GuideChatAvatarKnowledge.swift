@@ -16,6 +16,8 @@ public enum GuideChatAvatarKnowledge {
             • 多轮工具调用合并展示：多轮工具调用按整轮回复显示一个头像。选“气泡侧边”时，头像固定在这一轮回复开头，后续工具结果和续写正文保持整齐缩进；选“气泡上方”时，整轮回复只在开头显示一次头像、名称和可选时间，不会每次调用工具都重复刷出一行头像。
             • 名称与时间（仅“气泡上方”生效）：普通对话中 AI 显示当前选中的全局提示词标题，你显示“我”；角色扮演（酒馆）对话中则分别显示首个有效角色卡名称与绑定的用户身份名称。“名称下方显示时间”默认关闭，开启后会展示该条消息的日期和时间（不影响消息底部操作栏里的时间项）。
 
+            群聊里的每条角色消息都显示发言者的头像和名字。群组库和会话列表使用自定义群头像或最多四个成员的拼贴，在群组库的头像页清除自定义图片即可恢复拼贴。
+
             怎么设置专属头像及显示优先级：
             • 默认头像：直接在“聊天头像”页面分别上传通用 AI 头像和通用用户头像。
             • 提示词专属头像：在“全局系统提示词”列表中，对任意提示词点“设置头像”（iOS / watchOS 支持左滑，iOS / Mac 也支持菜单操作），切换提示词时聊天里的 AI 头像就会自动跟着切换，复制提示词时也会保留头像。
@@ -33,6 +35,8 @@ public enum GuideChatAvatarKnowledge {
             • Margins and spacing: both edge margins and the avatar-to-message gap adjust from 0 to 24 points (6 by default) for whichever side has avatars enabled. On Mac, margins are measured from the centered reading column.
             • Clean tool-call grouping: Multiple tool calls within one reply share one avatar. Beside the bubble, the avatar stays anchored at the start of the reply while tool results and follow-up text keep a matching indent; above the bubble, the avatar, name and optional timestamp appear once at the top of the turn instead of repeating after every tool step.
             • Names and timestamps (Above Bubble only): AI names follow the active global prompt, or the first valid character in a roleplay chat; your name shows as Me in regular chats or your bound persona name in roleplay. Show Time Below Name is off by default and displays the message date and time independently of the bottom message action bar.
+
+            Group messages show the individual speaker’s portrait and name. Group and session lists show a custom portrait or a collage of up to four members. Clear the custom image in the group library to restore the collage.
 
             Customizing avatars and fallback priority:
             • Default avatars: set your general AI and user images right on the Chat Avatars page.

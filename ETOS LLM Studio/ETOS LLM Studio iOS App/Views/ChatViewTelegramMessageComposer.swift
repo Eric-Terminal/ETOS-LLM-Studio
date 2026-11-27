@@ -20,6 +20,7 @@ struct TelegramMessageComposer: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) var accessibilityReduceMotion
     @ObservedObject var appConfig = AppConfigStore.shared
+    @ObservedObject var avatarModel = ChatAvatarModel.shared
     @ObservedObject private var composerDraftState = AppConfigStore.shared.composerDraftState
     @ObservedObject private var customSlashCommandStore = CustomChatSlashCommandStore.shared
     @ObservedObject var submissionState: ChatSendSubmissionState
@@ -59,18 +60,25 @@ struct TelegramMessageComposer: View {
     @State var inlineSpeechPreparedTranscript: String?
     @State private var showInlineSpeechError = false
     @State private var inlineSpeechErrorMessage: String?
+    @State private var hasGroupDirectorOverlay = false
+    @State private var showGroupSettingsSheet = false
 
     private let inputBasePointSize: CGFloat = 16
     private var measuredInputPointSize: CGFloat {
         CGFloat(FontLibrary.scaledPointSize(Double(inputBasePointSize), scale: appConfig.fontCustomScale, isCustomFontEnabled: appConfig.fontUseCustomFonts))
     }
+    var showsGroupDirectorButton: Bool {
+        avatarModel.isGroupSession(viewModel.currentSession?.id)
+    }
     var hasUpperComposerContent: Bool {
-        !viewModel.pendingImageAttachments.isEmpty || viewModel.pendingAudioAttachment != nil
+        hasGroupDirectorOverlay
+            || !viewModel.pendingImageAttachments.isEmpty || viewModel.pendingAudioAttachment != nil
             || !viewModel.pendingFileAttachments.isEmpty
             || (!slashCommandSuggestions.isEmpty && !isRequestControlsExpanded)
     }
     private var estimatedCompactInputWidth: CGFloat {
-        max(0, availableWidth - 16 * 2 - adaptiveControlSize * 2 - 10 * 2)
+        let outerButtonCount: CGFloat = showsGroupDirectorButton ? 3 : 2
+        return max(0, availableWidth - 16 * 2 - adaptiveControlSize * outerButtonCount - 10 * outerButtonCount)
     }
     private let textContainerInset: CGFloat = 8
     private let textHorizontalPadding: CGFloat = 10
@@ -87,6 +95,17 @@ struct TelegramMessageComposer: View {
     var body: some View {
         ChatComposerHeightLimit(maximumHeight: availableHeight) {
             VStack(spacing: 8) {
+                if let id = viewModel.currentSession?.id {
+                    RoleplayGroupDirector(
+                        sessionID: id,
+                        text: $text,
+                        isEditing: focus.wrappedValue,
+                        onVisibilityChange: { hasGroupDirectorOverlay = $0 }
+                    )
+                    .padding(.horizontal, 16)
+                    .layoutPriority(1)
+                    .id(id)
+                }
                 if !viewModel.pendingImageAttachments.isEmpty || viewModel.pendingAudioAttachment != nil || !viewModel.pendingFileAttachments.isEmpty {
                     telegramAttachmentPreview
                         .padding(.horizontal, 16)
@@ -173,6 +192,13 @@ struct TelegramMessageComposer: View {
         .onChange(of: availableWidth) { _, _ in
             // 折叠和侧栏变化也会重新换行，不能等下一次输入才更新展开状态。
             handleAutoExpand(for: text)
+        }
+        .onChange(of: showsGroupDirectorButton) { _, _ in
+            handleAutoExpand(for: text)
+        }
+        .onChange(of: viewModel.currentSession?.id) { _, _ in
+            hasGroupDirectorOverlay = false
+            showGroupSettingsSheet = false
         }
         .onChange(of: appConfig.enableSlashCommands) { _, _ in
             refreshSlashCommandState(for: text)
@@ -267,6 +293,15 @@ struct TelegramMessageComposer: View {
             )
             .presentationDetents([.fraction(0.5), .large], selection: $audioRecorderSheetDetent)
             .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showGroupSettingsSheet) {
+            if let sessionID = viewModel.currentSession?.id {
+                NavigationStack {
+                    RoleplayGroupEditorView(sessionID: sessionID, showsCancelButton: true)
+                }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+            }
         }
         .fileImporter(
             isPresented: $showAudioImporter,
@@ -373,6 +408,65 @@ struct TelegramMessageComposer: View {
         let label = Image(systemName: embeddedInCard ? "plus" : "paperclip")
             .etFont(.system(size: max(14, size * 0.45), weight: .semibold))
             .foregroundColor(TelegramColors.attachButtonColor)
+            .frame(width: size, height: size)
+
+        if embeddedInCard {
+            label
+                .background(Circle().fill(Color.primary.opacity(0.08)))
+        } else if #available(iOS 26.0, *),
+           isLiquidGlassEnabled,
+           participatesInGlassContainer {
+            label
+                .background(Circle().fill(glassOverlayColor))
+                .glassEffect(.clear.interactive(), in: Circle())
+                .overlay(Circle().stroke(glassStrokeColor, lineWidth: 0.5))
+                .shadow(color: glassShadowColor, radius: 6, x: 0, y: 2)
+        } else {
+            label
+                .background(glassCircleBackground)
+        }
+    }
+
+    @ViewBuilder
+    func groupDirectorMenuButton(
+        size: CGFloat,
+        participatesInGlassContainer: Bool = false,
+        embeddedInCard: Bool = false
+    ) -> some View {
+        if let sessionID = viewModel.currentSession?.id {
+            RoleplayGroupDirectorMenu(
+                sessionID: sessionID,
+                text: $text,
+                isEditing: focus.wrappedValue,
+                onOpenSettings: { showGroupSettingsSheet = true }
+            ) { isAutoActive in
+                groupDirectorMenuLabel(
+                    size: size,
+                    isAutoActive: isAutoActive,
+                    participatesInGlassContainer: participatesInGlassContainer,
+                    embeddedInCard: embeddedInCard
+                )
+            }
+            .buttonStyle(
+                ComposerPressButtonStyle(
+                    usesSystemGlassFeedback: participatesInGlassContainer
+                        && isLiquidGlassEnabled
+                )
+            )
+            .accessibilityLabel(RoleplayGroupText.group)
+        }
+    }
+
+    @ViewBuilder
+    private func groupDirectorMenuLabel(
+        size: CGFloat,
+        isAutoActive: Bool,
+        participatesInGlassContainer: Bool,
+        embeddedInCard: Bool
+    ) -> some View {
+        let label = Image(systemName: isAutoActive ? "person.2.wave.2.fill" : "person.2.wave.2")
+            .etFont(.system(size: max(13, size * 0.4), weight: .semibold))
+            .foregroundColor(isAutoActive ? Color.accentColor : TelegramColors.attachButtonColor)
             .frame(width: size, height: size)
 
         if embeddedInCard {

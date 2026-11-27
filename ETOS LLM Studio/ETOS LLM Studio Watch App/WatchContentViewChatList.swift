@@ -238,6 +238,12 @@ extension ContentView {
             }
 
             if viewModel.activeAskUserInputRequest == nil {
+                if let id = viewModel.currentSession?.id {
+                    RoleplayGroupDirector(sessionID: id, text: $viewModel.userInput, wrap: { AnyView($0.watchGuideEntry()) })
+                        .id(id)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 10, bottom: 2, trailing: 10))
+                        .listRowBackground(Color.clear)
+                }
                 WatchInputBubbleView(
                     viewModel: viewModel,
                     submissionState: viewModel.sendSubmissionState,
