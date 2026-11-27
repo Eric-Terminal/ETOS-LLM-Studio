@@ -363,7 +363,7 @@ extension ChatViewModel {
                 case .finished:
                     if event.sessionID == currentSession?.id {
                         notifyIfAssistantReplyFinishedInBackground(for: event.sessionID, messages: event.messages)
-                        autoPlayLatestAssistantMessageIfNeeded()
+                        if !event.shortcutControlsSpeech { autoPlayLatestAssistantMessageIfNeeded() }
                     } else {
                         notifyIfAssistantReplyFinishedFromOffscreenSession(event.sessionID, messages: event.messages)
                     }

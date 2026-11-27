@@ -124,11 +124,13 @@ public class ChatService {
         public let status: SessionRequestStatus
         /// 固定事件发生时的消息，通知不能依赖异步渲染缓存或稍后切换到的会话。
         public let messages: [ChatMessage]
+        public let shortcutControlsSpeech: Bool
 
-        public init(sessionID: UUID, status: SessionRequestStatus, messages: [ChatMessage]) {
+        public init(sessionID: UUID, status: SessionRequestStatus, messages: [ChatMessage], shortcutControlsSpeech: Bool = false) {
             self.sessionID = sessionID
             self.status = status
             self.messages = messages
+            self.shortcutControlsSpeech = shortcutControlsSpeech
         }
     }
 
@@ -235,6 +237,8 @@ public class ChatService {
         var imageGenerationContext: ImageGenerationContext?
         var conversationRunID: UUID? = nil
         var rootConversationRunID: UUID? = nil
+        var shortcutReadAloud: Bool? = nil
+        var shortcutInvocation: ShortcutReplySpeech.Invocation?
         var hasFinishedResponse = false
     }
 
@@ -508,6 +512,13 @@ public class ChatService {
         }
     }
 
+    func readShortcutResponseIfNeeded(_ message: ChatMessage, messageID: UUID, sessionID: UUID) async {
+        let context = withRequestStateLock { requestContextBySessionID[sessionID] }
+        guard !Task.isCancelled, let context, context.loadingMessageID == messageID,
+              context.shortcutReadAloud == true else { return }
+        await ShortcutReplySpeech.enqueue(message, messageID: messageID, invocation: context.shortcutInvocation)
+    }
+
     func activeRequestSessionIDs() -> Set<UUID> {
         withRequestStateLock {
             Set(requestContextBySessionID.keys)
@@ -639,7 +650,8 @@ public class ChatService {
 
     func emitSessionRequestStatus(_ status: SessionRequestStatus, sessionID: UUID) {
         let runIDs = conversationRunIDs(for: sessionID)
-        let requestToken = withRequestStateLock { requestContextBySessionID[sessionID]?.token }
+        let context = withRequestStateLock { requestContextBySessionID[sessionID] }
+        let requestToken = context?.token
         // 交互终态先于运行记录和同步元数据落盘；数据库繁忙不应继续占用停止按钮。
         switch status {
         case .started:
@@ -713,7 +725,8 @@ public class ChatService {
                    ? messagesForSessionSubject.value : (runtimeMessagesSnapshot(for: sessionID) ?? []))
                 : []
             sessionRequestStatusSubject.send(SessionRequestStatusEvent(
-                sessionID: sessionID, status: status, messages: messages
+                sessionID: sessionID, status: status, messages: messages,
+                shortcutControlsSpeech: context?.shortcutReadAloud != nil
             ))
             switch status {
             case .started:

@@ -152,6 +152,8 @@ public struct ConversationRunRequestConfiguration: Codable, Hashable, Sendable {
     public var agentToolsEnabled: Bool?
     public var localLinuxToolsEnabled: Bool?
     public var selectedAgentMCPServerIDs: [UUID]?
+    // 子任务也会复制请求配置。只有原始运行可以继承快捷指令的朗读选择。
+    var shortcutSpeech: ShortcutReplySpeech.Preference?
 
     public init(
         modelIdentifier: String? = nil,
@@ -269,6 +271,18 @@ public struct ConversationCapability: Identifiable, Codable, Hashable, Sendable 
 }
 
 public struct ConversationRun: Identifiable, Codable, Hashable, Sendable {
+    var shortcutReadAloud: Bool? {
+        get {
+            guard requestConfiguration.shortcutSpeech?.runID == id else { return nil }
+            return requestConfiguration.shortcutSpeech?.readAloud
+        }
+        set {
+            requestConfiguration.shortcutSpeech = newValue.map {
+                ShortcutReplySpeech.Preference(runID: id, readAloud: $0)
+            }
+        }
+    }
+
     public let id: UUID
     public let sessionID: UUID
     public let rootRunID: UUID

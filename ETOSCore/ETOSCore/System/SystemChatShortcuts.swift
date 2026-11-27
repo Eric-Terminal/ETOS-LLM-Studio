@@ -63,19 +63,25 @@ public enum SystemChatShortcuts {
 
     @concurrent
     public static func send(
-        _ prompt: String, sessionID: UUID?, newSessionMode: LocalAgentMode = .chat
+        _ prompt: String, sessionID: UUID?, newSessionMode: LocalAgentMode = .chat,
+        title: String? = nil, readAloud: Bool? = nil, requestID: UUID = UUID()
     ) async throws -> ETOSSessionSummary {
         try await prepareAccess()
         let service = ChatService.shared
         await service.waitForInitialPersistenceStateIfNeeded()
         let coordinator = await SystemEntryCoordinator.shared
-        let result: ETOSSystemEntryTaskResult
         if let sessionID {
             _ = try visibleSession(id: sessionID)
-            result = try await coordinator.continueTask(sessionID: sessionID, prompt: prompt, requestID: UUID())
-        } else {
-            result = try await coordinator.startTask(
-                prompt: prompt, mode: newSessionMode, requestID: UUID(), activate: false
+        }
+        let result = try await ShortcutReplySpeech.withPlayback(enabled: readAloud == true) {
+            if let sessionID {
+                return try await coordinator.continueTask(
+                    sessionID: sessionID, prompt: prompt, requestID: requestID, shortcutReadAloud: readAloud
+                )
+            }
+            return try await coordinator.startTask(
+                prompt: prompt, mode: newSessionMode, title: title, requestID: requestID,
+                activate: false, shortcutReadAloud: readAloud
             )
         }
         try await AppLockManager.shared.requireUnlockedForShortcut()

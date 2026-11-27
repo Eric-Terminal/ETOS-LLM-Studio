@@ -84,7 +84,10 @@ public final class BackgroundGenerationAudioKeepAliveManager: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     private var preparationTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
-    private var ownsAudioSession = false
+    private var viewReportsGeneration = false
+    private var shortcutRequests = Set<UUID>()
+    private var startingPlayback: Task<Void, Never>?
+    private let audioSessionOwner = UUID()
 
 #if canImport(AVFoundation)
     private var audioPlayer: AVAudioPlayer?
@@ -139,6 +142,17 @@ public final class BackgroundGenerationAudioKeepAliveManager: ObservableObject {
     }
 
     public func setGenerationActive(_ active: Bool) {
+        viewReportsGeneration = active
+        refreshGenerationState()
+    }
+
+    func setShortcutActive(_ id: UUID, active: Bool) {
+        if active { shortcutRequests.insert(id) } else { shortcutRequests.remove(id) }
+        refreshGenerationState()
+    }
+
+    private func refreshGenerationState() {
+        let active = viewReportsGeneration || !shortcutRequests.isEmpty
         guard isGenerationActive != active else {
             updatePlayback()
             return
@@ -242,24 +256,25 @@ public final class BackgroundGenerationAudioKeepAliveManager: ObservableObject {
             return
         }
 
-        do {
-            try activateAudioSession()
-            audioPlayer.volume = Float(
-                BackgroundGenerationAudioKeepAliveSettings.normalizedVolume(
-                    appConfig.backgroundGenerationAudioKeepAliveVolume
-                )
-            )
-            guard audioPlayer.play() else {
+        guard startingPlayback == nil else { return }
+        startingPlayback = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            do {
+#if os(iOS) || os(watchOS)
+                try await TTSPlaybackAudioSession.shared.acquire(audioSessionOwner, profile: .waiting)
+#endif
+                guard !Task.isCancelled else { return }
+                applyVolume(appConfig.backgroundGenerationAudioKeepAliveVolume)
+                isPlaying = audioPlayer.play()
+                hasPlaybackError = !isPlaying
+                if !isPlaying { deactivateAudioSessionIfNeeded() }
+            } catch {
+                guard !Task.isCancelled else { return }
                 hasPlaybackError = true
+                isPlaying = false
                 deactivateAudioSessionIfNeeded()
-                return
             }
-            hasPlaybackError = false
-            isPlaying = true
-        } catch {
-            hasPlaybackError = true
-            isPlaying = false
-            deactivateAudioSessionIfNeeded()
+            startingPlayback = nil
         }
 #endif
     }
@@ -282,8 +297,7 @@ public final class BackgroundGenerationAudioKeepAliveManager: ObservableObject {
         audioPlayer?.pause()
 #endif
         isPlaying = false
-        // 朗读会立即接管共享音频会话，此处只暂停播放器，不能关闭朗读刚激活的会话。
-        ownsAudioSession = false
+        deactivateAudioSessionIfNeeded()
     }
 
     private func applyVolume(_ volume: Double) {
@@ -294,29 +308,11 @@ public final class BackgroundGenerationAudioKeepAliveManager: ObservableObject {
 #endif
     }
 
-    private func activateAudioSession() throws {
-#if os(iOS) || os(watchOS)
-        let session = AVAudioSession.sharedInstance()
-#if os(watchOS)
-        try session.setCategory(
-            .playback,
-            mode: .default,
-            policy: .longFormAudio,
-            options: []
-        )
-#else
-        try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-#endif
-        try session.setActive(true)
-        ownsAudioSession = true
-#endif
-    }
-
     private func deactivateAudioSessionIfNeeded() {
+        startingPlayback?.cancel()
+        startingPlayback = nil
 #if os(iOS) || os(watchOS)
-        guard ownsAudioSession else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        ownsAudioSession = false
+        TTSPlaybackAudioSession.shared.release(audioSessionOwner)
 #endif
     }
 }

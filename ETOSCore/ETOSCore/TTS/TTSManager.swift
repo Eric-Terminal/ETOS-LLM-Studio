@@ -41,6 +41,8 @@ public final class TTSManager: NSObject, ObservableObject {
     var isPausedByUser = false
     var activeBackend: ActiveBackend = .none
     private var isApplicationInBackground = false
+    private(set) var isShortcutPlayback = false
+    var activeShortcutInvocation: ShortcutReplySpeech.Invocation?
 
 #if canImport(AVFoundation)
     var audioPlayback: (any TTSCloudAudioPlayback)?
@@ -63,7 +65,7 @@ public final class TTSManager: NSObject, ObservableObject {
     var speechDidStart = false
 #endif
 #if os(iOS) || os(watchOS)
-    var ownsPlaybackAudioSession = false
+    let playbackSessionOwner = UUID()
 #endif
 
     struct QueueItem: Identifiable {
@@ -74,6 +76,7 @@ public final class TTSManager: NSObject, ObservableObject {
         let serviceOverride: TTSServiceConfiguration?
         let settingsOverride: TTSSettingsSnapshot?
         let cachedClip: AudioClip?
+        var shortcutInvocation: ShortcutReplySpeech.Invocation? = nil
     }
 
     /// 用于在朗读结束后执行“重试朗读”
@@ -132,7 +135,16 @@ public final class TTSManager: NSObject, ObservableObject {
         serviceOverride: TTSServiceConfiguration? = nil,
         settingsOverride: TTSSettingsSnapshot? = nil
     ) {
-        guard TTSBackgroundPlaybackPolicy.allowsPlayback(
+        speak(text, messageID: messageID, flush: flush, playbackModeOverride: playbackModeOverride,
+              serviceOverride: serviceOverride, settingsOverride: settingsOverride, shortcutPart: nil)
+    }
+
+    func speak(
+        _ text: String, messageID: UUID?, flush: Bool, playbackModeOverride: TTSPlaybackMode? = nil,
+        serviceOverride: TTSServiceConfiguration?, settingsOverride: TTSSettingsSnapshot?,
+        shortcutPart: ShortcutReplySpeech.Part.Kind?, invocation: ShortcutReplySpeech.Invocation? = nil
+    ) {
+        guard shortcutPart != nil || TTSBackgroundPlaybackPolicy.allowsPlayback(
             isApplicationInBackground: isApplicationInBackground,
             continuePlaybackInBackground: AppConfigStore.shared.continueTTSPlaybackInBackground
         ) else {
@@ -141,8 +153,9 @@ public final class TTSManager: NSObject, ObservableObject {
         }
 
         let settings = settingsOverride ?? self.settings
-        let selectionMode = TTSTextSelectionMode(rawValue: AppConfigStore.shared.ttsTextSelectionMode)
-            ?? (settings.onlyReadQuotedContent ? .quotedOnly : .fullText)
+        let selectionMode: TTSTextSelectionMode = shortcutPart == .tool ? .fullText :
+            TTSTextSelectionMode(rawValue: AppConfigStore.shared.ttsTextSelectionMode)
+                ?? (settings.onlyReadQuotedContent ? .quotedOnly : .fullText)
         let filterCodeAndHTML = AppConfigStore.shared.ttsFilterCodeAndHTML
 #if os(watchOS)
         let maxCharacters = min(max(settings.watchSpeechMaxCharacters, 500), 6_000)
@@ -163,7 +176,9 @@ public final class TTSManager: NSObject, ObservableObject {
             settingsOverride: settingsOverride
         )
 
-        if flush {
+        // 切换来源时替换原队列。同一快捷指令的工具提示和正文则按到达顺序追加。
+        if flush || isShortcutPlayback != (shortcutPart != nil) || (shortcutPart != nil && !isSpeaking) {
+            isShortcutPlayback = shortcutPart != nil
             cancelPlaybackTasks()
             stopCurrentPlayback(clearQueueOnly: true)
             clearPrefetchState()
@@ -211,7 +226,7 @@ public final class TTSManager: NSObject, ObservableObject {
                 preparation.cancel()
             }
             guard !Task.isCancelled, let self, generation == self.preparationGeneration else { return }
-            guard !chunks.isEmpty else {
+            guard !chunks.isEmpty, invocation?.error == nil else {
                 if self.workerTask == nil {
                     self.deactivateTTSAudioSessionIfNeeded()
                     self.isSpeaking = false
@@ -222,7 +237,7 @@ public final class TTSManager: NSObject, ObservableObject {
             }
             self.enqueuePreparedSpeech(
                 chunks, request: request,
-                replayChunkTexts: replayChunkTexts, replayAudioClips: replayAudioClips
+                replayChunkTexts: replayChunkTexts, replayAudioClips: replayAudioClips, invocation: invocation
             )
         }
     }
@@ -231,7 +246,7 @@ public final class TTSManager: NSObject, ObservableObject {
         _ chunks: [String],
         request: ReplayRequest,
         replayChunkTexts: [String],
-        replayAudioClips: [AudioClip]
+        replayAudioClips: [AudioClip], invocation: ShortcutReplySpeech.Invocation?
     ) {
         logger.info("TTS 入队：分段数=\(chunks.count, privacy: .public)")
         lastReplayRequest = request
@@ -243,9 +258,11 @@ public final class TTSManager: NSObject, ObservableObject {
                 playbackModeOverride: request.playbackModeOverride,
                 serviceOverride: request.serviceOverride,
                 settingsOverride: request.settingsOverride,
-                cachedClip: canReuseNetworkAudio ? replayAudioClips[index] : nil
+                cachedClip: canReuseNetworkAudio ? replayAudioClips[index] : nil,
+                shortcutInvocation: invocation
             )
         }
+        invocation?.append(newItems.count)
         queue.append(contentsOf: newItems)
         activeNetworkItemIDs.append(contentsOf: newItems.map(\.id))
         for item in newItems {
@@ -334,6 +351,7 @@ public final class TTSManager: NSObject, ObservableObject {
     }
 
     public func stop() {
+        isShortcutPlayback = false
         cancelPlaybackTasks()
         stopCurrentPlayback(clearQueueOnly: false)
         deactivateTTSAudioSessionIfNeeded()
@@ -358,6 +376,9 @@ public final class TTSManager: NSObject, ObservableObject {
 #if canImport(AVFoundation)
         await audioControl?.value
 #endif
+#if os(iOS) || os(watchOS)
+        await TTSPlaybackAudioSession.shared.waitForPendingChanges()
+#endif
         guard generation == workerGeneration else { return }
         retiringTask = nil
         if clearHistory {
@@ -369,6 +390,13 @@ public final class TTSManager: NSObject, ObservableObject {
     }
 
     private func cancelPlaybackTasks() {
+        // 当前分段由 worker 的 defer 收尾；尚未取出的分段随队列一起撤销。
+        activeShortcutInvocation?.error = CancellationError()
+        activeShortcutInvocation = nil
+        for item in queue {
+            item.shortcutInvocation?.error = CancellationError()
+            item.shortcutInvocation?.finishChunk()
+        }
         preparationGeneration &+= 1; workerGeneration &+= 1; audioExportRevision &+= 1
         let preparation = preparationTask, worker = workerTask, export = audioExportTask
         preparation?.cancel(); worker?.cancel(); export?.cancel()
@@ -382,9 +410,25 @@ public final class TTSManager: NSObject, ObservableObject {
         }
     }
 
+    func cancelShortcutSpeech(_ invocation: ShortcutReplySpeech.Invocation) {
+        invocation.error = CancellationError()
+        queue.removeAll { item in
+            guard item.shortcutInvocation === invocation else { return false }
+            invocation.finishChunk()
+            return true
+        }
+        if activeShortcutInvocation === invocation {
+            stopCurrentPlayback(clearQueueOnly: true)
+            clearPrefetchState()
+        } else if queue.isEmpty && activeShortcutInvocation == nil && isShortcutPlayback {
+            isPausedByUser = false
+        }
+    }
+
     /// 根视图在场景进入或离开后台时调用，确保朗读行为与用户设置一致。
     public func setApplicationIsInBackground(_ isInBackground: Bool) {
         isApplicationInBackground = isInBackground
+        guard !isShortcutPlayback else { return }
         guard !TTSBackgroundPlaybackPolicy.allowsPlayback(
             isApplicationInBackground: isInBackground,
             continuePlaybackInBackground: AppConfigStore.shared.continueTTSPlaybackInBackground

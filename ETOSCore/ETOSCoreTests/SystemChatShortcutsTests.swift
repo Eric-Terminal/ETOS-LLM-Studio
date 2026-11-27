@@ -63,7 +63,11 @@ extension ChatServiceTests {
         let id = result.sessionID
         #expect(id != foreground.id)
         #expect(Persistence.localAgentMode(sessionID: id) == .chat)
-        _ = try await entry.continueTask(sessionID: id, prompt: "再问一次", requestID: UUID())
+        let requestID = UUID()
+        _ = try await entry.continueTask(sessionID: id, prompt: "再问一次", requestID: requestID, shortcutReadAloud: false)
+        #expect(Persistence.loadLatestConversationRun(sessionID: id)?.shortcutReadAloud == false)
+        let repeated = try await entry.continueTask(sessionID: id, prompt: "再问一次", requestID: requestID, shortcutReadAloud: true)
+        #expect(repeated.wasAlreadyHandled)
         let messages = chatService.messagesSnapshot(for: id)
         #expect(messages.filter { $0.role == .user }.map(\.content) == ["快捷指令问题", "再问一次"])
         #expect(try SystemChatShortcuts.replyText(in: messages, excluding: nil) == "聊天回复")

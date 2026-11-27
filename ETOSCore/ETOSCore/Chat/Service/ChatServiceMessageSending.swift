@@ -39,6 +39,7 @@ extension ChatService {
         conversationRun: ConversationRun? = nil,
         existingInputMessageID: UUID? = nil,
         requestedLocalAgentMode: LocalAgentMode? = nil,
+        shortcutReadAloud: Bool? = nil,
         onMessagesPrepared: ChatSendPresentationHandler? = nil
     ) async {
         await waitForInitialPersistenceStateIfNeeded()
@@ -122,6 +123,7 @@ extension ChatService {
                 imageAttachments: imageAttachments,
                 runnableModel: selectedModel,
                 targetSessionID: currentSession.id,
+                shortcutReadAloud: shortcutReadAloud ?? conversationRun?.shortcutReadAloud,
                 onMessagesPrepared: onMessagesPrepared
             )
             return
@@ -260,12 +262,13 @@ extension ChatService {
                 localLinuxToolsEnabled: steeringCapabilities.includesLocalLinuxTools,
                 selectedAgentMCPServerIDs: steeringMCPServerIDs
             )
-            let steeringRun = ConversationRun(
+            var steeringRun = ConversationRun(
                 sessionID: currentSession.id,
                 triggerEventID: eventID,
                 status: .queued,
                 requestConfiguration: steeringConfiguration
             )
+            steeringRun.shortcutReadAloud = shortcutReadAloud
             _ = Persistence.saveConversationRun(steeringRun)
             _ = Persistence.saveConversationEvent(
                 ConversationEvent(
@@ -444,6 +447,7 @@ extension ChatService {
         runtimeRun.status = .running
         runtimeRun.startedAt = runtimeRun.startedAt ?? Date()
         runtimeRun.requestConfiguration = requestConfiguration
+        runtimeRun.shortcutReadAloud = shortcutReadAloud ?? conversationRun?.shortcutReadAloud
         runtimeRun.loadingMessageID = loadingMessage.id
         _ = Persistence.saveConversationRun(runtimeRun)
         if isNewRootRun {
@@ -468,7 +472,9 @@ extension ChatService {
                 loadingMessageID: loadingMessage.id,
                 imageGenerationContext: nil,
                 conversationRunID: runtimeRun.id,
-                rootConversationRunID: runtimeRun.rootRunID
+                rootConversationRunID: runtimeRun.rootRunID,
+                shortcutReadAloud: runtimeRun.shortcutReadAloud,
+                shortcutInvocation: shortcutReadAloud == true ? ShortcutReplySpeech.invocation : nil
             ),
             for: currentSession.id
         )

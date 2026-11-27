@@ -3166,6 +3166,10 @@
 "绿墙" = "Green Wall";
 "自动批准" = "Auto-approve";
 "自动朗读回复" = "Auto-read Replies";
+"发送${prompt}" = "Отправить ${prompt}";
+"将${prompt}发送到${session}" = "Отправить ${prompt} в ${session}";
+"系统暂时不允许播放语音。" = "Воспроизведение звука временно недоступно.";
+"消息已发送，朗读失败：%@" = "Сообщение отправлено. Не удалось прочитать вслух: %@";
 "自动模式会优先使用本地系统 TTS，失败时会自动降级到云端。" = "Auto mode uses local system TTS first and falls back to cloud if it fails.";
 "自定义 Temperature" = "Custom Temperature";
 "自定义 Top P" = "Custom Top P";

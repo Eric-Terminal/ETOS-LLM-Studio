@@ -35,57 +35,49 @@ struct WatchETOSSessionEntityQuery: EntityStringQuery {
     }
 }
 
-struct StartWatchETOSAgentTaskIntent: AppIntent {
+struct StartWatchETOSAgentTaskIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "新建 Agent 任务"
     static var description = IntentDescription("在手表的新会话中交给 ETOS Agent 处理。", searchKeywords: ["ETOS"])
 
-    @Parameter(title: "任务") var prompt: String
+    @Parameter(title: "任务", inputConnectionBehavior: .connectToPreviousIntentResult) var prompt: String
     @Parameter(title: "标题") var taskTitle: String?
+    @Parameter(title: "自动朗读回复", default: true) var readAloud: Bool
     @Parameter(title: "请求 ID") var requestID: String?
 
-    init() {
-        requestID = UUID().uuidString
+    static var parameterSummary: some ParameterSummary {
+        Summary("发送\(\.$prompt)") {
+            \.$taskTitle
+            \.$readAloud
+        }
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<WatchETOSSessionEntity> {
-        await CompressedAppLanguageController.prepareConfiguredLanguage()
-        let result = try await SystemEntryCoordinator.shared.startTask(
-            prompt: prompt,
-            mode: .agent,
-            title: taskTitle,
-            requestID: UUID(uuidString: requestID ?? "") ?? UUID()
+        let target = try await SystemChatShortcuts.send(
+            prompt, sessionID: nil, newSessionMode: .agent, title: taskTitle, readAloud: readAloud,
+            requestID: requestID.flatMap(UUID.init(uuidString:)) ?? UUID()
         )
-        let sessionID = result.sessionID
-        let sessionName = await Task.detached(priority: .userInitiated) {
-            Persistence.loadChatSession(id: sessionID)?.name
-        }.value ?? NSLocalizedString("新的 Agent 任务", comment: "Fallback watch Agent intent session name")
-        let entity = WatchETOSSessionEntity(id: sessionID, name: String(sessionName.prefix(80)))
-        let message = result.wasAlreadyHandled
-            ? NSLocalizedString("该任务已经接收，将继续使用原会话。", comment: "Idempotent watch Agent intent result")
-            : NSLocalizedString("任务已交给 ETOS Agent。", comment: "Watch Agent intent success")
+        let entity = WatchETOSSessionEntity(id: target.id, name: target.name)
+        let message = NSLocalizedString("任务已交给 ETOS Agent。", comment: "快捷指令任务已接收")
         return .result(value: entity, dialog: IntentDialog(stringLiteral: message))
     }
 }
 
-struct ContinueWatchETOSSessionIntent: AppIntent {
+struct ContinueWatchETOSSessionIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "继续指定会话"
     static var description = IntentDescription("把新消息发送到手表上的指定 ETOS 会话。", searchKeywords: ["ETOS"])
 
     @Parameter(title: "会话") var session: WatchETOSSessionEntity
-    @Parameter(title: "消息") var prompt: String
+    @Parameter(title: "消息", inputConnectionBehavior: .connectToPreviousIntentResult) var prompt: String
+    @Parameter(title: "自动朗读回复", default: true) var readAloud: Bool
     @Parameter(title: "请求 ID") var requestID: String?
 
-    init() {
-        requestID = UUID().uuidString
+    static var parameterSummary: some ParameterSummary {
+        Summary("将\(\.$prompt)发送到\(\.$session)") { \.$readAloud }
     }
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<WatchETOSSessionEntity> {
-        await CompressedAppLanguageController.prepareConfiguredLanguage()
-        _ = try await SystemEntryCoordinator.shared.continueTask(
-            sessionID: session.id,
-            prompt: prompt,
-            requestID: UUID(uuidString: requestID ?? "") ?? UUID()
-        )
+        _ = try await SystemChatShortcuts.send(prompt, sessionID: session.id, readAloud: readAloud,
+                                               requestID: requestID.flatMap(UUID.init(uuidString:)) ?? UUID())
         return .result(
             value: session,
             dialog: IntentDialog(stringLiteral: NSLocalizedString("消息已发送。", comment: "Watch continue session intent result"))

@@ -54,7 +54,8 @@ final class MacTTSModel: ObservableObject {
         guard !isStarted else { return }
         isStarted = true
         service.sessionRequestStatusSubject.receive(on: DispatchQueue.main).sink { [weak self, weak service] event in
-            guard let self, !isSuspended, !isStopping, service?.currentSessionSubject.value?.id == event.sessionID else { return }
+            guard let self, !event.shortcutControlsSpeech, !isSuspended, !isStopping,
+                  service?.currentSessionSubject.value?.id == event.sessionID else { return }
             receive(event)
         }.store(in: &subscriptions)
         for name in [NSApplication.didResignActiveNotification, NSApplication.didBecomeActiveNotification] {

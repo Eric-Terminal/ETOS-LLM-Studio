@@ -13,21 +13,15 @@ import AVFoundation
 #endif
 
 extension TTSManager {
-    func activateTTSAudioSessionIfNeeded() throws {
+    func activateTTSAudioSessionIfNeeded() async throws {
 #if os(iOS) || os(watchOS)
-        guard !ownsPlaybackAudioSession else { return }
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
-        try session.setActive(true)
-        ownsPlaybackAudioSession = true
+        try await TTSPlaybackAudioSession.shared.acquire(playbackSessionOwner, profile: isShortcutPlayback ? .shortcut : .speech)
 #endif
     }
 
     func deactivateTTSAudioSessionIfNeeded() {
 #if os(iOS) || os(watchOS)
-        guard ownsPlaybackAudioSession else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        ownsPlaybackAudioSession = false
+        TTSPlaybackAudioSession.shared.release(playbackSessionOwner)
 #endif
     }
 

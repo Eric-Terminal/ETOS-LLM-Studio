@@ -15,16 +15,24 @@ struct AskETOSIntent: AppIntent {
     }
 }
 
-struct SendETOSChatMessageIntent: AppIntent {
+struct SendETOSChatMessageIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "发送聊天消息"
     static var description = IntentDescription("留空会话以新建聊天，或在所选会话中继续。返回收到消息的会话。", searchKeywords: ["ETOS"])
 
     @Parameter(title: "消息", inputConnectionBehavior: .connectToPreviousIntentResult)
     var prompt: String
     @Parameter(title: "会话") var session: WatchETOSSessionEntity?
+    @Parameter(title: "自动朗读回复", default: true) var readAloud: Bool
+
+    static var parameterSummary: some ParameterSummary {
+        Summary("发送\(\.$prompt)") {
+            \.$session
+            \.$readAloud
+        }
+    }
 
     func perform() async throws -> some IntentResult & ReturnsValue<WatchETOSSessionEntity> {
-        let target = try await SystemChatShortcuts.send(prompt, sessionID: session?.id)
+        let target = try await SystemChatShortcuts.send(prompt, sessionID: session?.id, readAloud: readAloud)
         return .result(value: WatchETOSSessionEntity(id: target.id, name: target.name))
     }
 }

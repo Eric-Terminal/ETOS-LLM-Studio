@@ -40,7 +40,8 @@ extension ChatService {
                 loadingMessageID: toolCallMessageID,
                 imageGenerationContext: nil,
                 conversationRunID: run.id,
-                rootConversationRunID: run.rootRunID
+                rootConversationRunID: run.rootRunID,
+                shortcutReadAloud: run.shortcutReadAloud
             ),
             for: run.sessionID
         ) else {
@@ -186,7 +187,8 @@ extension ChatService {
                 loadingMessageID: loadingMessage.id,
                 imageGenerationContext: nil,
                 conversationRunID: run.id,
-                rootConversationRunID: run.rootRunID
+                rootConversationRunID: run.rootRunID,
+                shortcutReadAloud: run.shortcutReadAloud
             ),
             for: run.sessionID
         )

@@ -10,10 +10,12 @@
 "关键词" = "Keywords";
 "内容" = "Contenu";
 "列出会话" = "Lister les conversations";
+"发送${prompt}" = "Envoyer ${prompt}";
 "发送聊天消息" = "Envoyer un message";
 "向聊天模型提问并返回文本，不创建会话。" = "Pose une question au modèle et renvoie sa réponse sous forme de texte sans créer de conversation.";
 "在手表的新会话中交给 ETOS Agent 处理。" = "Confie cette tâche à ETOS Agent dans une nouvelle session sur l’Apple Watch.";
 "在手表的本机长期记忆中搜索相关内容。" = "Recherche dans la mémoire à long terme locale de l’Apple Watch.";
+"将${prompt}发送到${session}" = "Envoyer ${prompt} à ${session}";
 "打开 ETOS 会话" = "Ouvrir la session ETOS";
 "把文本写入手表上的 ETOS 长期记忆。" = "Enregistre le texte dans la mémoire à long terme d’ETOS sur l’Apple Watch.";
 "把新消息发送到手表上的指定 ETOS 会话。" = "Envoie un nouveau message à la session ETOS sélectionnée sur l’Apple Watch.";
@@ -26,6 +28,7 @@
 "消息" = "Message";
 "留空会话以新建聊天，或在所选会话中继续。返回收到消息的会话。" = "Laissez la conversation vide pour créer un chat, ou choisissez une conversation à poursuivre. Renvoie la conversation qui a reçu le message.";
 "继续指定会话" = "Continuer la session";
+"自动朗读回复" = "Auto-read Replies";
 "获取 Agent 状态" = "Obtenir l’état de l’Agent";
 "询问 ETOS" = "Demander à ETOS";
 "请求 ID" = "Request ID";

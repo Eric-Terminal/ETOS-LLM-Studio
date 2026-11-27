@@ -22,6 +22,11 @@ extension TTSManager {
 
             guard !queue.isEmpty else { break }
             let item = queue.removeFirst()
+            activeShortcutInvocation = item.shortcutInvocation
+            defer {
+                if generation == workerGeneration { activeShortcutInvocation = nil }
+                item.shortcutInvocation?.finishChunk()
+            }
             currentSpeakingMessageID = item.messageID
             isSpeaking = true
 
@@ -35,7 +40,9 @@ extension TTSManager {
             let settings = item.settingsOverride ?? self.settings
 
             do {
-                try activateTTSAudioSessionIfNeeded()
+                try await activateTTSAudioSessionIfNeeded()
+                try Task.checkCancellation()
+                if item.shortcutInvocation?.error is CancellationError { continue }
                 let effectiveMode = item.playbackModeOverride ?? resolvePlaybackMode(settings.playbackMode)
                 if effectiveMode != .cloud {
                     clearPrefetchState()
@@ -57,13 +64,29 @@ extension TTSManager {
                     try await speakByCloud(item, settings: settings)
                 }
             } catch {
-                if error is CancellationError || Task.isCancelled {
+                if Task.isCancelled || (!isShortcutPlayback && error is CancellationError) {
                     break
                 }
+                if item.shortcutInvocation?.error is CancellationError { continue }
+                let playbackError = isShortcutPlayback ? ShortcutReplySpeech.playbackError(error) : error
+                item.shortcutInvocation?.error = playbackError
                 logger.error("TTS 处理失败: \(error.localizedDescription, privacy: .public)")
                 playbackState.status = .error
-                playbackState.errorMessage = error.localizedDescription
-                queue.removeAll()
+                playbackState.errorMessage = playbackError.localizedDescription
+                if let invocation = item.shortcutInvocation {
+                    queue.removeAll { pending in
+                        guard pending.shortcutInvocation === invocation else { return false }
+                        invocation.finishChunk()
+                        return true
+                    }
+                    if !queue.isEmpty { continue }
+                } else {
+                    for pending in queue {
+                        pending.shortcutInvocation?.error = error
+                        pending.shortcutInvocation?.finishChunk()
+                    }
+                    queue.removeAll()
+                }
                 break
             }
         }
@@ -107,6 +130,7 @@ extension TTSManager {
         scheduleCloudPrefetch(for: candidates, settings: settings)
         let clip = try await resolveCloudClip(for: item, settings: settings)
         try Task.checkCancellation()
+        if item.shortcutInvocation?.error is CancellationError { throw CancellationError() }
         recordNetworkAudioClip(clip, for: item.id)
         try await playAudio(clip: clip, speed: settings.playbackSpeed)
     }

@@ -7,6 +7,7 @@ extension TTSManager {
         stopCloudPlayback()
         await audioControlTask?.value
         try Task.checkCancellation()
+        if activeShortcutInvocation?.error is CancellationError { throw CancellationError() }
         let playback = makeAudioPlayback(), id = UUID()
         audioPlayback = playback; audioPlaybackID = id
         activeBackend = .cloud; playbackState.status = .buffering

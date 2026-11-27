@@ -76,6 +76,7 @@ public final class SystemEntryCoordinator {
         requestID: UUID,
         kind: ETOSSystemEntryRequestKind = .appIntent,
         activate: Bool = true,
+        shortcutReadAloud: Bool? = nil,
         fileAttachments: [FileAttachment] = [],
         imageAttachments: [ImageAttachment] = []
     ) async throws -> ETOSSystemEntryTaskResult {
@@ -100,7 +101,8 @@ public final class SystemEntryCoordinator {
         if activate {
             await chatService.selectSession(session)
         }
-        await send(trimmed, to: session.id, fileAttachments: fileAttachments, imageAttachments: imageAttachments)
+        await send(trimmed, to: session.id, shortcutReadAloud: shortcutReadAloud,
+                   fileAttachments: fileAttachments, imageAttachments: imageAttachments)
         return result
     }
 
@@ -109,6 +111,7 @@ public final class SystemEntryCoordinator {
         prompt: String,
         requestID: UUID,
         kind: ETOSSystemEntryRequestKind = .appIntent,
+        shortcutReadAloud: Bool? = nil,
         fileAttachments: [FileAttachment] = [],
         imageAttachments: [ImageAttachment] = []
     ) async throws -> ETOSSystemEntryTaskResult {
@@ -138,6 +141,7 @@ public final class SystemEntryCoordinator {
         await send(
             trimmed,
             to: sessionID,
+            shortcutReadAloud: shortcutReadAloud,
             fileAttachments: fileAttachments,
             imageAttachments: imageAttachments
         )
@@ -204,6 +208,7 @@ public final class SystemEntryCoordinator {
     private func send(
         _ content: String,
         to sessionID: UUID,
+        shortcutReadAloud: Bool?,
         fileAttachments: [FileAttachment] = [],
         imageAttachments: [ImageAttachment] = []
     ) async {
@@ -227,7 +232,8 @@ public final class SystemEntryCoordinator {
             enableResponseSpeedMetrics: config.enableResponseSpeedMetrics,
             imageAttachments: imageAttachments,
             fileAttachments: fileAttachments,
-            targetSessionID: sessionID
+            targetSessionID: sessionID,
+            shortcutReadAloud: shortcutReadAloud
         )
     }
 

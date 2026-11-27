@@ -6,6 +6,14 @@ import Testing
 @Suite("快捷指令动作搜索")
 @MainActor
 struct ShortcutActionSearchTests {
+    @Test("会话动作默认朗读，新的自动化不预填固定的请求编号")
+    func spokenShortcutDefaults() {
+        let followUp = ContinueETOSSessionIntent()
+        let newTask = StartETOSAgentTaskIntent()
+        #expect(followUp.readAloud && newTask.readAloud && SendETOSChatMessageIntent().readAloud)
+        #expect(followUp.requestID == nil && newTask.requestID == nil)
+    }
+
     @Test("输入 etos 也能匹配标题中没有应用名的动作")
     func brandKeywordMatchesActions() {
         let descriptions = [

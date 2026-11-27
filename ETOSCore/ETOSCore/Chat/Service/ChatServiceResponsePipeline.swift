@@ -815,6 +815,9 @@ extension ChatService {
             responseMessage.toolCallsPlacement = inferredToolCallsPlacement(from: responseMessage.content)
         }
 
+        // 流式与非流式在这里得到同一份定稿，避免把增量、推理或工具原始输出重复读出。
+        await readShortcutResponseIfNeeded(responseMessage, messageID: loadingMessageID, sessionID: currentSessionID)
+
         guard let toolCalls = responseMessage.toolCalls, !toolCalls.isEmpty else {
             await updateMessage(with: responseMessage, for: loadingMessageID, in: currentSessionID)
             scheduleReasoningSummaryIfNeeded(for: loadingMessageID, in: currentSessionID)

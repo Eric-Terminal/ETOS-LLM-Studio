@@ -17,6 +17,7 @@ extension ChatService {
         runnableModel: RunnableModel? = nil,
         runtimeOverrideParameters: [String: JSONValue] = [:],
         targetSessionID: UUID? = nil,
+        shortcutReadAloud: Bool? = nil,
         onMessagesPrepared: ChatSendPresentationHandler? = nil
     ) async {
         let currentSessionSnapshot = currentSessionSubject.value
@@ -254,7 +255,9 @@ extension ChatService {
                     sessionID: currentSession.id,
                     loadingMessageID: loadingMessage.id,
                     prompt: trimmedPrompt
-                )
+                ),
+                shortcutReadAloud: shortcutReadAloud,
+                shortcutInvocation: shortcutReadAloud == true ? ShortcutReplySpeech.invocation : nil
             ),
             for: currentSession.id
         )
@@ -497,6 +500,7 @@ extension ChatService {
                 if let loadingIndex = updatedMessages.firstIndex(where: { $0.id == loadingMessageID }) {
                     updatedMessages.replaceSubrange(loadingIndex...loadingIndex, with: atomizedMessages)
                     persistAndPublishMessages(updatedMessages, for: currentSessionID)
+                    await readShortcutResponseIfNeeded(completedMessage, messageID: loadingMessageID, sessionID: currentSessionID)
                     logger.info(
                         "生图消息已落盘: session=\(currentSessionID.uuidString), loadingMessageID=\(loadingMessageID.uuidString), imageCount=\(generatedImageFileNames.count)"
                     )

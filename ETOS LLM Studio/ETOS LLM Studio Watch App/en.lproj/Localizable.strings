@@ -2166,6 +2166,10 @@
 "编辑方式" = "Edit Mode";
 "自动批准" = "Auto-approve";
 "自动朗读回复" = "Auto-read Replies";
+"发送${prompt}" = "Send ${prompt}";
+"将${prompt}发送到${session}" = "Send ${prompt} to ${session}";
+"系统暂时不允许播放语音。" = "Audio playback is temporarily unavailable.";
+"消息已发送，朗读失败：%@" = "Message sent. Read-aloud failed: %@";
 "自动模式会优先使用本地系统 TTS，失败时会自动降级到云端。" = "Auto mode uses local system TTS first and falls back to cloud if it fails.";
 "若 iPhone 端 urlshim / URL Scheme 跳转失败，请在 iPhone 的快捷设定页直接复制清单到剪贴板，再使用“从剪贴板导入清单”。" = "If jumping back from Shortcuts fails on iPhone, copy the exported manifest text and use Import Manifest from Clipboard instead.";
 "补充提示" = "Additional Prompt";
