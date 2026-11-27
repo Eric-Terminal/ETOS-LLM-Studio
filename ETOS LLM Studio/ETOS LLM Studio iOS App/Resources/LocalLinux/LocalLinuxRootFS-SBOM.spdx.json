@@ -10,7 +10,7 @@
   "documentDescribes": [
     "SPDXRef-ETOS-Local-Linux-RootFS"
   ],
-  "documentNamespace": "https://github.com/Eric-Terminal/ETOS-LLM-Studio/spdx/48245af907296228ea1f77a967c68bb03626b8f2c370fd65a974e05b65081bb7",
+  "documentNamespace": "https://github.com/Eric-Terminal/ETOS-LLM-Studio/spdx/da488a9cca09a5ae4484b7ce1df41016e829b37d34750e0242db9654cec1a818",
   "name": "ETOS-Local-Linux-RootFS-SBOM",
   "packages": [
     {
