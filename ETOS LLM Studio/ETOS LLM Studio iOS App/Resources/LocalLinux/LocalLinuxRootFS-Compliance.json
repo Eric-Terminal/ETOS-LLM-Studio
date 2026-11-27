@@ -1,6 +1,6 @@
 {
   "format": "etos-local-linux-compliance-v1",
-  "ishRevision": "21ff1b34b9beb3ddd60959af8e6b1943125035d6",
+  "ishRevision": "2d31d6ffa548495eb19f07d6766d712f93afacec",
   "resources": {
     "LocalLinuxRootFS-Packages.tsv": {
       "bytes": 1404,
@@ -8,7 +8,7 @@
     },
     "LocalLinuxRootFS-SBOM.spdx.json": {
       "bytes": 17032,
-      "sha256": "7c92f7d025d5f452e8a0d129e07d80f5711dc606cea004fe19ba8326cc899d77"
+      "sha256": "dbbd9d5836e8c5d569e0a776e48b5b7dee974a5964da8de440bca42f22579bfb"
     },
     "LocalLinuxRootFS-Source-Assets.tsv": {
       "bytes": 7908,
@@ -16,7 +16,7 @@
     },
     "LocalLinuxRootFS-Source-Offer.txt": {
       "bytes": 1398,
-      "sha256": "2408cef8109f9768dd02234d11ce64b1f7dc6c423c09927ca59adceb7b97c01a"
+      "sha256": "ce3981dca058e6fec95273b2515761e17c950fc374b64a2c2bc63cc4e36d9a5d"
     },
     "LocalLinuxRootFS-Third-Party-Notices.txt": {
       "bytes": 199056,
