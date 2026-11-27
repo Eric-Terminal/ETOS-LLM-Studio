@@ -5,6 +5,14 @@ import Testing
 
 @Suite("聊天快捷指令")
 struct SystemChatShortcutsTests {
+    @Test("明确要求朗读时等到声音完成，静音或沿用全局配置时保留原有的文本交接时机", arguments: [false, true])
+    func spokenFollowUpWaitsForPlayback(waitForResult: Bool) {
+        #expect(ShortcutChatCompletionPoint(waitForResult: waitForResult, readAloud: true) == .speech)
+        let textCompletion: ShortcutChatCompletionPoint = waitForResult ? .reply : .acceptance
+        #expect(ShortcutChatCompletionPoint(waitForResult: waitForResult, readAloud: false) == textCompletion)
+        #expect(ShortcutChatCompletionPoint(waitForResult: waitForResult, readAloud: nil) == textCompletion)
+    }
+
     @Test("读取用户选中的回复版本")
     func selectedReply() throws {
         let chosen = UUID()

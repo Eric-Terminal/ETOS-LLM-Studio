@@ -8640,3 +8640,4 @@
 "跟进会话" = "Follow Up Session";
 "获取会话状态" = "Get Session Status";
 "快捷指令提示词" = "Prompt";
+"开启后朗读工具进度和回复，读完再执行下一步。未设置时沿用 TTS 设置。" = "Turn on to read tool updates and the reply aloud before continuing to the next action. Leave unset to use your TTS settings.";

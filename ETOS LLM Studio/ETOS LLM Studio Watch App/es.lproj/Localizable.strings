@@ -25,6 +25,7 @@
 "在手表的本机长期记忆中搜索相关内容。" = "Busca en la memoria local a largo plazo del Apple Watch.";
 "将${content}保存到记忆" = "Guardar ${content} en la memoria";
 "将${prompt}发送到${session}" = "Enviar ${prompt} a ${session}";
+"开启后朗读工具进度和回复，读完再执行下一步。未设置时沿用 TTS 设置。" = "Activa esta opción para oír el progreso de las herramientas y la respuesta antes de la siguiente acción. Si la dejas sin configurar, se usarán los ajustes de voz.";
 "开启后，可将回复内容传给下一步。" = "Activa esta opción para pasar la respuesta a la siguiente acción.";
 "快捷指令提示词" = "Indicación";
 "打开 ETOS 会话" = "Abrir sesión de ETOS";

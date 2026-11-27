@@ -8716,3 +8716,4 @@ Por favor Generar a short, concise Título for este conversation based encendido
 "跟进会话" = "Continuar conversación";
 "获取会话状态" = "Obtener estado de la conversación";
 "快捷指令提示词" = "Indicación";
+"开启后朗读工具进度和回复，读完再执行下一步。未设置时沿用 TTS 设置。" = "Activa esta opción para oír el progreso de las herramientas y la respuesta antes de la siguiente acción. Si la dejas sin configurar, se usarán los ajustes de voz.";

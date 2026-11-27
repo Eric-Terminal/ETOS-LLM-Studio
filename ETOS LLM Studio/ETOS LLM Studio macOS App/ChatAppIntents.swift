@@ -172,13 +172,14 @@ struct ContinueETOSSessionIntent: AudioPlaybackIntent {
                inputConnectionBehavior: .connectToPreviousIntentResult) var files: [IntentFile]?
     @Parameter(title: "等待结果", description: "开启后，可将回复内容传给下一步。", default: false) var waitForResult: Bool
     @Parameter(title: "发送通知", description: "任务开始和结束时通知，遵循应用的通知设置。", default: true) var sendNotifications: Bool
-    @Parameter(title: "自动朗读回复") var readAloud: Bool?
+    @Parameter(title: "自动朗读回复", description: "开启后朗读工具进度和回复，读完再执行下一步。未设置时沿用 TTS 设置。") var readAloud: Bool?
 
     static var parameterSummary: some ParameterSummary {
         Summary("将\(\.$prompt)发送到\(\.$session)") {
             \.$files
             \.$waitForResult
             \.$sendNotifications
+            \.$readAloud
         }
     }
 

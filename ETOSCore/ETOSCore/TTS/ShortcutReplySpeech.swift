@@ -48,15 +48,27 @@ enum ShortcutReplySpeech {
     }
 
     @TaskLocal static var invocation: Invocation?
+    @MainActor private static var acceptedInvocations: [UUID: Invocation] = [:]
+
+    @MainActor
+    static func didAccept(requestID: UUID) {
+        // 排队任务恢复时会进入新的 Task。只为已接收的运行登记，重复请求不能替换其朗读所有者。
+        if let invocation { acceptedInvocations[requestID] = invocation }
+    }
 
     /// 冷启动时直接读取持久化音色。在听写动作移交音频时申请混播，并持有到最后一段播完。
     @MainActor
     static func withPlayback<T: Sendable>(
-        enabled: Bool, operation: @MainActor () async throws -> T
+        enabled: Bool, requestID: UUID? = nil, operation: @MainActor () async throws -> T
     ) async throws -> T {
-        guard enabled else { return try await operation() }
+        guard enabled else { return try await Self.$invocation.withValue(nil) { try await operation() } }
         let configuration = try await TTSConfigurationLibrary.shared.snapshot()
         let invocation = Invocation(configuration: configuration)
+        defer {
+            if let requestID, acceptedInvocations[requestID] === invocation {
+                acceptedInvocations.removeValue(forKey: requestID)
+            }
+        }
 #if os(iOS) || os(watchOS)
         let owner = UUID()
         let audioSession = TTSPlaybackAudioSession.shared
@@ -90,7 +102,8 @@ enum ShortcutReplySpeech {
     }
 
     @MainActor
-    static func enqueue(_ message: ChatMessage, messageID: UUID, invocation: Invocation?) async {
+    static func enqueue(_ message: ChatMessage, messageID: UUID, runID: UUID?, invocation liveInvocation: Invocation?) async {
+        let invocation = liveInvocation ?? runID.flatMap { acceptedInvocations[$0] }
         let player = TTSManager.shared
         guard invocation?.error == nil else { return }
         do {

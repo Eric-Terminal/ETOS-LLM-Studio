@@ -8716,3 +8716,4 @@ Veuillez Générer a short, concise Titre for ce conversation based activé le u
 "跟进会话" = "Poursuivre la conversation";
 "获取会话状态" = "Obtenir l’état de la conversation";
 "快捷指令提示词" = "Invite";
+"开启后朗读工具进度和回复，读完再执行下一步。未设置时沿用 TTS 设置。" = "Activez cette option pour lire à voix haute la progression des outils et la réponse avant l’action suivante. Sans choix, les réglages de synthèse vocale s’appliquent.";

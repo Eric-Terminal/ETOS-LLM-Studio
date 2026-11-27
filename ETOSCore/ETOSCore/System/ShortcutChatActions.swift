@@ -20,6 +20,7 @@ public final class ShortcutChatSubmission: Sendable {
 
     @MainActor
     func accepted(_ session: ChatSession) {
+        ShortcutReplySpeech.didAccept(requestID: id)
         let target = ETOSSessionSummary(id: session.id, name: session.name)
         onAccepted(target)
         if sendsNotifications {
@@ -37,6 +38,15 @@ public struct ShortcutChatResult: Sendable {
 
     public var dialogText: String {
         response.map { String($0.prefix(500)) } ?? NSLocalizedString("消息已发送。", comment: "")
+    }
+}
+
+enum ShortcutChatCompletionPoint: Sendable {
+    case acceptance, reply, speech
+
+    init(waitForResult: Bool, readAloud: Bool?) {
+        if readAloud == true { self = .speech }
+        else { self = waitForResult ? .reply : .acceptance }
     }
 }
 
@@ -87,15 +97,16 @@ extension SystemChatShortcuts {
         else { speaks = try await TTSConfigurationLibrary.shared.snapshot().settings.autoPlayAfterAssistantResponse }
 
         let (updates, output) = AsyncThrowingStream<ShortcutChatResult, Error>.makeStream()
+        let completionPoint = ShortcutChatCompletionPoint(waitForResult: waitForResult, readAloud: readAloud)
         let submission = ShortcutChatSubmission(id: requestID, modelID: modelID, sendsNotifications: sendNotifications) { target in
-            if !waitForResult { output.yield(ShortcutChatResult(session: target, response: nil)) }
+            if completionPoint == .acceptance { output.yield(ShortcutChatResult(session: target, response: nil)) }
         }
         let worker = Task { @MainActor [images, files] in
 #if os(iOS)
             defer { backgroundTask.end() }
 #endif
             do {
-                try await ShortcutReplySpeech.withPlayback(enabled: speaks) {
+                let result = try await ShortcutReplySpeech.withPlayback(enabled: speaks, requestID: requestID) {
                     let coordinator = SystemEntryCoordinator.shared
                     let receipt: ETOSSystemEntryTaskResult
                     if let sessionID {
@@ -110,9 +121,13 @@ extension SystemChatShortcuts {
                     await submission.startNotification?.value
                     let result = try await shortcutResult(receipt, requestID: requestID,
                                                           waitForResult: waitForResult, sendNotifications: sendNotifications)
-                    // 文本交给下一步后，播放任务仍持有自己的音频会话，直到最后一段读完。
-                    if waitForResult || receipt.wasAlreadyHandled { output.yield(result) }
+                    // 沿用全局自动朗读时仍可提前交接文本。明确要求朗读的动作需保留到声音播完。
+                    if completionPoint == .reply || (completionPoint == .acceptance && receipt.wasAlreadyHandled) {
+                        output.yield(result)
+                    }
+                    return result
                 }
+                if completionPoint == .speech { output.yield(result) }
                 output.finish()
             } catch { output.finish(throwing: error) }
         }

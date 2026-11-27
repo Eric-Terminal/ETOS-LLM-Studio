@@ -519,7 +519,8 @@ public class ChatService {
         let context = withRequestStateLock { requestContextBySessionID[sessionID] }
         guard !Task.isCancelled, let context, context.loadingMessageID == messageID,
               context.shortcutReadAloud == true else { return }
-        await ShortcutReplySpeech.enqueue(message, messageID: messageID, invocation: context.shortcutInvocation)
+        await ShortcutReplySpeech.enqueue(message, messageID: messageID, runID: context.conversationRunID,
+                                          invocation: context.shortcutInvocation)
     }
 
     func activeRequestSessionIDs() -> Set<UUID> {
