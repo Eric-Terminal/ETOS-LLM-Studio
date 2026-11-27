@@ -114,7 +114,7 @@ struct PersistenceFullTextIndexTests {
                     throw ExpectedFailure.rollback
                 }
             }
-            try store.dbPool.read { db in
+            try store.dbPool.read { db throws in
                 #expect(try indexRows(db) == before)
                 #expect(try matchingIDs(db, term: "rollbackterm") == ["message"])
                 #expect(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM messages_fts_rows") == 1)
