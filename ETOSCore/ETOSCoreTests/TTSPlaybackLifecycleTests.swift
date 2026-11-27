@@ -5,6 +5,31 @@ import Testing
 @Suite("朗读后台播放器生命周期")
 @MainActor
 struct TTSPlaybackLifecycleTests {
+    @Test("语音在第 29 秒出声时仍有完整播放时间，暂停不会耗尽等待预算")
+    func slowSystemVoiceStartsAndResumes() {
+        var timing = TTSSystemSpeechTiming(estimatedDuration: 3, now: 0)
+        let samples = [
+            timing.sample(now: 6, didStart: false, isSpeaking: false, isPaused: false),
+            timing.sample(now: 29, didStart: true, isSpeaking: true, isPaused: false),
+            timing.sample(now: 32, didStart: true, isSpeaking: true, isPaused: false),
+            timing.sample(now: 33, didStart: true, isSpeaking: true, isPaused: true),
+            timing.sample(now: 150, didStart: true, isSpeaking: true, isPaused: false),
+            timing.sample(now: 151, didStart: true, isSpeaking: false, isPaused: false)
+        ]
+        #expect(samples == [.waiting, .playing(0), .playing(3), .waiting, .playing(3), .finished])
+    }
+
+    @Test("启动等待和播报无回调仍有各自的截止时间")
+    func stalledSystemVoiceTimesOut() {
+        var timing = TTSSystemSpeechTiming(estimatedDuration: 3, now: 0)
+        let startup = timing.sample(now: 30, didStart: false, isSpeaking: false, isPaused: false)
+        #expect(startup == .startupTimedOut)
+        var playing = TTSSystemSpeechTiming(estimatedDuration: 3, now: 0)
+        _ = playing.sample(now: 1, didStart: true, isSpeaking: true, isPaused: false)
+        let stalled = playing.sample(now: 31, didStart: true, isSpeaking: true, isPaused: false)
+        #expect(stalled == .playbackTimedOut)
+    }
+
     @Test("注入设置和空服务不会访问旧设置单例，播放参数取自调用方快照")
     func injectedConfiguration() async {
         var settings = TTSSettingsSnapshot.defaultValue
@@ -46,6 +71,24 @@ struct TTSPlaybackLifecycleTests {
         #expect(await backend.time == 12)
         await manager.stopAndWait()
         #expect(await playback.value)
+    }
+
+    @Test("云端音频尚未就绪时恢复仍显示缓冲，准备完成后只开始播放一次")
+    func resumeWhileCloudAudioIsPreparing() async {
+        let backend = TTSPlaybackStub(suspendsPreparation: true)
+        let manager = makeManager(backend)
+        let playback = start(manager)
+        await backend.waitForPreparation()
+        manager.pause()
+        manager.resume()
+        #expect(manager.playbackState.status == .buffering)
+        #expect(await backend.playCount == 0)
+        await backend.releasePreparation()
+        await backend.waitForPlay(count: 1)
+        #expect(manager.playbackState.status == .playing)
+        await backend.finish()
+        #expect(!(await playback.value))
+        await manager.stopAndWait()
     }
 
     @Test("旧分段的延迟结束回调不得结束后续分段")

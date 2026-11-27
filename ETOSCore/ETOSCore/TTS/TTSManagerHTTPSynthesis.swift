@@ -10,11 +10,8 @@ import Foundation
 
 extension TTSManager {
     nonisolated var cloudRequestTimeoutSeconds: TimeInterval {
-#if os(watchOS)
-        25
-#else
-        120
-#endif
+        // 合成服务冷启动时可能迟迟没有首包，避免分段请求缩短会话已经允许的空闲等待时间。
+        max(NetworkSessionConfiguration.minimumRequestTimeout, urlSession.configuration.timeoutIntervalForRequest)
     }
 
     nonisolated func synthesizeCloudAudio(

@@ -196,7 +196,7 @@ extension TTSManager {
     private func speakBySystem(_ text: String, settings: TTSSettingsSnapshot) async throws {
 #if os(iOS) || os(watchOS) || os(macOS)
         activeBackend = .system
-        playbackState.status = .playing
+        playbackState.status = .buffering
         playbackState.speed = settings.playbackSpeed
         playbackState.duration = estimateDuration(for: text, speechRate: settings.speechRate)
         playbackState.position = 0
@@ -230,10 +230,10 @@ extension TTSManager {
 #if os(iOS) || os(watchOS) || os(macOS)
 #if os(macOS)
     /// macOS 只等待一次启动回调；正常朗读由代理结束，不持续轮询系统语音状态。
-    private func startSpeechStartupTimeout() {
+    func startSpeechStartupTimeout() {
         stopSpeechMonitor(resetDidStart: false)
         speechMonitorTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+            do { try await Task.sleep(for: .seconds(TTSSystemSpeechTiming.startupTimeout)) } catch { return }
             guard !Task.isCancelled, let self, !speechDidStart, let continuation = speechContinuation else { return }
             activeSpeechUtterance = nil; speechContinuation = nil; speechMonitorTask = nil
             speechSynthesizer.stopSpeaking(at: .immediate)
@@ -247,56 +247,23 @@ extension TTSManager {
     /// 兜底监控系统 TTS 的回调，避免在 watchOS 上出现无回调导致队列永久卡住。
     private func startSpeechCompletionMonitor(estimatedDuration: TimeInterval) {
         stopSpeechMonitor(resetDidStart: false)
-        let startupGrace: TimeInterval = 5
-        let hardDeadline = min(75, max(30, estimatedDuration * 2.2 + 8))
-
         speechMonitorTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let startedAt = Date()
-            var speechBeganAt: Date?
+            var timing = TTSSystemSpeechTiming(estimatedDuration: estimatedDuration, now: ProcessInfo.processInfo.systemUptime)
 
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
-                guard !Task.isCancelled else { return }
-
-                guard let continuation = self.speechContinuation else { break }
-                let elapsed = Date().timeIntervalSince(startedAt)
-                let isSpeakingNow = self.speechSynthesizer.isSpeaking
-                let isPausedNow = self.speechSynthesizer.isPaused
-
-                if elapsed >= hardDeadline {
-                    self.logger.error("系统 TTS 长时间无回调，自动恢复播放队列。")
-                    if isSpeakingNow {
-                        self.activeSpeechUtterance = nil
-                        self.speechSynthesizer.stopSpeaking(at: .immediate)
-                    }
-                    self.speechContinuation = nil
-                    self.stopSpeechMonitor()
-                    continuation.resume(throwing: NSError(
-                        domain: "TTS",
-                        code: -14,
-                        userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("系统朗读长时间无响应，已自动恢复。", comment: "")]
-                    ))
-                    break
-                }
-
-                if isSpeakingNow {
+                guard !Task.isCancelled, let self, let continuation = self.speechContinuation else { return }
+                let state = timing.sample(now: ProcessInfo.processInfo.systemUptime, didStart: self.speechDidStart,
+                                          isSpeaking: self.speechSynthesizer.isSpeaking,
+                                          isPaused: self.isPausedByUser || self.speechSynthesizer.isPaused)
+                switch state {
+                case .waiting:
+                    continue
+                case .playing(let elapsed):
                     self.speechDidStart = true
-                    if speechBeganAt == nil {
-                        speechBeganAt = Date()
-                    }
-                    if let speechBeganAt, self.playbackState.duration > 0 {
-                        let speakingElapsed = Date().timeIntervalSince(speechBeganAt)
-                        self.playbackState.position = min(self.playbackState.duration, speakingElapsed)
-                    }
-                    continue
-                }
-
-                if isPausedNow {
-                    continue
-                }
-
-                if self.speechDidStart {
+                    if self.playbackState.status != .playing { self.playbackState.status = .playing }
+                    self.playbackState.position = min(self.playbackState.duration, elapsed)
+                case .finished:
                     self.logger.warning("系统 TTS 未收到 didFinish 回调，已通过状态轮询自动收尾。")
                     self.playbackState.status = .ended
                     self.playbackState.position = self.playbackState.duration
@@ -304,20 +271,22 @@ extension TTSManager {
                     self.activeSpeechUtterance = nil
                     self.stopSpeechMonitor()
                     continuation.resume()
-                    break
-                }
-
-                if elapsed >= startupGrace {
-                    self.logger.error("系统 TTS 启动失败，自动恢复播放流程。")
+                    return
+                case .startupTimedOut, .playbackTimedOut:
                     self.speechContinuation = nil
                     self.activeSpeechUtterance = nil
                     self.stopSpeechMonitor()
+                    // 已排队的旧语句可能尚未发声，超时后也要取消，以免稍后与云端回退同时播放。
+                    self.speechSynthesizer.stopSpeaking(at: .immediate)
+                    let failedToStart = state == .startupTimedOut
                     continuation.resume(throwing: NSError(
                         domain: "TTS",
-                        code: -13,
-                        userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("系统朗读未能启动，请重试或切换云端。", comment: "")]
+                        code: failedToStart ? -13 : -14,
+                        userInfo: [NSLocalizedDescriptionKey: failedToStart
+                            ? NSLocalizedString("系统朗读未能启动，请重试或切换云端。", comment: "")
+                            : NSLocalizedString("系统朗读长时间无响应，已自动恢复。", comment: "")]
                     ))
-                    break
+                    return
                 }
             }
         }
@@ -348,6 +317,7 @@ extension TTSManager {
             guard let self,
                   self.activeSpeechUtterance.map(ObjectIdentifier.init) == utteranceID else { return }
             self.speechDidStart = true
+            if !self.isPausedByUser { self.playbackState.status = .playing }
 #if os(macOS)
             self.stopSpeechMonitor(resetDidStart: false)
 #endif

@@ -13,6 +13,15 @@ import Testing
 @Suite("TTS 供应商协议", .serialized)
 @MainActor
 struct TTSProviderProtocolTests {
+    @Test("云端语音请求至少等待应用的网络时限，并保留更长的会话设置", arguments: [25.0, 300.0])
+    func synthesisKeepsNetworkTimeout(_ sessionTimeout: TimeInterval) async throws {
+        let manager = makeManager(requestTimeout: sessionTimeout)
+        _ = try await manager.synthesizeCloudAudio(text: "稍慢的语音", settings: .defaultValue,
+                                                   service: configuredService(.openAICompatible))
+        let request = try #require(TTSProtocolURLProtocol.capturedRequest())
+        #expect(request.timeoutInterval == max(NetworkSessionConfiguration.minimumRequestTimeout, sessionTimeout))
+    }
+
     @Test("Azure 使用 SSML 与 Speech 专用请求头")
     func azureUsesSSMLProtocol() async throws {
         let manager = makeManager()
@@ -197,9 +206,10 @@ struct TTSProviderProtocolTests {
         await manager.stopAndWait(clearHistory: true)
     }
 
-    private func makeManager(resetResponse: Bool = true) -> TTSManager {
+    private func makeManager(resetResponse: Bool = true, requestTimeout: TimeInterval = 60) -> TTSManager {
         TTSProtocolURLProtocol.reset(resetResponse: resetResponse)
         let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = requestTimeout
         configuration.protocolClasses = [TTSProtocolURLProtocol.self]
         return TTSManager(urlSession: URLSession(configuration: configuration))
     }

@@ -100,7 +100,8 @@ public final class BackgroundGenerationAudioKeepAliveManager: ObservableObject {
         self.appConfig = appConfig ?? .shared
         self.ttsManager = ttsManager ?? .shared
 
-        self.ttsManager.$isSpeaking
+        self.ttsManager.$playbackState
+            .map(\.status)
             .removeDuplicates()
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
@@ -201,7 +202,8 @@ public final class BackgroundGenerationAudioKeepAliveManager: ObservableObject {
             return
         }
 
-        guard !ttsManager.isSpeaking else {
+        // 云端合成和系统语音预热也占用朗读队列，等待音应在声音交接时才让出。
+        guard ttsManager.playbackState.status != .playing, ttsManager.playbackState.status != .paused else {
             pauseForSpeech()
             return
         }

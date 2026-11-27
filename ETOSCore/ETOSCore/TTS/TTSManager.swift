@@ -322,6 +322,9 @@ public final class TTSManager: NSObject, ObservableObject {
         case .system:
 #if os(iOS) || os(watchOS) || os(macOS)
             _ = speechSynthesizer.pauseSpeaking(at: .word)
+#if os(macOS)
+            if !speechDidStart { stopSpeechMonitor(resetDidStart: false) }
+#endif
             playbackState.status = .paused
 #endif
         case .none:
@@ -338,11 +341,14 @@ public final class TTSManager: NSObject, ObservableObject {
         switch activeBackend {
         case .cloud:
             resumeCloudPlayback()
-            playbackState.status = .playing
+            if audioContinuation == nil { playbackState.status = .buffering }
         case .system:
 #if os(iOS) || os(watchOS) || os(macOS)
             _ = speechSynthesizer.continueSpeaking()
-            playbackState.status = .playing
+            playbackState.status = speechDidStart ? .playing : .buffering
+#if os(macOS)
+            if !speechDidStart, speechContinuation != nil { startSpeechStartupTimeout() }
+#endif
 #endif
         case .none:
             playbackState.status = .buffering
