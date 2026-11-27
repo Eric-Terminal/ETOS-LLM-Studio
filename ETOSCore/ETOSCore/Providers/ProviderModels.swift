@@ -113,6 +113,9 @@ public struct Provider: Codable, Identifiable, Hashable {
     /// 提供商独立代理。为 `nil` 时回退到全局代理设置。
     public var proxyConfiguration: NetworkProxyConfiguration?
     public var responseFieldMappings: ProviderResponseFieldMappings
+    public var balanceQuery: ProviderBalanceQueryConfiguration? {
+        didSet { if balanceQuery == ProviderBalanceQueryConfiguration() { balanceQuery = nil } }
+    }
 
     public init(
         id: UUID = UUID(),
@@ -127,7 +130,8 @@ public struct Provider: Codable, Identifiable, Hashable {
         multiKeyEnabled: Bool? = nil,
         apiKeyNotes: [String: String] = [:],
         maximumKeyRetries: Int = ProviderAPIKeyRetryPolicy.defaultMaximumRetries,
-        responseFieldMappings: ProviderResponseFieldMappings = .empty
+        responseFieldMappings: ProviderResponseFieldMappings = .empty,
+        balanceQuery: ProviderBalanceQueryConfiguration? = nil
     ) {
         self.id = id
         self.name = name
@@ -142,11 +146,12 @@ public struct Provider: Codable, Identifiable, Hashable {
         self.headerOverrides = headerOverrides
         self.proxyConfiguration = proxyConfiguration
         self.responseFieldMappings = responseFieldMappings
+        self.balanceQuery = balanceQuery?.storedValue
     }
 
     enum CodingKeys: String, CodingKey {
         case id, name, baseURL, chatEndpointPath, chatCompletionsPath, apiKeys, apiFormat, models, headerOverrides, proxyConfiguration
-        case multiKeyEnabled, apiKeyNotes, maximumKeyRetries, responseFieldMappings
+        case multiKeyEnabled, apiKeyNotes, maximumKeyRetries, responseFieldMappings, balanceQuery
     }
 
     public init(from decoder: Decoder) throws {
@@ -164,6 +169,7 @@ public struct Provider: Codable, Identifiable, Hashable {
         self.maximumKeyRetries = min(10, max(0, try container.decodeIfPresent(Int.self, forKey: .maximumKeyRetries)
             ?? ProviderAPIKeyRetryPolicy.defaultMaximumRetries))
         self.apiFormat = try container.decode(String.self, forKey: .apiFormat)
+        balanceQuery = try container.decodeIfPresent(ProviderBalanceQueryConfiguration.self, forKey: .balanceQuery)?.storedValue
         responseFieldMappings = try container.decodeIfPresent(ProviderResponseFieldMappings.self, forKey: .responseFieldMappings) ?? .empty
         self.models = try container.decodeIfPresent([Model].self, forKey: .models) ?? []
         self.headerOverrides = try container.decodeIfPresent([String: String].self, forKey: .headerOverrides) ?? [:]
@@ -189,6 +195,7 @@ public struct Provider: Codable, Identifiable, Hashable {
         if !responseFieldMappings.isEmpty {
             try container.encode(responseFieldMappings, forKey: .responseFieldMappings)
         }
+        try container.encodeIfPresent(balanceQuery?.storedValue, forKey: .balanceQuery)
         try container.encode(models, forKey: .models)
         if !headerOverrides.isEmpty {
             try container.encode(headerOverrides, forKey: .headerOverrides)

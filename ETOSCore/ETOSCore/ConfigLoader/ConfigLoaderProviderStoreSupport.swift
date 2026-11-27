@@ -404,6 +404,7 @@ extension ConfigLoader {
         lhs.apiFormat == rhs.apiFormat &&
         lhs.models == rhs.models &&
         lhs.headerOverrides == rhs.headerOverrides &&
+        lhs.balanceQuery == rhs.balanceQuery &&
         lhs.responseFieldMappings == rhs.responseFieldMappings &&
         lhs.proxyConfiguration == rhs.proxyConfiguration
     }

@@ -28,6 +28,7 @@ extension Persistence {
         defer { databaseReplacementLock.unlock() }
         let fileManager = FileManager.default
         let targets = snapshotRestoreTargetURLs()
+        try ProviderBalanceStore.preserveDeviceSnapshots(in: sources.configStoreURL, local: activeAuxiliaryStore(kind: .config)?.dbPool)
         let shouldPreserveDatabaseEncryption = databaseEncryptionHasStoredPassphrase()
         let conversionDirectory: URL?
         if shouldPreserveDatabaseEncryption {

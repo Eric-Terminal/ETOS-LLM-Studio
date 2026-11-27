@@ -22,6 +22,7 @@ extension ConfigLoader {
             case multiKeyEnabled = "multi_key_enabled"
             case maximumKeyRetries = "maximum_key_retries"
             case responseFieldMappingsJSON = "response_field_mappings_json"
+            case balanceQueryJSON = "balance_query_json"
             case proxyIsEnabled = "proxy_is_enabled"
             case proxyType = "proxy_type"
             case proxyHost = "proxy_host"
@@ -39,6 +40,7 @@ extension ConfigLoader {
         var multiKeyEnabled: Bool
         var maximumKeyRetries: Int
         var responseFieldMappingsJSON: String?
+        var balanceQueryJSON: String?
         var proxyIsEnabled: Int?
         var proxyType: String?
         var proxyHost: String?

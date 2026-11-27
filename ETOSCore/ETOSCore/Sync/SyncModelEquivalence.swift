@@ -33,6 +33,7 @@ extension Provider {
         normalizedChatEndpointPath == other.normalizedChatEndpointPath &&
         apiFormat == other.apiFormat &&
         headerOverrides == other.headerOverrides &&
+        balanceQuery == other.balanceQuery &&
         responseFieldMappings == other.responseFieldMappings &&
         proxyConfiguration == other.proxyConfiguration &&
         models.count == other.models.count &&

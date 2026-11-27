@@ -410,6 +410,7 @@ private extension WatchDatabaseSyncService {
     static func sanitizeLocalLinuxBookmarks(in databaseURL: URL) throws {
         let queue = try DatabaseQueue(path: databaseURL.path)
         try queue.write { db in
+            try ProviderBalanceStore.stripSnapshots(in: db)
             guard try tableExists("local_linux_mounts", in: db) else { return }
             try db.execute(sql: """
                 UPDATE local_linux_mounts
@@ -582,6 +583,7 @@ extension Persistence {
             }
             let localRows = try store.dbPool.read { try Row.fetchAll($0, sql: "SELECT * FROM app_config") }
             try WatchSyncLocalConfiguration.preserve(in: incomingConfig, localRows: localRows)
+            try ProviderBalanceStore.preserveDeviceSnapshots(in: incomingConfig, local: store.dbPool)
             let localMounts = try activeAuxiliaryStore(kind: .config)?.loadLocalLinuxMounts() ?? []
             // 发送端按设计剥离书签。覆盖前保留接收设备自己的授权，避免一次配置往返
             // 就把原本可用的目录全部变为“需要重新授权”；处理发生在加密转换之前。

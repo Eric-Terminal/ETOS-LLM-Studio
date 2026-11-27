@@ -13,6 +13,7 @@ extension ChatService {
     func handleStreamedResponse(
         request: URLRequest,
         provider: Provider,
+        selectedAPIKey: String? = nil,
         adapter: APIAdapter,
         loadingMessageID: UUID,
         currentSessionID: UUID,
@@ -554,6 +555,8 @@ extension ChatService {
                 )
                 await processResponseMessage(
                     responseMessage: finalAssistantMessage,
+                    balanceProvider: provider,
+                    balanceAPIKey: selectedAPIKey ?? provider.selectedAPIKey(in: request),
                     loadingMessageID: loadingMessageID,
                     currentSessionID: currentSessionID,
                     userMessage: userMessage,
@@ -614,6 +617,7 @@ extension ChatService {
                 await handleStreamedResponse(
                     request: fallbackRequest,
                     provider: provider,
+                    selectedAPIKey: selectedAPIKey,
                     adapter: adapter,
                     loadingMessageID: loadingMessageID,
                     currentSessionID: currentSessionID,
@@ -749,6 +753,8 @@ extension ChatService {
     /// 处理已解析的聊天消息，包含所有工具调用和 UI 更新的核心逻辑。
     func processResponseMessage(
         responseMessage: ChatMessage,
+        balanceProvider: Provider? = nil,
+        balanceAPIKey: String? = nil,
         loadingMessageID: UUID,
         currentSessionID: UUID,
         userMessage: ChatMessage?,
@@ -820,6 +826,12 @@ extension ChatService {
 
         guard let toolCalls = responseMessage.toolCalls, !toolCalls.isEmpty else {
             await updateMessage(with: responseMessage, for: loadingMessageID, in: currentSessionID)
+            if let provider = balanceProvider, let query = provider.balanceQuery, query.isEnabled,
+               query.autoRefreshAfterReply {
+                Task {
+                    await ProviderBalanceService.shared.refresh(provider, automatic: true, apiKey: balanceAPIKey)
+                }
+            }
             scheduleReasoningSummaryIfNeeded(for: loadingMessageID, in: currentSessionID)
             scheduleConversationMemoryUpdateIfNeeded(for: currentSessionID, enableMemory: enableMemory)
             scheduleLongTermMemoryConsolidationIfNeeded(for: currentSessionID, enableMemory: enableMemory)

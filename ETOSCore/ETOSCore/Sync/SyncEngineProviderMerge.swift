@@ -90,6 +90,10 @@ extension SyncEngine {
             changed = true
         }
 
+        if let query = incoming.balanceQuery, merged.balanceQuery == nil || (preferIncomingModelCapabilityShape && merged.balanceQuery != query) {
+            merged.balanceQuery = query
+            changed = true
+        }
         let mergedHeaders = mergeStringDictionaryConservatively(merged.headerOverrides, incoming.headerOverrides)
         for kind in ProviderResponseFieldKind.allCases where !incoming.responseFieldMappings[kind].isEmpty {
             merged.responseFieldMappings[kind] += incoming.responseFieldMappings[kind]
@@ -392,6 +396,12 @@ extension SyncEngine {
             changed = true
         }
 
+        // 地址与令牌必须成套合并，避免把本端凭据发送到另一端的地址。
+        if let query = incoming.balanceQuery, query != local.balanceQuery {
+            guard local.balanceQuery == nil else { return .conflict }
+            merged.balanceQuery = query
+            changed = true
+        }
         guard let mergedHeaders = mergeStringDictionary(local.headerOverrides, incoming.headerOverrides) else {
             return .conflict
         }

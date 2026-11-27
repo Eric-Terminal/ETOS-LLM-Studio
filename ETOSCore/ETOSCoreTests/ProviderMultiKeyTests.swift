@@ -100,7 +100,9 @@ struct ProviderMultiKeyTests {
             request.httpBody = Data("正文".utf8)
             request.setValue(prefix + "key-a", forHTTPHeaderField: header)
             request.setValue("token key-a", forHTTPHeaderField: "X-Custom-Key")
-            let rotated = source.rotatingAPIKey(in: request, apiFormat: format)
+            let attempt = source.rotatingAPIKey(in: request, apiFormat: format)
+            #expect(attempt.apiKey == "key-b")
+            let rotated = attempt.request
             #expect(rotated.value(forHTTPHeaderField: header) == prefix + "key-b")
             #expect(rotated.value(forHTTPHeaderField: "X-Custom-Key") == "token key-b")
             #expect(rotated.httpBody == request.httpBody)

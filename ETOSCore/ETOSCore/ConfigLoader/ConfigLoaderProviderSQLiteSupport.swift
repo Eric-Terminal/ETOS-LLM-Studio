@@ -46,7 +46,13 @@ extension ConfigLoader {
     }
 
     static func replaceProvidersInRelationalStore(_ db: Database, providers: [Provider]) throws {
-        try clearProviderRelationalTables(db)
+        try ProviderBalanceStore.invalidateChangedAccounts(providers, in: db)
+        try clearProviderChildTables(db)
+        // 配置保存会重建子表，保留仍存在的父行，以免级联清除本机余额快照。
+        let retained = Set(providers.map { $0.id.uuidString })
+        for id in try String.fetchAll(db, sql: "SELECT id FROM providers") where !retained.contains(id) {
+            try db.execute(sql: "DELETE FROM providers WHERE id = ?", arguments: [id])
+        }
 
         let now = Date().timeIntervalSince1970
         for provider in providers {
@@ -62,6 +68,7 @@ extension ConfigLoader {
                 multiKeyEnabled: provider.multiKeyEnabled,
                 maximumKeyRetries: provider.maximumKeyRetries,
                 responseFieldMappingsJSON: provider.responseFieldMappings.isEmpty ? nil : encodeJSON(provider.responseFieldMappings.normalized),
+                balanceQueryJSON: try provider.balanceQuery.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) },
                 proxyIsEnabled: proxy.map { $0.isEnabled ? 1 : 0 },
                 proxyType: proxy?.type.rawValue,
                 proxyHost: proxy?.host,
@@ -70,7 +77,7 @@ extension ConfigLoader {
                 proxyPassword: proxy?.password,
                 updatedAt: now
             )
-            try providerRecord.insert(db)
+            try providerRecord.save(db)
 
             for (index, apiKey) in normalizedAPIKeys.enumerated() {
                 var apiKeyRecord = RelationalProviderAPIKeyRecord(
@@ -144,13 +151,12 @@ extension ConfigLoader {
         }
     }
 
-    static func clearProviderRelationalTables(_ db: Database) throws {
+    private static func clearProviderChildTables(_ db: Database) throws {
         try db.execute(sql: "DELETE FROM provider_model_override_parameters")
         try db.execute(sql: "DELETE FROM provider_model_capabilities")
         try db.execute(sql: "DELETE FROM provider_models")
         try db.execute(sql: "DELETE FROM provider_header_overrides")
         try db.execute(sql: "DELETE FROM provider_api_keys")
-        try db.execute(sql: "DELETE FROM providers")
     }
 
     static func loadLegacyProvidersFromBlob() -> [Provider]? {
@@ -303,7 +309,8 @@ extension ConfigLoader {
                     multiKeyEnabled: row.multiKeyEnabled,
                     apiKeyNotes: apiKeyNotes,
                     maximumKeyRetries: row.maximumKeyRetries,
-                    responseFieldMappings: decodeJSON(row.responseFieldMappingsJSON, as: ProviderResponseFieldMappings.self) ?? .empty
+                    responseFieldMappings: decodeJSON(row.responseFieldMappingsJSON, as: ProviderResponseFieldMappings.self) ?? .empty,
+                    balanceQuery: decodeJSON(row.balanceQueryJSON, as: ProviderBalanceQueryConfiguration.self)
                 )
             )
         }

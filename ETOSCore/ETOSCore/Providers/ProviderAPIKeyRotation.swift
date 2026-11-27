@@ -31,10 +31,9 @@ extension Provider {
         ProviderAPIKeyRotation.shared.next(for: self)
     }
 
-    /// 只更新认证请求头，保留已准备的附件、工具结果与请求体。
-    func rotatingAPIKey(in request: URLRequest, apiFormat: String) -> URLRequest {
-        guard multiKeyEnabled else { return request }
-        let previous = apiKeys.first { key in
+    /// 从最终发出的请求识别实际使用的凭据，兼容自定义认证头与换 Key 重试。
+    func selectedAPIKey(in request: URLRequest) -> String? {
+        apiKeys.first { key in
             request.value(forHTTPHeaderField: "Authorization") == "Bearer \(key)"
                 || request.value(forHTTPHeaderField: "x-api-key") == key
                 || request.value(forHTTPHeaderField: "x-goog-api-key") == key
@@ -43,7 +42,14 @@ extension Provider {
                         && request.value(forHTTPHeaderField: header) == template.replacingOccurrences(of: "{api_key}", with: key)
                 }
         }
-        guard let key = ProviderAPIKeyRotation.shared.next(for: self, after: previous) else { return request }
+    }
+
+    /// 只更新认证请求头，保留已准备的附件、工具结果与请求体。
+    func rotatingAPIKey(in request: URLRequest, apiFormat: String, after selectedKey: String? = nil) -> (request: URLRequest, apiKey: String?) {
+        let previous = selectedKey ?? selectedAPIKey(in: request)
+        guard multiKeyEnabled, let key = ProviderAPIKeyRotation.shared.next(for: self, after: previous) else {
+            return (request, previous)
+        }
         var result = request
         switch apiFormat {
         case "gemini", "gemini-interactions": result.setValue(key, forHTTPHeaderField: "x-goog-api-key")
@@ -51,7 +57,7 @@ extension Provider {
         default: result.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
         applyHeaderOverrides(headerOverrides, apiKey: key, to: &result)
-        return result
+        return (result, key)
     }
 
     /// 重建正文或 Responses 回退时仍沿用本次尝试的凭据，不额外消费一次轮换。

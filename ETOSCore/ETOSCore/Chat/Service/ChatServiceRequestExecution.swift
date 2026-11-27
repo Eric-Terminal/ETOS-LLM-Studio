@@ -796,6 +796,7 @@ extension ChatService {
             apiFormat: runnableModel.effectiveAPIFormat, loadingMessageID: loadingMessageID,
             sessionID: currentSessionID, requestLogContext: requestLogContext,
             initialPrefill: assistantPrefill,
+            initialAPIKey: selectedGeminiAPIKey ?? (commonPayload[providerAPIKeyControlKey] as? String),
             rebuildRequest: { prefix in
                 var recoveryPayload = commonPayload
                 recoveryPayload[OpenAIAdapter.responsesForceFullInputControlKey] = true
@@ -827,7 +828,7 @@ extension ChatService {
                 selectedGeminiAPIKey = nextKey
                 return updated
             }
-        ) { attemptRequest, attemptLoadingID, attemptLogContext, retryHandler in
+        ) { attemptRequest, attemptAPIKey, attemptLoadingID, attemptLogContext, retryHandler in
             // 自动续写可能创建新占位，仍沿用这次请求的档位快照。
             setMessageThinkingSweep(
                 usesRainbow: usesRainbowThinkingSweep, messageID: attemptLoadingID, sessionID: currentSessionID
@@ -840,6 +841,7 @@ extension ChatService {
                 await handleStreamedResponse(
                     request: attemptRequest,
                     provider: runnableModel.provider,
+                    selectedAPIKey: attemptAPIKey,
                     adapter: adapter,
                     loadingMessageID: attemptLoadingID,
                     currentSessionID: currentSessionID,
@@ -867,6 +869,7 @@ extension ChatService {
                 await handleStandardResponse(
                     request: attemptRequest,
                     provider: runnableModel.provider,
+                    selectedAPIKey: attemptAPIKey,
                     adapter: adapter,
                     loadingMessageID: attemptLoadingID,
                     currentSessionID: currentSessionID,

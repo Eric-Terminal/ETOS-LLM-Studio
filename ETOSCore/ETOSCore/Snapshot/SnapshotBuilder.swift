@@ -356,6 +356,10 @@ private extension SnapshotBuilder {
         Persistence.removeSQLiteSidecars(at: destinationURL)
 
         try Persistence.exportDatabaseForPlainSnapshot(sourcePool: source.dbPool, destinationURL: destinationURL)
+        if case .auxiliary(.config, _) = source {
+            let copy = try DatabaseQueue(path: destinationURL.path)
+            try copy.write { try ProviderBalanceStore.stripSnapshots(in: $0) }
+        }
 
         guard Persistence.isDatabaseHealthy(at: destinationURL, encrypted: false) else {
             throw NSError(domain: "SnapshotBuilder", code: 1, userInfo: [

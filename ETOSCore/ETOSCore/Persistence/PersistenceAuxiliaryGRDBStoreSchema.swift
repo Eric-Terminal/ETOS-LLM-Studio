@@ -994,6 +994,16 @@ extension PersistenceAuxiliaryGRDBStore {
                       try !db.columns(in: "providers").contains(where: { $0.name == "response_field_mappings_json" }) else { return }
                 try db.execute(sql: "ALTER TABLE providers ADD COLUMN response_field_mappings_json TEXT")
             }
+            migrator.registerMigration("v27_add_provider_balance_query") { db in
+                try db.execute(sql: "ALTER TABLE providers ADD COLUMN balance_query_json TEXT")
+                try db.execute(sql: """
+                    CREATE TABLE provider_balance_snapshots (
+                        provider_id TEXT PRIMARY KEY NOT NULL REFERENCES providers(id) ON DELETE CASCADE,
+                        amount REAL, currency TEXT, fetched_at REAL NOT NULL,
+                        last_succeeded_at REAL, error_message TEXT
+                    )
+                    """)
+            }
         }
 
         if supportsMemoryRelationalSchema {

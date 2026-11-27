@@ -268,7 +268,7 @@ struct GeminiInteractionsAdapterTests {
         var provider = runnable().provider
         provider.apiKeys = ["test-key", "next-key"]
         provider.multiKeyEnabled = true
-        let rotated = provider.rotatingAPIKey(in: list, apiFormat: "gemini-interactions")
+        let rotated = provider.rotatingAPIKey(in: list, apiFormat: "gemini-interactions").request
         #expect(rotated.value(forHTTPHeaderField: "x-goog-api-key") == "next-key")
         #expect(rotated.value(forHTTPHeaderField: "Authorization") == nil)
     }

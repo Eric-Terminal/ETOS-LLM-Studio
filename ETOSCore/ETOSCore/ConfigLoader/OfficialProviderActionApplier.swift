@@ -380,6 +380,8 @@ enum OfficialProviderThreeWayMerger {
             incoming: incoming.headerOverrides,
             policy: policy.headerOverrides
         )
+        // 查询地址、凭据与解析规则属于同一套用户配置，官方预设只补齐缺省值。
+        local.balanceQuery = local.balanceQuery ?? incoming.balanceQuery
         local.responseFieldMappings = mergeValue(
             local.responseFieldMappings,
             previousOfficial?.responseFieldMappings,
@@ -610,6 +612,7 @@ enum OfficialProviderThreeWayMerger {
             old.apiFormat != new.apiFormat ||
             old.apiKeys != new.apiKeys ||
             old.headerOverrides != new.headerOverrides ||
+            old.balanceQuery != new.balanceQuery ||
             old.responseFieldMappings != new.responseFieldMappings ||
             old.proxyConfiguration != new.proxyConfiguration
     }

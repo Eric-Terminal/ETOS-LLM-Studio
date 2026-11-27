@@ -152,6 +152,7 @@ extension ChatService {
     func handleStandardResponse(
         request: URLRequest,
         provider: Provider,
+        selectedAPIKey: String? = nil,
         adapter: APIAdapter,
         loadingMessageID: UUID,
         currentSessionID: UUID,
@@ -236,6 +237,8 @@ extension ChatService {
                 )
                 await processResponseMessage(
                     responseMessage: parsedMessage,
+                    balanceProvider: provider,
+                    balanceAPIKey: selectedAPIKey ?? provider.selectedAPIKey(in: request),
                     loadingMessageID: loadingMessageID,
                     currentSessionID: currentSessionID,
                     userMessage: userMessage,
@@ -304,6 +307,7 @@ extension ChatService {
                 await handleStandardResponse(
                     request: fallbackRequest,
                     provider: provider,
+                    selectedAPIKey: selectedAPIKey,
                     adapter: adapter,
                     loadingMessageID: loadingMessageID,
                     currentSessionID: currentSessionID,

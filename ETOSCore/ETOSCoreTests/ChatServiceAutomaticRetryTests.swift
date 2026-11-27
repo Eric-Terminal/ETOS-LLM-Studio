@@ -548,7 +548,7 @@ extension ChatServiceTests {
                 Issue.record("含媒体的中断响应不应构建文本预填充请求")
                 return nil
             }
-        ) { attemptRequest, loadingID, logContext, retryHandler in
+        ) { attemptRequest, _, loadingID, logContext, retryHandler in
             attempts += 1
             if attempts == 1 {
                 #expect(await retryHandler(ChatService.NetworkError.badStatusCode(code: 400, responseBody: nil)))

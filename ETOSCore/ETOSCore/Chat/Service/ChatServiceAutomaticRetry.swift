@@ -72,9 +72,10 @@ extension ChatService {
         sessionID: UUID,
         requestLogContext: RequestLogContext,
         initialPrefill: ChatMessage?,
+        initialAPIKey: String? = nil,
         rebuildRequest: (ChatMessage) -> URLRequest?,
         prepareKeyRetryRequest: (URLRequest) async throws -> URLRequest = { $0 },
-        operation: (URLRequest, UUID, RequestLogContext, @escaping (Error) async -> Bool) async -> Void
+        operation: (URLRequest, String?, UUID, RequestLogContext, @escaping (Error) async -> Bool) async -> Void
     ) async {
         let (configuredMaximum, smartDetectionEnabled) = await MainActor.run {
             (AppConfigStore.shared.maximumRequestRetries, AppConfigStore.shared.requestRetrySmartDetectionEnabled)
@@ -84,6 +85,7 @@ extension ChatService {
         var retryCount = 0
         var keyRetryCount = 0
         var currentRequest = request
+        var currentAPIKey = initialAPIKey ?? provider.selectedAPIKey(in: request)
         var currentLoadingID = loadingMessageID
         var currentLogContext = requestLogContext
         var prefix = initialPrefill?.content ?? ""
@@ -97,7 +99,7 @@ extension ChatService {
                 requestedAt: currentLogContext.requestedAt, providerName: currentLogContext.providerName,
                 modelID: currentLogContext.modelID, isStreaming: currentLogContext.isStreaming
             )
-            await operation(currentRequest, currentLoadingID, currentLogContext) { error in
+            await operation(currentRequest, currentAPIKey, currentLoadingID, currentLogContext) { error in
                 guard !Task.isCancelled else { return false }
                 let message = self.messagesSnapshot(for: sessionID).first { $0.id == currentLoadingID }
                 let hasGeneratedMedia = !(message?.imageFileNames ?? []).isEmpty || message?.audioFileName != nil
@@ -182,7 +184,7 @@ extension ChatService {
             }
 
             if retryKind == .apiKey {
-                currentRequest = provider.rotatingAPIKey(in: currentRequest, apiFormat: apiFormat)
+                (currentRequest, currentAPIKey) = provider.rotatingAPIKey(in: currentRequest, apiFormat: apiFormat, after: currentAPIKey)
                 do {
                     currentRequest = try await prepareKeyRetryRequest(currentRequest)
                 } catch {
