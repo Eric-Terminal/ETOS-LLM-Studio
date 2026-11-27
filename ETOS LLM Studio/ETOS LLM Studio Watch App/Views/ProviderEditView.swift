@@ -19,6 +19,8 @@ struct ProviderEditView: View {
     @State private var provider: Provider
     @StateObject private var keyEditor: ProviderAPIKeyEditorModel
     @StateObject private var responseEditor: ProviderResponseFieldEditorModel
+    @StateObject private var balanceEditor: ProviderBalanceEditor
+    @State private var showsBalance = false
     @State private var showsResponseFields = false
     @State private var showKeyManagement = false
     @State private var headerOverrideEntries: [HeaderOverrideEntry]
@@ -51,6 +53,7 @@ struct ProviderEditView: View {
         self._provider = State(initialValue: provider)
         self._keyEditor = StateObject(wrappedValue: ProviderAPIKeyEditorModel(provider: provider))
         _responseEditor = StateObject(wrappedValue: ProviderResponseFieldEditorModel(provider: provider))
+        _balanceEditor = StateObject(wrappedValue: ProviderBalanceEditor(provider: provider))
         let serializedHeaders = HeaderExpressionParser.serialize(headers: provider.headerOverrides)
         let headerOverrideTexts = serializedHeaders.isEmpty ? [""] : serializedHeaders
         self._headerOverrideEntries = State(initialValue: serializedHeaders.isEmpty
@@ -132,6 +135,20 @@ struct ProviderEditView: View {
             }
 
             if !isLocalProvider {
+                Section(
+                    header: Text(NSLocalizedString("balance.sectionHeader", value: "Quota & Balance", comment: "")),
+                    footer: Text(balanceEntryFooterText)
+                        .foregroundStyle(balanceEditor.canSave ? Color.secondary : Color.red)
+                ) {
+                    Button {
+                        showsBalance = true
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text(NSLocalizedString("Balance query", comment: ""))
+                            balanceStatusView
+                        }
+                    }
+                }
                 Section(
                     header: Text(NSLocalizedString("responseFields.sectionHeader", value: "Response Parsing", comment: "")),
                     footer: Text(responseFieldsFooterText)
@@ -222,7 +239,16 @@ struct ProviderEditView: View {
         }
         .navigationTitle(navigationTitle)
         .onChange(of: isLocalProvider ? "" : provider.baseURL, initial: true) { _, address in
+            balanceEditor.updateBaseURL(address)
             addressReport = address.isEmpty ? nil : GuideURLDiagnostics.diagnose(address)
+        }
+        .sheet(isPresented: $showsBalance, onDismiss: balanceEditor.didCloseForm) {
+            NavigationStack {
+                ProviderBalanceForm(editor: balanceEditor, apiFormat: provider.apiFormat, provider: balanceProviderDraft, textBinding: { $0.watchKeyboardNewlineBinding() })
+                    .watchGuideEntry(actions: [
+                        WatchPageAction(title: NSLocalizedString("完成", comment: ""), systemImage: "checkmark") { showsBalance = false }
+                    ])
+            }
         }
         .sheet(isPresented: $showsResponseFields) {
             NavigationStack {
@@ -285,10 +311,10 @@ struct ProviderEditView: View {
             descriptor: GuidePageDescriptor(
                 id: providerGuidePageID,
                 title: NSLocalizedString("提供商配置", comment: "手表提供商配置向导上下文标题"),
-                documents: [GuideDocumentReference(id: "provider-model-basics", title: "Provider and Model Basics")],
+                documents: [GuideDocumentReference(id: "provider-model-basics", title: "Provider and Model Basics"), ProviderBalanceKnowledge.reference],
                 tools: [GuidePageTool(definition: GuideToolCatalog.updateProviderConfiguration, access: .proposeChange)]
             ),
-            isActive: !showKeyManagement && !showsResponseFields,
+            isActive: !showKeyManagement && !showsResponseFields && !showsBalance,
             snapshot: providerGuideSnapshot,
             buildProposal: buildProviderGuideProposal,
             execute: executeProviderGuideProposal
@@ -296,6 +322,13 @@ struct ProviderEditView: View {
         .watchGuideEntry(actions: [
             WatchPageAction(title: NSLocalizedString("保存", comment: ""), systemImage: "checkmark", isEnabled: !isSaveDisabled, perform: saveProvider)
         ])
+    }
+
+    private func balanceProviderDraft() -> Provider {
+        var result = provider
+        keyEditor.apply(to: &result)
+        result.proxyConfiguration = useProviderProxyOverride ? normalizedProxyConfiguration(providerProxyConfiguration) : nil
+        return result
     }
 
     private var providerGuidePageID: GuidePageID {
@@ -307,6 +340,7 @@ struct ProviderEditView: View {
         var updated = provider
         updated.chatEndpointPath = Provider.normalizedChatEndpointPath(updated.chatEndpointPath)
         keyEditor.apply(to: &updated)
+        balanceEditor.apply(to: &updated)
         responseEditor.apply(to: &updated)
         updated.headerOverrides = headerOverrides
         updated.proxyConfiguration = useProviderProxyOverride ? normalizedProxyConfiguration(providerProxyConfiguration) : nil
@@ -322,6 +356,7 @@ struct ProviderEditView: View {
 
     private func providerGuideSnapshot() async -> GuidePageSnapshot {
         GuidePageSnapshot(fields: [
+            "balance_query_enabled": GuideSnapshotField(label: NSLocalizedString("Balance query", comment: ""), value: .bool(!isLocalProvider && balanceEditor.isEnabled), access: .readOnly),
             "response_field_mappings": GuideSnapshotField(
                 label: NSLocalizedString("responseFields.title", value: "Custom Response Fields", comment: ""),
                 value: .int(responseEditor.configuredCount),
@@ -423,6 +458,7 @@ struct ProviderEditView: View {
         var updated = provider
         updated.chatEndpointPath = Provider.normalizedChatEndpointPath(updated.chatEndpointPath)
         keyEditor.apply(to: &updated)
+        balanceEditor.apply(to: &updated)
         responseEditor.apply(to: &updated)
         updated.headerOverrides = headerOverrides
         updated.proxyConfiguration = useProviderProxyOverride ? normalizedProxyConfiguration(providerProxyConfiguration) : nil
@@ -462,6 +498,7 @@ struct ProviderEditView: View {
     private var hasUnsavedChanges: Bool {
         provider != savedProvider ||
         keyEditor.hasUnsavedChanges ||
+        balanceEditor.hasUnsavedChanges ||
         responseEditor.hasUnsavedChanges ||
         headerOverrideEntries.map(\.text) != savedHeaderOverrideTexts ||
         useProviderProxyOverride != savedUseProviderProxyOverride ||
@@ -509,6 +546,37 @@ struct ProviderEditView: View {
             return NSLocalizedString("本地推理不会读取 API Key。这里保留字段只是为了沿用提供商配置界面。", comment: "Local provider API key hint")
         }
         return NSLocalizedString("可用逗号分隔多个 Key，或开启多 Key 模式逐条添加并填写备注。", comment: "")
+    }
+
+    @ViewBuilder
+    private var balanceStatusView: some View {
+        if !balanceEditor.canSave {
+            Label(
+                NSLocalizedString("balance.status.invalid", value: "Invalid", comment: ""),
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.caption)
+            .foregroundStyle(.red)
+        } else if balanceEditor.isEnabled {
+            Text(NSLocalizedString("Enabled", comment: ""))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } else {
+            Text(NSLocalizedString("Disabled", comment: ""))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var balanceEntryFooterText: String {
+        if let validationError = balanceEditor.validationError, !balanceEditor.canSave {
+            return validationError
+        }
+        return NSLocalizedString(
+            "balance.entryFooter",
+            value: "Configure a read-only HTTP endpoint to check remaining quota or credits in Usage Analytics.",
+            comment: ""
+        )
     }
 
     @ViewBuilder
@@ -588,6 +656,7 @@ struct ProviderEditView: View {
         provider.name.isEmpty ||
         provider.baseURL.isEmpty ||
         (!isLocalProvider && !keyEditor.isValid) ||
+        (!isLocalProvider && !balanceEditor.canSave) ||
         !responseEditor.isValid ||
         providerProxyValidationError != nil ||
         headerOverrideEntries.contains { $0.error != nil }

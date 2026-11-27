@@ -72,6 +72,9 @@ private struct MacProviderEditor: View {
     @State private var draft: Provider
     @StateObject private var keys: ProviderAPIKeyEditorModel
     @StateObject private var responseEditor: ProviderResponseFieldEditorModel
+    @StateObject private var balanceEditor: ProviderBalanceEditor
+    @State private var showsBalance = false
+    @State private var confirmsDiscard = false
     @State private var addressReport: GuideURLDiagnostics?
 
     @State private var headers = ""
@@ -87,6 +90,7 @@ private struct MacProviderEditor: View {
         _draft = State(initialValue: provider)
         _keys = StateObject(wrappedValue: ProviderAPIKeyEditorModel(provider: provider))
         _responseEditor = StateObject(wrappedValue: ProviderResponseFieldEditorModel(provider: provider))
+        _balanceEditor = StateObject(wrappedValue: ProviderBalanceEditor(provider: provider))
     }
 
     var body: some View {
@@ -146,6 +150,32 @@ private struct MacProviderEditor: View {
                 } header: { Text(NSLocalizedString("模型", comment: "")) }
                 if !LocalModelProviderBridge.isLocalProvider(draft) {
                     Section {
+                        Button {
+                            showsBalance = true
+                        } label: {
+                            LabeledContent {
+                                HStack(spacing: 6) {
+                                    balanceStatusView
+                                    Image(systemName: "chevron.right")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                            } label: {
+                                Text(NSLocalizedString("Balance query", comment: ""))
+                                    .foregroundStyle(.primary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    } header: {
+                        Text(NSLocalizedString("balance.sectionHeader", value: "Quota & Balance", comment: ""))
+                    } footer: {
+                        Text(balanceEntryFooterText)
+                            .font(.footnote)
+                            .foregroundStyle(balanceEditor.canSave ? Color.secondary : Color.red)
+                    }
+                    Section {
                         NavigationLink {
                             ProviderResponseFieldForm(editor: responseEditor, apiFormat: draft.apiFormat)
                         } label: {
@@ -179,16 +209,43 @@ private struct MacProviderEditor: View {
             }
             .formStyle(.grouped)
             .onChange(of: LocalModelProviderBridge.isLocalProvider(draft) ? "" : draft.baseURL, initial: true) { _, address in
+                balanceEditor.updateBaseURL(address)
                 addressReport = address.isEmpty ? nil : GuideURLDiagnostics.diagnose(address)
             }
             .disabled(isBusy || !didPrepare || workspace.isRestoringData)
             .navigationTitle(NSLocalizedString("提供商配置", comment: ""))
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(NSLocalizedString("取消", comment: "")) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(NSLocalizedString("取消", comment: "")) {
+                        if balanceEditor.hasUnsavedChanges { confirmsDiscard = true } else { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(NSLocalizedString("保存", comment: "")) { save() }
-                        .disabled(isBusy || draft.name.isEmpty || draft.baseURL.isEmpty || !keys.retryInputIsValid || !responseEditor.isValid)
+                        .disabled(isBusy || draft.name.isEmpty || draft.baseURL.isEmpty || !keys.retryInputIsValid || !responseEditor.isValid
+                                  || (!LocalModelProviderBridge.isLocalProvider(draft) && !balanceEditor.canSave))
                 }
+            }
+            .interactiveDismissDisabled(balanceEditor.hasUnsavedChanges)
+            .confirmationDialog(NSLocalizedString("未保存更改", comment: ""), isPresented: $confirmsDiscard) {
+                Button(NSLocalizedString("放弃更改", comment: ""), role: .destructive) { dismiss() }
+                Button(NSLocalizedString("继续编辑", comment: ""), role: .cancel) {}
+            }
+            .sheet(isPresented: $showsBalance, onDismiss: balanceEditor.didCloseForm) {
+                NavigationStack {
+                    ProviderBalanceForm(editor: balanceEditor, apiFormat: draft.apiFormat, provider: {
+                        var provider = draft
+                        keys.apply(to: &provider)
+                        return provider
+                    })
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(NSLocalizedString("完成", comment: "")) { showsBalance = false }
+                        }
+                    }
+                }
+                .modifier(MacGuideInspector())
+                .frame(minWidth: 520, idealWidth: 560, minHeight: 540)
             }
             .sheet(item: $modelToEdit) { model in
                 MacModelEditor(model: model, providerAPIFormat: draft.apiFormat, supportsConnectivityTest: !LocalModelProviderBridge.isLocalProvider(draft) && responseEditor.isValid, prepareTestSource: { model in
@@ -211,8 +268,10 @@ private struct MacProviderEditor: View {
             }
             .guideSettingsPageContext(
                 id: GuidePageID(rawValue: "mac-provider-\(draft.id)"), title: NSLocalizedString("提供商配置", comment: ""),
-                documents: [GuideDocumentReference(id: "provider-model-basics", title: "Provider and Model Basics")],
+                documents: [GuideDocumentReference(id: "provider-model-basics", title: "Provider and Model Basics"), ProviderBalanceKnowledge.reference],
+                isActive: !showsBalance,
                 settings: [
+                    .readOnly("balance_query_enabled", label: NSLocalizedString("Balance query", comment: ""), value: { .bool(!LocalModelProviderBridge.isLocalProvider(draft) && balanceEditor.isEnabled) }),
                     .readOnly(
                         "response_field_mappings",
                         label: NSLocalizedString("responseFields.title", value: "Custom Response Fields", comment: ""),
@@ -243,6 +302,34 @@ private struct MacProviderEditor: View {
         }
         return .string("base_url", label: NSLocalizedString("API 地址", value: "API Address", comment: "提供商地址快照字段"),
             get: { GuideProviderAddressDisclosure.readable(draft.baseURL) ?? GuideSnapshotField.hiddenValue }, set: { draft.baseURL = $0 })
+    }
+
+    @ViewBuilder
+    private var balanceStatusView: some View {
+        if !balanceEditor.canSave {
+            Label(
+                NSLocalizedString("balance.status.invalid", value: "Invalid", comment: ""),
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .foregroundStyle(.red)
+        } else if balanceEditor.isEnabled {
+            Text(NSLocalizedString("Enabled", comment: ""))
+                .foregroundStyle(.secondary)
+        } else {
+            Text(NSLocalizedString("Disabled", comment: ""))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var balanceEntryFooterText: String {
+        if let validationError = balanceEditor.validationError, !balanceEditor.canSave {
+            return validationError
+        }
+        return NSLocalizedString(
+            "balance.entryFooter",
+            value: "Configure a read-only HTTP endpoint to check remaining quota or credits in Usage Analytics.",
+            comment: ""
+        )
     }
 
     @ViewBuilder
@@ -324,6 +411,7 @@ private struct MacProviderEditor: View {
             return
         }
         keys.apply(to: &updated)
+        balanceEditor.apply(to: &updated)
         responseEditor.apply(to: &updated)
         let text = headers
         isBusy = true

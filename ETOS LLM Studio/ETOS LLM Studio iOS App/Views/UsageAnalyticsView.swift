@@ -5,6 +5,7 @@ struct UsageAnalyticsView: View {
     @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var appConfig = AppConfigStore.shared
     @StateObject private var viewModel = UsageAnalyticsDashboardViewModel()
+    @StateObject private var balances = ProviderBalanceDashboard()
     @State private var isShowingDetailDashboard = false
 
     private let summaryCardColumns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
@@ -15,6 +16,7 @@ struct UsageAnalyticsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                ProviderBalanceSection(model: balances)
                 if viewModel.state.isEmpty && !viewModel.state.isLoading {
                     Text(NSLocalizedString("当前还没有可展示的统计数据。用量会从升级到此版本后开始累计。", comment: ""))
                         .etFont(.footnote)
@@ -40,10 +42,11 @@ struct UsageAnalyticsView: View {
         .onChange(of: appConfig.appLanguage) { _, _ in
             viewModel.refresh()
         }
+        .providerBalanceUpdates(balances)
         .guideSettingsPageContext(
             id: "usage-analytics",
             title: NSLocalizedString("用量统计", comment: "用量统计向导上下文标题"),
-            documents: [GuideDocumentReference(id: "usage-analytics", title: "Usage Analytics")],
+            documents: [GuideDocumentReference(id: "usage-analytics", title: "Usage Analytics"), ProviderBalanceKnowledge.reference],
             isActive: !isShowingDetailDashboard,
             settings: usageGuideSettings
         )
@@ -51,6 +54,7 @@ struct UsageAnalyticsView: View {
 
     private var usageGuideSettings: [GuidePageSetting] {
         [
+            balances.guideSetting,
             .readOnly(
                 "summary",
                 label: NSLocalizedString("用量总览", comment: "用量统计向导字段"),

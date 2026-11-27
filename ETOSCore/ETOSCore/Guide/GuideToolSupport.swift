@@ -9,6 +9,12 @@
 import Foundation
 
 public enum GuideToolCatalog {
+    public static let proposeProviderBalanceQuery = InternalToolDefinition(
+        name: "propose_provider_balance_query",
+        description: NSLocalizedString("Propose a read-only balance query. Headers update by name. Omitted fields stay unchanged. Save the provider to apply.", comment: ""),
+        parameters: objectSchema(properties: Dictionary(uniqueKeysWithValues: BalanceGuideField.allCases.map { ($0.rawValue, $0.schema) }))
+    )
+
     public static let updateProviderResponseFieldMappings = InternalToolDefinition(
         name: "propose_provider_response_fields",
         description: NSLocalizedString(

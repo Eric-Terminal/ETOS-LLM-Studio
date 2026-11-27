@@ -81,6 +81,7 @@ public enum GuideDocumentCatalog {
         GuideAdaptiveLayoutKnowledge.document(),
         GuideChatAvatarKnowledge.document(),
         GuideDataImportKnowledge.document(),
+        ProviderBalanceKnowledge.document,
         GuideRemoteAccessKnowledge.document(),
         GuideDocument(
             id: "announcement-translation", title: "公告翻译",

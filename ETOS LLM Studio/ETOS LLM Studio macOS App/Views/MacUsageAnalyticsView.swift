@@ -8,6 +8,7 @@ struct MacUsageAnalyticsView: View {
     @ObservedObject private var appLock = AppLockManager.shared
     @ObservedObject private var configuration = AppConfigStore.shared
     @StateObject private var model = MacUsageAnalyticsModel()
+    @StateObject private var balances = ProviderBalanceDashboard()
     @State private var visible = false
     @State private var isShowingDetailSheet = false
 
@@ -29,6 +30,8 @@ struct MacUsageAnalyticsView: View {
                             documentID: "usage-analytics",
                             isActive: available && !isShowingDetailSheet
                         )
+
+                        ProviderBalanceSection(model: balances)
 
                         if snapshot.isEmpty {
                             Text(NSLocalizedString("当前还没有可展示的统计数据。用量会从升级到此版本后开始累计。", comment: ""))
@@ -108,15 +111,18 @@ struct MacUsageAnalyticsView: View {
             }
         }
         .onChange(of: configuration.appLanguage) { _, _ in model.suspend(); if available { model.resume() } }
+        .providerBalanceUpdates(balances, active: available)
         .guideSettingsPageContext(
             id: GuidePageID(rawValue: "mac-usage-analytics-\(model.revision)"),
             title: NSLocalizedString("用量统计", comment: ""),
             documents: [
+                ProviderBalanceKnowledge.reference,
                 GuideDocumentReference(id: "usage-analytics", title: "Usage Analytics"),
                 GuideDocumentReference(id: "macos-workspace", title: "macOS Workspace")
             ],
             isActive: available && !isShowingDetailSheet && model.presentation != nil && !model.isLoading,
             settings: [
+                balances.guideSetting,
                 .readOnly("summary", label: NSLocalizedString("用量总览", comment: ""), value: { model.presentation?.guideSummary ?? .null }),
                 .readOnly("scope", label: NSLocalizedString("统计范围", comment: ""), value: { .string(model.presentation?.scope.rawValue ?? "day") }),
                 .readOnly("selected_day", label: NSLocalizedString("日期", comment: ""), value: { .string(model.presentation?.selectedDay ?? "") }),

@@ -4,6 +4,7 @@ import ETOSCore
 struct UsageAnalyticsView: View {
     @ObservedObject private var appConfig = AppConfigStore.shared
     @StateObject private var viewModel = UsageAnalyticsDashboardViewModel()
+    @StateObject private var balances = ProviderBalanceDashboard()
     @State private var isShowingDetailDashboard = false
 
     private static let calendarCellSide: CGFloat = 20
@@ -14,6 +15,7 @@ struct UsageAnalyticsView: View {
 
     var body: some View {
         List {
+            ProviderBalanceSection(model: balances)
             if viewModel.state.isEmpty && !viewModel.state.isLoading {
                 Section {
                     Text(NSLocalizedString("统计会从升级到此版本后开始累计。", comment: ""))
@@ -140,10 +142,11 @@ struct UsageAnalyticsView: View {
         .onChange(of: appConfig.appLanguage) { _, _ in
             viewModel.refresh()
         }
+        .providerBalanceUpdates(balances)
         .guideSettingsPageContext(
             id: "watch-usage-analytics",
             title: NSLocalizedString("用量统计", comment: "手表用量统计向导上下文标题"),
-            documents: [GuideDocumentReference(id: "usage-analytics", title: "Usage Analytics")],
+            documents: [GuideDocumentReference(id: "usage-analytics", title: "Usage Analytics"), ProviderBalanceKnowledge.reference],
             isActive: !isShowingDetailDashboard,
             settings: usageGuideSettings
         )
@@ -152,6 +155,7 @@ struct UsageAnalyticsView: View {
 
     private var usageGuideSettings: [GuidePageSetting] {
         [
+            balances.guideSetting,
             .readOnly(
                 "summary",
                 label: NSLocalizedString("用量总览", comment: "手表用量统计向导字段"),
