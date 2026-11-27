@@ -391,6 +391,7 @@ extension PersistenceGRDBStore {
                    full_error_content, sent_system_prompt_snapshot, response_metrics_json,
                    response_group_id, response_attempt_id, response_attempt_index, selected_response_attempt_id,
                    author_kind, source_session_id, source_message_id, conversation_event_id,
+                   roleplay_character_id, roleplay_character_name_snapshot,
                    position, created_at
             FROM messages
             WHERE session_id = ?
@@ -431,6 +432,8 @@ extension PersistenceGRDBStore {
                 sourceSessionID: row["source_session_id"],
                 sourceMessageID: row["source_message_id"],
                 conversationEventID: row["conversation_event_id"],
+                roleplayCharacterID: row["roleplay_character_id"],
+                roleplayCharacterNameSnapshot: row["roleplay_character_name_snapshot"],
                 position: row["position"],
                 createdAt: row["created_at"]
             )
@@ -490,6 +493,8 @@ extension PersistenceGRDBStore {
             sourceSessionID: message.sourceSessionID?.uuidString,
             sourceMessageID: message.sourceMessageID?.uuidString,
             conversationEventID: message.conversationEventID?.uuidString,
+            roleplayCharacterID: message.roleplayCharacterID?.uuidString,
+            roleplayCharacterNameSnapshot: message.roleplayCharacterNameSnapshot,
             position: position,
             createdAt: createdAt
         )
@@ -510,8 +515,9 @@ extension PersistenceGRDBStore {
                 full_error_content, sent_system_prompt_snapshot, response_metrics_json,
                 response_group_id, response_attempt_id, response_attempt_index, selected_response_attempt_id,
                 author_kind, source_session_id, source_message_id, conversation_event_id,
+                roleplay_character_id, roleplay_character_name_snapshot,
                 position, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 session_id = excluded.session_id,
                 role = excluded.role,
@@ -541,6 +547,8 @@ extension PersistenceGRDBStore {
                 source_session_id = excluded.source_session_id,
                 source_message_id = excluded.source_message_id,
                 conversation_event_id = excluded.conversation_event_id,
+                roleplay_character_id = excluded.roleplay_character_id,
+                roleplay_character_name_snapshot = excluded.roleplay_character_name_snapshot,
                 position = excluded.position,
                 created_at = excluded.created_at
             """,
@@ -574,6 +582,8 @@ extension PersistenceGRDBStore {
                 record.sourceSessionID,
                 record.sourceMessageID,
                 record.conversationEventID,
+                record.roleplayCharacterID,
+                record.roleplayCharacterNameSnapshot,
                 record.position,
                 record.createdAt
             ]

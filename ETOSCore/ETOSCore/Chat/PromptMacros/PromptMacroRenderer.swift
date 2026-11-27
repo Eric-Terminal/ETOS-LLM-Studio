@@ -14,7 +14,8 @@ enum PromptMacroRenderer {
         session: ChatSession?,
         messages: [ChatMessage],
         now: Date,
-        roleplayStore: RoleplayStore
+        roleplayStore: RoleplayStore,
+        activeCharacterID: UUID? = nil
     ) async -> PromptMacroRequest {
         await Task.detached(priority: .userInitiated) {
             let userTexts = messages.filter { $0.role == .user }.map(\.content)
@@ -53,7 +54,8 @@ enum PromptMacroRenderer {
                 let binding = roleplayStore.binding(sessionID: sessionID)
                 let personaID = binding?.personaID ?? roleplayStore.preferredPersonaID()
                 let persona = personaID.flatMap { roleplayStore.persona(id: $0) }
-                let character = binding?.characterIDs.lazy.compactMap { roleplayStore.character(id: $0) }.first
+                let character = activeCharacterID.flatMap(roleplayStore.character(id:))
+                    ?? binding?.characterIDs.lazy.compactMap { roleplayStore.character(id: $0) }.first
                 let userName = persona?.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 let characterName = character?.name.trimmingCharacters(in: .whitespacesAndNewlines)
                 let nickname = userName.flatMap { $0.isEmpty ? nil : $0 }

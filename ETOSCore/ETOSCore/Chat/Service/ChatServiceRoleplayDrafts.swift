@@ -20,12 +20,14 @@ extension ChatService {
             if let newAvatarFile { Persistence.deleteImage(fileName: newAvatarFile) }
             throw error
         }
-        if let previous = original?.avatarFileName, previous != saved.avatarFileName { Persistence.deleteImage(fileName: previous) }
+        if let previous = original?.avatarFileName, previous != saved.avatarFileName, !roleplayStore.isLibraryImageReferenced(previous) {
+            Persistence.deleteImage(fileName: previous)
+        }
     }
 
     public func deleteRoleplayCharacterDraft(_ original: RoleplayCharacter) throws {
         guard roleplayStore.deleteCharacter(id: original.id, expected: original) else { throw RoleplayDraftWriteError.persistenceFailed }
-        if let worldbookID = original.embeddedWorldbookID { _ = worldbookStore.deleteWorldbook(id: worldbookID) }
+        deleteUnusedCharacterWorldbook(original.embeddedWorldbookID)
     }
 
     public func deletePersonaDraft(_ original: PersonaProfile) throws {

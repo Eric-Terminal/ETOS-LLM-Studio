@@ -101,7 +101,9 @@ extension ChatService {
                     responseGroupID: loadingMessage.responseGroupID,
                     responseAttemptID: loadingMessage.responseAttemptID,
                     responseAttemptIndex: loadingMessage.responseAttemptIndex,
-                    selectedResponseAttemptID: loadingMessage.selectedResponseAttemptID ?? loadingMessage.responseAttemptID
+                    selectedResponseAttemptID: loadingMessage.selectedResponseAttemptID ?? loadingMessage.responseAttemptID,
+                    roleplayCharacterID: loadingMessage.roleplayCharacterID,
+                    roleplayCharacterNameSnapshot: loadingMessage.roleplayCharacterNameSnapshot
                 )
                 logger.error("错误消息已添加。")
             }
@@ -283,18 +285,26 @@ extension ChatService {
     /// 将最终确定的消息更新到消息列表中
     func updateMessage(with newMessage: ChatMessage, for loadingMessageID: UUID, in sessionID: UUID) async {
         let priorMessages = messagesSnapshot(for: sessionID)
+        let position = priorMessages.firstIndex { $0.id == loadingMessageID }
+        let speaker = position.map { priorMessages[$0] }
+        let previous = speaker?.roleplayCharacterID != nil
+            ? ChatResponseAttemptSupport.visibleMessages(from: Array(priorMessages[..<(position ?? priorMessages.endIndex)]))
+            : priorMessages.filter { $0.id != loadingMessageID }
+        var reply = newMessage
+        reply.content = RoleplayRuntime.strippingSpeakerPrefix(reply.content, name: speaker?.roleplayCharacterNameSnapshot)
         let didProcessRoleplay = RoleplayRuntime.processMVU(
-            content: newMessage.content,
+            content: reply.content,
             messageID: loadingMessageID,
             versionIndex: priorMessages.first(where: { $0.id == loadingMessageID })?.getCurrentVersionIndex() ?? 0,
             sessionID: sessionID,
-            previousMessages: priorMessages.filter { $0.id != loadingMessageID },
+            previousMessages: previous,
+            activeCharacterID: speaker?.roleplayCharacterID,
             store: roleplayStore
         )
         let messageRegexRules = MessageRegexRuleStore.currentRules()
         let newMessage = messageRegexRules.isEmpty
-            ? newMessage
-            : applyMessageRegexRules(to: newMessage, rules: messageRegexRules, mode: .persist)
+            ? reply
+            : applyMessageRegexRules(to: reply, rules: messageRegexRules, mode: .persist)
         let messages = messagesSnapshot(for: sessionID)
 
         if let index = messages.firstIndex(where: { $0.id == loadingMessageID }) {
@@ -332,7 +342,9 @@ extension ChatService {
                 responseGroupID: newMessage.responseGroupID ?? messages[index].responseGroupID,
                 responseAttemptID: newMessage.responseAttemptID ?? messages[index].responseAttemptID,
                 responseAttemptIndex: newMessage.responseAttemptIndex ?? messages[index].responseAttemptIndex,
-                selectedResponseAttemptID: newMessage.selectedResponseAttemptID ?? messages[index].selectedResponseAttemptID
+                selectedResponseAttemptID: newMessage.selectedResponseAttemptID ?? messages[index].selectedResponseAttemptID,
+                roleplayCharacterID: messages[index].roleplayCharacterID ?? newMessage.roleplayCharacterID,
+                roleplayCharacterNameSnapshot: messages[index].roleplayCharacterNameSnapshot ?? newMessage.roleplayCharacterNameSnapshot
             )
             updatedMessage.usesRainbowThinkingSweep = messages[index].usesRainbowThinkingSweep
             let atomizedMessages = ChatMessageAtomicContentSupport.atomized(updatedMessage)

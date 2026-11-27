@@ -3,7 +3,7 @@ import ImageIO
 import UniformTypeIdentifiers
 
 public enum ChatAvatarTarget: Hashable, Sendable {
-    case assistant, user, prompt(UUID), character(UUID), persona(UUID)
+    case assistant, user, prompt(UUID), character(UUID), persona(UUID), group(UUID)
 
     public var key: String {
         switch self {
@@ -12,6 +12,7 @@ public enum ChatAvatarTarget: Hashable, Sendable {
         case .prompt(let id): "prompt-\(id)"
         case .character(let id): "character-\(id)"
         case .persona(let id): "persona-\(id)"
+        case .group(let id): "group-\(id)"
         }
     }
 }
@@ -89,6 +90,7 @@ public final class ChatAvatarStore: @unchecked Sendable {
         switch target {
         case .character(let id): RoleplayStore.shared.character(id: id)?.avatarFileName
         case .persona(let id): RoleplayStore.shared.persona(id: id)?.avatarFileName
+        case .group(let id): RoleplayStore.shared.loadGroups().first { $0.id == id }?.avatarFileName
         default: load().files[target.key]
         }
     }
@@ -110,6 +112,7 @@ public final class ChatAvatarStore: @unchecked Sendable {
             switch target {
             case .character(let id): previous = RoleplayStore.shared.character(id: id)?.avatarFileName
             case .persona(let id): previous = RoleplayStore.shared.persona(id: id)?.avatarFileName
+            case .group(let id): previous = RoleplayStore.shared.loadGroups().first { $0.id == id }?.avatarFileName
             default: previous = loadUnlocked().files[target.key]
             }
             let name = try data.map { data in
@@ -120,6 +123,11 @@ public final class ChatAvatarStore: @unchecked Sendable {
             }
             do {
                 switch target {
+                case .group(let id):
+                    guard let original = RoleplayStore.shared.loadGroups().first(where: { $0.id == id }) else { throw RoleplayDraftWriteError.changedExternally }
+                    var draft = original
+                    draft.avatarFileName = name
+                    try RoleplayStore.shared.saveGroup(draft, replacing: original)
                 case .character(let id):
                     guard let original = RoleplayStore.shared.character(id: id) else { throw RoleplayDraftWriteError.changedExternally }
                     var draft = original
@@ -146,12 +154,13 @@ public final class ChatAvatarStore: @unchecked Sendable {
                 throw error
             }
             // 只清理本功能创建且没有其他引用的文件；导入角色卡的原始资源始终保留。
-            if let previous, previous.hasPrefix("chat-avatar-"), previous != name {
+            if let previous, (previous.hasPrefix("chat-avatar-") || previous.hasPrefix("roleplay-group-")), previous != name {
                 let library = RoleplayStore.shared.queue.sync { RoleplayStore.shared.loadLibraryUnlocked() }
                 var referenced = Set(loadUnlocked().files.values)
                 referenced.formUnion(library.characters.compactMap(\.avatarFileName))
                 referenced.formUnion(library.characters.flatMap { $0.assets ?? [] }.compactMap(\.localFileName))
                 referenced.formUnion(library.personas.compactMap(\.avatarFileName))
+                referenced.formUnion(library.groups.compactMap(\.avatarFileName))
                 if !referenced.contains(previous) { Persistence.deleteImage(fileName: previous) }
             }
         }

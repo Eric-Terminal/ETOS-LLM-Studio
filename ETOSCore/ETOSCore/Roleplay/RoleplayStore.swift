@@ -95,6 +95,13 @@ public final class RoleplayStore: @unchecked Sendable {
             library.characters.removeAll { $0.id == id }
             for index in library.bindings.indices {
                 library.bindings[index].characterIDs.removeAll { $0 == id }
+                library.bindings[index].groupSettings.disabledCharacterIDs.removeAll { $0 == id }
+                library.bindings[index].groupSettings.talkativenessOverrides[id] = nil
+            }
+            for index in library.groups.indices {
+                library.groups[index].characterIDs.removeAll { $0 == id }
+                library.groups[index].settings.disabledCharacterIDs.removeAll { $0 == id }
+                library.groups[index].settings.talkativenessOverrides[id] = nil
             }
             guard saveLibraryUnlocked(library) else { return nil }
             var shared = loadSharedVariablesUnlocked()
@@ -103,10 +110,12 @@ public final class RoleplayStore: @unchecked Sendable {
             return character
         }
         guard let character else { return false }
-        if let avatarFileName = character.avatarFileName, !(character.assets ?? []).contains(where: { $0.localFileName == avatarFileName }) {
+        if let avatarFileName = character.avatarFileName, !isLibraryImageReferenced(avatarFileName), !(character.assets ?? []).contains(where: { $0.localFileName == avatarFileName }) {
             Persistence.deleteImage(fileName: avatarFileName)
         }
-        RoleplayAssetStore.deleteFiles(for: character.assets ?? [])
+        RoleplayAssetStore.deleteFiles(for: (character.assets ?? []).filter { asset in
+            asset.localFileName.map { !isLibraryImageReferenced($0) } ?? false
+        })
         notifyChange(kind: Self.libraryChangeKind)
         return true
     }
@@ -146,7 +155,7 @@ public final class RoleplayStore: @unchecked Sendable {
             return persona
         }
         guard let persona else { return false }
-        if let avatarFileName = persona.avatarFileName {
+        if let avatarFileName = persona.avatarFileName, !isLibraryImageReferenced(avatarFileName) {
             Persistence.deleteImage(fileName: avatarFileName)
         }
         notifyChange(kind: Self.libraryChangeKind)
@@ -158,6 +167,7 @@ public final class RoleplayStore: @unchecked Sendable {
             var library = loadLibraryUnlocked()
             var value = binding
             value.characterIDs = deduplicated(value.characterIDs)
+            value.groupSettings.normalize(members: value.characterIDs)
             value.additionalWorldbookIDs = deduplicated(value.additionalWorldbookIDs)
             value.updatedAt = Date()
             if let index = library.bindings.firstIndex(where: { $0.sessionID == value.sessionID }) {
@@ -195,7 +205,9 @@ public final class RoleplayStore: @unchecked Sendable {
         var sessions = loadVariablesUnlocked()
         var snapshot = sessions[sessionID] ?? .init()
         var shared = loadSharedVariablesUnlocked()
-        let binding = loadLibraryUnlocked().bindings.first { $0.sessionID == sessionID }
+        let library = loadLibraryUnlocked()
+        let binding = library.bindings.first { $0.sessionID == sessionID }
+        let initial = Dictionary(library.characters.map { ($0.id, $0.initialVariables) }, uniquingKeysWith: { first, _ in first })
         var migrated = false
 
         if shared.globalInitialized != true {
@@ -208,10 +220,15 @@ public final class RoleplayStore: @unchecked Sendable {
             shared.presetInitialized = true
             migrated = true
         }
-        if let characterID = binding?.characterIDs.first,
-           shared.characters[characterID] == nil,
-           !snapshot.character.isEmpty {
-            shared.characters[characterID] = snapshot.character
+        if let members = binding?.characterIDs, let first = members.first, !snapshot.character.isEmpty {
+            let existingOwners = shared.characters
+            for (key, value) in snapshot.character {
+                let owner = members.first { shared.characters[$0]?[key] != nil || initial[$0]?[key] != nil } ?? first
+                if shared.characters[owner] == nil { shared.characters[owner] = initial[owner] ?? [:] }
+                if existingOwners[owner] == nil {
+                    shared.characters[owner]?[key] = value
+                }
+            }
             migrated = true
         }
         if let personaID = binding?.personaID,
@@ -232,7 +249,10 @@ public final class RoleplayStore: @unchecked Sendable {
 
         snapshot.global = shared.global
         snapshot.preset = shared.preset
-        snapshot.character = binding?.characterIDs.first.flatMap { shared.characters[$0] } ?? [:]
+        snapshot.character = [:]
+        for id in binding?.characterIDs ?? [] {
+            snapshot.character.merge(shared.characters[id] ?? initial[id] ?? [:]) { first, _ in first }
+        }
         snapshot.persona = binding?.personaID.flatMap { shared.personas[$0] } ?? [:]
         snapshot.extensionScopes = shared.extensions ?? [:]
         return snapshot
@@ -241,14 +261,26 @@ public final class RoleplayStore: @unchecked Sendable {
     public func saveVariableSnapshot(_ snapshot: RoleplayVariableSnapshot, sessionID: UUID) {
         queue.sync { () -> Void in
             var variables = loadVariablesUnlocked()
-            let binding = loadLibraryUnlocked().bindings.first { $0.sessionID == sessionID }
+            let library = loadLibraryUnlocked()
+            let binding = library.bindings.first { $0.sessionID == sessionID }
+            let initial = Dictionary(library.characters.map { ($0.id, $0.initialVariables) }, uniquingKeysWith: { first, _ in first })
             var shared = loadSharedVariablesUnlocked()
             shared.global = snapshot.global
             shared.preset = snapshot.preset
             shared.globalInitialized = true
             shared.presetInitialized = true
-            if let characterID = binding?.characterIDs.first {
-                shared.characters[characterID] = snapshot.character
+            // 同名变量按成员顺序由首个所有者提供；新增键属于第一位成员，
+            // 修改一个成员的键不能把其他角色的整份状态复制到它的单聊中。
+            var remaining = snapshot.character
+            for id in binding?.characterIDs ?? [] {
+                let owned = shared.characters[id] ?? initial[id] ?? [:]
+                shared.characters[id] = [:]
+                for key in owned.keys where snapshot.character[key] != nil {
+                    shared.characters[id]?[key] = remaining.removeValue(forKey: key) ?? owned[key]
+                }
+            }
+            if let first = binding?.characterIDs.first {
+                shared.characters[first, default: [:]].merge(remaining) { _, value in value }
             }
             if let personaID = binding?.personaID {
                 shared.personas[personaID] = snapshot.persona

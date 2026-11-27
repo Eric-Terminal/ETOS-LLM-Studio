@@ -12,6 +12,24 @@ import GRDB
 extension PersistenceGRDBStore {
     // MARK: - 消息原子写入
 
+    /// 历史仍是原来的开场白时才整体替换；模型返回或用户输入先落库时保留新历史。
+    func replaceRoleplayGreetings(_ greetings: [ChatMessage], replacing expected: [ChatMessage], sessionID: UUID) throws -> Bool {
+        flushPendingMessageWrites()
+        return try dbPool.write { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT id, role, content FROM messages WHERE session_id = ? ORDER BY position",
+                                        arguments: [sessionID.uuidString])
+            guard rows.count == expected.count, zip(rows, expected).allSatisfy({ row, message in
+                let id: String = row["id"], role: String = row["role"], content: String = row["content"]
+                return id == message.id.uuidString && role == message.role.rawValue && content == message.content
+            }) else { return false }
+            try ensureSessionExists(db, sessionID: sessionID)
+            try db.execute(sql: "DELETE FROM messages WHERE session_id = ?", arguments: [sessionID.uuidString])
+            for message in greetings { _ = try upsertConversationMessage(message, in: db, sessionID: sessionID) }
+            try db.execute(sql: "UPDATE sessions SET updated_at = ? WHERE id = ?", arguments: [Date().timeIntervalSince1970, sessionID.uuidString])
+            return true
+        }
+    }
+
     func appendConversationMessageAtomically(
         _ message: ChatMessage,
         to sessionID: UUID

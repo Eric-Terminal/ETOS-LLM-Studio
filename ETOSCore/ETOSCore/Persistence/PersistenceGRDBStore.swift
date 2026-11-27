@@ -628,6 +628,13 @@ final class PersistenceGRDBStore {
             try Self.ensureMessagesFTSObjects(db)
         }
 
+        migrator.registerMigration("v21_add_message_roleplay_speaker") { db in
+            guard try db.tableExists("messages") else { return } // 缺表由下方统一修复，并直接创建最新结构。
+            let columns = Set(try db.columns(in: "messages").map(\.name))
+            for field in ["roleplay_character_id", "roleplay_character_name_snapshot"] where !columns.contains(field) {
+                try db.execute(sql: "ALTER TABLE messages ADD COLUMN \(field) TEXT")
+            }
+        }
         try migrator.migrate(dbPool)
         try repairCoreSchemaIfNeeded()
     }
@@ -705,6 +712,8 @@ final class PersistenceGRDBStore {
                 try db.execute(sql: "DROP TRIGGER IF EXISTS messages_au")
             }
             try ensureColumn(db, table: "messages", column: "requested_at", definition: "requested_at REAL")
+            try ensureColumn(db, table: "messages", column: "roleplay_character_id", definition: "roleplay_character_id TEXT")
+            try ensureColumn(db, table: "messages", column: "roleplay_character_name_snapshot", definition: "roleplay_character_name_snapshot TEXT")
             try ensureColumn(db, table: "messages", column: "content_versions_json", definition: "content_versions_json BLOB NOT NULL DEFAULT X'5B5D'")
             try ensureColumn(db, table: "messages", column: "current_version_index", definition: "current_version_index INTEGER NOT NULL DEFAULT 0")
             try ensureColumn(db, table: "messages", column: "reasoning_content", definition: "reasoning_content TEXT")
@@ -841,6 +850,8 @@ final class PersistenceGRDBStore {
                 response_attempt_index INTEGER,
                 selected_response_attempt_id TEXT,
                 author_kind TEXT NOT NULL DEFAULT 'user',
+                roleplay_character_id TEXT,
+                roleplay_character_name_snapshot TEXT,
                 source_session_id TEXT,
                 source_message_id TEXT,
                 conversation_event_id TEXT,

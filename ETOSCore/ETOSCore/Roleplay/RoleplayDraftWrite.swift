@@ -23,12 +23,14 @@ extension RoleplayStore {
             let characterIDs = Set(library.characters.map(\.id))
             // 已有的缺失引用保持原样；新选择必须仍在资料库中，不能重新绑定刚删除的条目。
             guard Set(draft.characterIDs).subtracting(original?.characterIDs ?? []).isSubset(of: characterIDs),
+                  draft.groupID == nil || library.groups.contains(where: { $0.id == draft.groupID }),
                   draft.personaID == nil || draft.personaID == original?.personaID || library.personas.contains(where: { $0.id == draft.personaID }) else {
                 throw RoleplayDraftWriteError.changedExternally
             }
             var saved = draft
             var seen = Set<UUID>()
             saved.characterIDs = saved.characterIDs.filter { seen.insert($0).inserted }
+            saved.groupSettings.normalize(members: saved.characterIDs)
             seen.removeAll()
             saved.additionalWorldbookIDs = saved.additionalWorldbookIDs.filter { seen.insert($0).inserted }
             saved.updatedAt = Date()

@@ -47,7 +47,7 @@ public struct RoleplayPresentationSnapshot: Sendable {
         depths = messages.enumerated().reduce(into: [:]) { $0[$1.element.id] = messages.count - $1.offset - 1 }
         var hasher = Hasher()
         hasher.combine(binding)
-        hasher.combine(resolved?.characters)
+        hasher.combine(resolved?.historySpeakers)
         hasher.combine(resolved?.persona)
         hasher.combine(worldbooks)
         contentIdentity = hasher.finalize()
@@ -57,7 +57,8 @@ public struct RoleplayPresentationSnapshot: Sendable {
 
     public func visualContent(_ message: ChatMessage, rules: [MessageRegexRule]) -> String {
         let content = ChatService.visualMessage(from: message, rules: rules).content
-        guard let resolved, message.role == .user || message.role == .assistant else { return content }
+        guard var resolved, message.role == .user || message.role == .assistant else { return content }
+        resolved.macroContext = resolved.context(for: resolved.speaker(for: message))
         return RoleplayRuntime.visualContent(content, resolved: resolved,
                                             placement: message.role == .user ? .userInput : .aiOutput, depth: depths[message.id])
     }
@@ -76,7 +77,7 @@ public struct RoleplayPresentationSnapshot: Sendable {
     public func documents(for message: ChatMessage, extraction: RoleplayHTMLExtraction) -> [RoleplayPreparedDocument] {
         extraction.documents.enumerated().map { index, document in
             makeDocument(source: document.source, title: String(format: NSLocalizedString("角色卡 HTML %d", comment: ""), index + 1),
-                         message: message, documentID: document.id, character: resolved?.characters.first, script: nil)
+                         message: message, documentID: document.id, character: resolved?.speaker(for: message), script: nil)
         }
     }
 
@@ -112,7 +113,8 @@ public struct RoleplayPresentationSnapshot: Sendable {
         merged.merge(initial) { _, value in value }
         let persona = resolved?.persona
         let html = RoleplayHTMLDocumentFactory.makeDocument(
-            source: source, variables: merged, userName: persona?.name ?? "User", characterName: character?.name ?? "Assistant",
+            source: source, variables: merged, userName: persona?.name ?? "User",
+            characterName: character?.name ?? message.roleplayCharacterNameSnapshot ?? "Assistant",
             userAvatarPath: persona?.avatarFileName ?? "", characterAvatarPath: character?.avatarFileName ?? "",
             characterAssets: character?.assets ?? [], regexRules: character?.regexRules ?? [], chatMessages: messages,
             variableSnapshot: variables, messageID: message.id, messageVersionIndex: version, documentID: documentID,

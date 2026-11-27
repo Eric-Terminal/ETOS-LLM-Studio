@@ -48,6 +48,8 @@ private struct PersistedChatMessageReadRecord: Decodable, FetchableRecord, Senda
         case sourceSessionID = "source_session_id"
         case sourceMessageID = "source_message_id"
         case conversationEventID = "conversation_event_id"
+        case roleplayCharacterID = "roleplay_character_id"
+        case roleplayCharacterNameSnapshot = "roleplay_character_name_snapshot"
     }
 
     let id: String
@@ -78,6 +80,8 @@ private struct PersistedChatMessageReadRecord: Decodable, FetchableRecord, Senda
     let sourceSessionID: String?
     let sourceMessageID: String?
     let conversationEventID: String?
+    let roleplayCharacterID: String?
+    let roleplayCharacterNameSnapshot: String?
 }
 
 private let loadPersistedChatMessagesSQL = """
@@ -88,7 +92,8 @@ private let loadPersistedChatMessagesSQL = """
            file_file_names_json, video_analysis_results_json,
            full_error_content, sent_system_prompt_snapshot, response_metrics_json,
            response_group_id, response_attempt_id, response_attempt_index, selected_response_attempt_id,
-           author_kind, source_session_id, source_message_id, conversation_event_id
+           author_kind, source_session_id, source_message_id, conversation_event_id,
+           roleplay_character_id, roleplay_character_name_snapshot
     FROM messages
     WHERE session_id = ?
     ORDER BY position ASC, created_at ASC, id ASC
@@ -573,7 +578,9 @@ extension PersistenceGRDBStore {
                 authorKind: record.authorKind.flatMap(ConversationMessageAuthorKind.init(rawValue:)),
                 sourceSessionID: record.sourceSessionID.flatMap(UUID.init(uuidString:)),
                 sourceMessageID: record.sourceMessageID.flatMap(UUID.init(uuidString:)),
-                conversationEventID: record.conversationEventID.flatMap(UUID.init(uuidString:))
+                conversationEventID: record.conversationEventID.flatMap(UUID.init(uuidString:)),
+                roleplayCharacterID: record.roleplayCharacterID.flatMap(UUID.init(uuidString:)),
+                roleplayCharacterNameSnapshot: record.roleplayCharacterNameSnapshot
             )
 
             if contentVersions.count > 1 {

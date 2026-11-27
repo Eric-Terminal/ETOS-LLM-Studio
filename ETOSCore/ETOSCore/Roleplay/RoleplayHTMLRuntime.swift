@@ -415,7 +415,7 @@ public enum RoleplayHTMLDocumentFactory {
                 name = userName
             case .assistant:
                 role = "assistant"
-                name = characterName
+                name = message.roleplayCharacterNameSnapshot ?? characterName
             case .system:
                 role = "system"
                 name = "System"

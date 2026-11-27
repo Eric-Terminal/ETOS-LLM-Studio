@@ -15,12 +15,13 @@ extension ChatService {
     }
 
     struct PreparedMessageRetry {
-        let storedMessages: [ChatMessage]
-        let requestMessages: [ChatMessage]
-        let loadingMessage: ChatMessage
+        var storedMessages: [ChatMessage]
+        var requestMessages: [ChatMessage]
+        var loadingMessage: ChatMessage
         let representativeUserMessage: ChatMessage?
         let pendingToolCallMessageID: UUID?
         let createsNewVersion: Bool
+        var copiedMessageIDs: [UUID: UUID] = [:]
     }
 
     func prepareMessageRetry(
@@ -82,7 +83,9 @@ extension ChatService {
             var loadingMessage = ChatMessage(
                 role: .assistant,
                 content: "",
-                requestedAt: requestedAt
+                requestedAt: requestedAt,
+                roleplayCharacterID: targetMessage.roleplayCharacterID,
+                roleplayCharacterNameSnapshot: targetMessage.roleplayCharacterNameSnapshot
             )
             applyResponseAttemptMetadata(activeAttempt, to: &loadingMessage)
             let insertionIndex = retryAttemptInsertionIndex(
@@ -132,9 +135,11 @@ extension ChatService {
             turn.responseRange.lowerBound,
             min(requestEndIndex, turn.responseRange.upperBound)
         )
+        var copiedIDs: [UUID: UUID] = [:]
         var newAttemptMessages = visibleMessages[copiedPrefixRange].map { message in
             var copy = message
             copy.id = UUID()
+            copiedIDs[message.id] = copy.id
             copy.conversationEventID = nil
             applyResponseAttemptMetadata(newAttempt, to: &copy)
             return copy
@@ -142,7 +147,9 @@ extension ChatService {
         var loadingMessage = ChatMessage(
             role: .assistant,
             content: prefill ? targetMessage.content : "",
-            requestedAt: requestedAt
+            requestedAt: requestedAt,
+            roleplayCharacterID: targetMessage.roleplayCharacterID,
+            roleplayCharacterNameSnapshot: targetMessage.roleplayCharacterNameSnapshot
         )
         if prefill {
             loadingMessage.reasoningContent = targetMessage.reasoningContent
@@ -174,7 +181,8 @@ extension ChatService {
             loadingMessage: loadingMessage,
             representativeUserMessage: representativeUserMessage,
             pendingToolCallMessageID: pendingToolCallSourceID(in: requestMessages),
-            createsNewVersion: true
+            createsNewVersion: true,
+            copiedMessageIDs: copiedIDs
         )
     }
 

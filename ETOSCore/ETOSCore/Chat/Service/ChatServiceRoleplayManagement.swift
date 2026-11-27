@@ -94,7 +94,12 @@ extension ChatService {
 
     public func deleteRoleplayCharacter(id: UUID) {
         guard let character = roleplayStore.character(id: id), roleplayStore.deleteCharacter(id: id, expected: character) else { return }
-        if let worldbookID = character.embeddedWorldbookID { _ = worldbookStore.deleteWorldbook(id: worldbookID) }
+        deleteUnusedCharacterWorldbook(character.embeddedWorldbookID)
+    }
+
+    func deleteUnusedCharacterWorldbook(_ id: UUID?) {
+        guard let id, !roleplayStore.loadCharacters().contains(where: { $0.embeddedWorldbookID == id }) else { return }
+        _ = worldbookStore.deleteWorldbook(id: id)
     }
 
     public func bindRoleplay(
@@ -107,13 +112,17 @@ extension ChatService {
         helperScriptsEnabled: Bool = true,
         seedGreetingIfEmpty: Bool = true
     ) {
+        let previous = roleplayStore.binding(sessionID: sessionID)
+        let preservesGroup = previous?.isGroupChat == true && previous?.characterIDs == characterIDs
         let draft = SessionRoleplayBinding(
             sessionID: sessionID, characterIDs: characterIDs, personaID: personaID,
             additionalWorldbookIDs: additionalWorldbookIDs, selectedGreetingIndex: selectedGreetingIndex,
-            htmlRenderingEnabled: htmlRenderingEnabled, helperScriptsEnabled: helperScriptsEnabled
+            htmlRenderingEnabled: htmlRenderingEnabled, helperScriptsEnabled: helperScriptsEnabled,
+            groupID: preservesGroup ? previous?.groupID : nil,
+            groupSettings: preservesGroup ? previous?.groupSettings ?? .init() : .init()
         )
         do {
-            try saveRoleplayBindingDraft(draft, replacing: roleplayStore.binding(sessionID: sessionID), seedGreetingIfEmpty: seedGreetingIfEmpty)
+            try saveRoleplayBindingDraft(draft, replacing: previous, seedGreetingIfEmpty: seedGreetingIfEmpty)
         } catch { logger.error("无法保存会话角色绑定：\(error.localizedDescription)") }
     }
 
@@ -122,6 +131,14 @@ extension ChatService {
         replacing previousBinding: SessionRoleplayBinding?,
         seedGreetingIfEmpty: Bool = true
     ) throws {
+        var draft = draft
+        var members = Set<UUID>()
+        draft.characterIDs = draft.characterIDs.filter { members.insert($0).inserted }
+        draft.groupSettings.normalize(members: draft.characterIDs)
+        if draft.isGroupChat {
+            try saveGroupBinding(draft, replacing: previousBinding, seed: seedGreetingIfEmpty)
+            return
+        }
         let sessionID = draft.sessionID
         let characterIDs = draft.characterIDs
         let personaID = draft.personaID
@@ -133,7 +150,7 @@ extension ChatService {
             : min(max(0, selectedGreetingIndex), greetings.count - 1)
         let messages = messagesSnapshot(for: sessionID)
         let greetingSelectionChanged = previousBinding.map {
-            $0.characterIDs != characterIDs || $0.selectedGreetingIndex != normalizedGreetingIndex
+            $0.isGroupChat || $0.characterIDs != characterIDs || $0.selectedGreetingIndex != normalizedGreetingIndex
         } ?? false
         let inferredSeededGreetingMessageID: UUID? = {
             guard previousBinding?.seededGreetingMessageID == nil,
@@ -156,11 +173,11 @@ extension ChatService {
         }()
         // 单条助手消息也可能是导入或手工编辑的历史；只有已确认的开场白可随选择替换。
         let previousSeededGreetingMessageID = previousBinding?.seededGreetingMessageID ?? inferredSeededGreetingMessageID
-        let canReplaceSeededGreeting = seedGreetingIfEmpty
-            && greetingSelectionChanged
-            && messages.count == 1
-            && messages[0].role == .assistant
-            && messages[0].id == previousSeededGreetingMessageID
+        let previousSeedIDs = previousBinding?.isGroupChat == true
+            ? previousBinding?.seededGreetingMessageIDs ?? []
+            : previousSeededGreetingMessageID.map { [$0] } ?? []
+        let canReplaceSeededGreeting = seedGreetingIfEmpty && greetingSelectionChanged && !previousSeedIDs.isEmpty
+            && messages.map(\.id) == previousSeedIDs && messages.allSatisfy { $0.role == .assistant }
         let shouldSeedGreeting = seedGreetingIfEmpty && (messages.isEmpty || canReplaceSeededGreeting)
         let seededGreetingMessageID: UUID? = {
             if shouldSeedGreeting {
@@ -257,7 +274,7 @@ extension ChatService {
             content: greeting
         )
         if canReplaceSeededGreeting {
-            variableSnapshot.removeMessageVariables(messageID: messages[0].id)
+            for id in previousSeedIDs { variableSnapshot.removeMessageVariables(messageID: id) }
         }
         variableSnapshot.replaceMessageVariables(
             initialization.data.variables,

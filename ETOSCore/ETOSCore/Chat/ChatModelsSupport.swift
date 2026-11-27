@@ -121,6 +121,9 @@ public enum ChatQuickRetrySupport {
 
 public enum ChatResponseAttemptSupport {
     public static func shouldMergeAdjacentAssistantTurnMessages(_ message: ChatMessage, _ nextMessage: ChatMessage) -> Bool {
+        guard message.roleplayCharacterID == nextMessage.roleplayCharacterID else { return false }
+        if message.roleplayCharacterID == nil,
+           message.roleplayCharacterNameSnapshot != nextMessage.roleplayCharacterNameSnapshot { return false }
         guard isAssistantTurnMessage(message),
               isAssistantTurnMessage(nextMessage) else {
             return false

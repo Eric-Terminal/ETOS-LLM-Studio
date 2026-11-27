@@ -176,6 +176,7 @@ extension SyncEngine {
             return local
         }
 
+        if let lhs = local.roleplayCharacterID, let rhs = incoming.roleplayCharacterID, lhs != rhs { return nil }
         let isSameMessageID = local.id == incoming.id
         let canTreatAsSameMessage = isSameMessageID
             || messagesShareMergeIdentity(local, incoming)
@@ -276,6 +277,8 @@ extension SyncEngine {
         merged.responseAttemptIndex = local.responseAttemptIndex ?? incoming.responseAttemptIndex
         merged.selectedResponseAttemptID = local.selectedResponseAttemptID ?? incoming.selectedResponseAttemptID
         merged.sentSystemPromptSnapshot = local.sentSystemPromptSnapshot ?? incoming.sentSystemPromptSnapshot
+        merged.roleplayCharacterID = local.roleplayCharacterID ?? incoming.roleplayCharacterID
+        merged.roleplayCharacterNameSnapshot = local.roleplayCharacterNameSnapshot ?? incoming.roleplayCharacterNameSnapshot
 
         if local.id != incoming.id, local.content == incoming.content {
             merged.id = local.id
@@ -284,6 +287,7 @@ extension SyncEngine {
     }
 
     static func messagesShareMergeIdentity(_ local: ChatMessage, _ incoming: ChatMessage) -> Bool {
+        if let lhs = local.roleplayCharacterID, let rhs = incoming.roleplayCharacterID, lhs != rhs { return false }
         guard local.role == incoming.role else {
             return false
         }
@@ -344,7 +348,9 @@ extension SyncEngine {
             modelExcludedImageFileNames: modelExcludedImageFileNames,
             fileFileNames: fileFileNames,
             fullErrorContent: fullErrorContent,
-            responseMetrics: responseMetrics
+            responseMetrics: responseMetrics,
+            roleplayCharacterID: template.roleplayCharacterID,
+            roleplayCharacterNameSnapshot: template.roleplayCharacterNameSnapshot
         )
         if safeVersions.count > 1 {
             for version in safeVersions.dropFirst() {

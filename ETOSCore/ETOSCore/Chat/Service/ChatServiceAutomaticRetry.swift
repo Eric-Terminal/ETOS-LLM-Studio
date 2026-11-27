@@ -163,6 +163,8 @@ extension ChatService {
             if let partial, hasGeneratedMedia || (!partial.content.isEmpty && partial.content != prefix) {
                 // 流式工具参数可能只收到一半；保留在旧版本中，不作为已完成调用重放。
                 var retryTarget = hasGeneratedMedia ? partial : ChatMessage(id: partial.id, role: .assistant, content: partial.content)
+                retryTarget.roleplayCharacterID = partial.roleplayCharacterID
+                retryTarget.roleplayCharacterNameSnapshot = partial.roleplayCharacterNameSnapshot
                 retryTarget.reasoningContent = partial.reasoningContent
                 retryTarget.toolCalls = nil
                 setRequestRetryStatus(nil, messageID: currentLoadingID, sessionID: sessionID)
@@ -175,6 +177,7 @@ extension ChatService {
                     emitSessionRequestStatus(.error, sessionID: sessionID)
                     return
                 }
+                if partial.roleplayCharacterID != nil { roleplayStore.copyMessageVariables(retry.copiedMessageIDs, sessionID: sessionID) }
                 persistAndPublishMessages(retry.storedMessages, for: sessionID)
                 currentLoadingID = retry.loadingMessage.id
                 updateRequestLoadingMessageID(currentLoadingID, for: sessionID)

@@ -99,6 +99,7 @@ public class ChatService {
     public let providersSubject: CurrentValueSubject<[Provider], Never>
     public let selectedModelSubject: CurrentValueSubject<RunnableModel?, Never>
 
+    public let roleplayGroupTurns = RoleplayGroupTurns()
     public let requestStatusSubject = PassthroughSubject<RequestStatus, Never>()
     public let imageGenerationStatusSubject = PassthroughSubject<ImageGenerationStatus, Never>()
     public let runningSessionIDsSubject = CurrentValueSubject<Set<UUID>, Never>([])
@@ -561,6 +562,16 @@ public class ChatService {
         setSessionRunning(sessionID, isRunning: true)
     }
 
+    func installRequestContext(_ context: RequestExecutionContext, for sessionID: UUID, groupRound: UUID?) -> Bool {
+        if let groupRound {
+            return roleplayGroupTurns.reserve(groupRound, session: sessionID) {
+                reserveRequestContextIfIdle(context, for: sessionID)
+            }
+        }
+        setRequestContext(context, for: sessionID)
+        return true
+    }
+
     func reserveRequestContextIfIdle(_ context: RequestExecutionContext, for sessionID: UUID) -> Bool {
         let reserved = withRequestStateLock { () -> Bool in
             guard requestContextBySessionID[sessionID] == nil else { return false }
@@ -575,7 +586,10 @@ public class ChatService {
 
     func updateRequestTask(_ task: Task<Void, Error>, for sessionID: UUID, token: UUID) {
         withRequestStateLock {
-            guard var context = requestContextBySessionID[sessionID], context.token == token else { return }
+            guard var context = requestContextBySessionID[sessionID], context.token == token else {
+                task.cancel()
+                return
+            }
             context.task = task
             requestContextBySessionID[sessionID] = context
         }
@@ -621,6 +635,8 @@ public class ChatService {
 
     /// 会话删除是同步操作，先移除并取消请求上下文，避免已删除会话继续接收异步回写。
     func cancelRequestForSessionDeletion(_ sessionID: UUID) {
+        roleplayGroupTurns.setAuto(sessionID, operation: nil)
+        roleplayGroupTurns.finish(sessionID)
         let context = withRequestStateLock {
             requestContextBySessionID.removeValue(forKey: sessionID)
         }
@@ -653,6 +669,10 @@ public class ChatService {
     }
 
     func emitSessionRequestStatus(_ status: SessionRequestStatus, sessionID: UUID) {
+        if status == .error || status == .cancelled {
+            roleplayGroupTurns.setAuto(sessionID, operation: nil)
+            roleplayGroupTurns.finish(sessionID)
+        }
         let runIDs = conversationRunIDs(for: sessionID)
         let context = withRequestStateLock { requestContextBySessionID[sessionID] }
         let requestToken = context?.token
@@ -905,6 +925,11 @@ public class ChatService {
         self.reconcileStoredProviderOrder()
         self.currentSessionSubject
             .sink { [weak self] session in
+                if let self {
+                    for (id, state) in self.roleplayGroupTurns.states.value where id != session?.id && state.autoModeEnabled {
+                        self.stopRoleplayAutoMode(sessionID: id)
+                    }
+                }
                 self?.persistLastActiveSessionIDIfNeeded(session)
             }
             .store(in: &cancellables)
@@ -1088,6 +1113,8 @@ public class ChatService {
 
     /// 取消指定会话正在进行的请求，并进行必要的状态恢复。
     public func cancelRequest(for sessionID: UUID) async {
+        roleplayGroupTurns.setAuto(sessionID, operation: nil)
+        roleplayGroupTurns.finish(sessionID)
         guard let activeContext = withRequestStateLock({ requestContextBySessionID[sessionID] }) else { return }
         if activeContext.hasFinishedResponse {
             // 快速重试不等待上一请求的记账收尾，也不把已经失败的 Run 再改成“已取消”。
@@ -1098,7 +1125,14 @@ public class ChatService {
             activeContext.task?.cancel()
             return
         }
-        guard let task = activeContext.task else { return }
+        guard let task = activeContext.task else {
+            // 建立网络任务前也可停止；随后登记的旧任务会因 token 失效而取消。
+            clearRequestContextIfNeeded(for: sessionID, token: activeContext.token)
+            if let id = activeContext.loadingMessageID, shouldRemoveLoadingMessageOnCancel(loadingMessageID: id, in: sessionID) {
+                await removeMessage(withID: id, in: sessionID)
+            }
+            return
+        }
         task.cancel()
         if let runID = activeContext.conversationRunID {
             await LocalLinuxJobScheduler.shared.cancel(runID: runID)

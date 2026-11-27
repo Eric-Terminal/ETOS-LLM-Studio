@@ -84,6 +84,8 @@ public struct ChatMessageListSnapshot: Sendable {
                     isTextOnly: ETStreamingMessageUpdatePolicy.isTextOnlyChange(from: old, to: new)
                 ))
                 topologyChanged = topologyChanged || old.role != new.role
+                    || old.roleplayCharacterID != new.roleplayCharacterID
+                    || old.roleplayCharacterNameSnapshot != new.roleplayCharacterNameSnapshot
                     || old.responseGroupID != new.responseGroupID
                     || old.responseAttemptID != new.responseAttemptID
                     || old.responseAttemptIndex != new.responseAttemptIndex

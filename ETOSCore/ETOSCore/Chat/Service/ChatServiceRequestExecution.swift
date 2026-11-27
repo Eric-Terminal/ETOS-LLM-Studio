@@ -131,6 +131,7 @@ extension ChatService {
 
         // 先按实际模型展开发送副本，并保护字面宏，再交给角色与脚本模板处理。
         let requestStartedAt = Date()
+        let activeCharacterID = messages.first { $0.id == loadingMessageID }?.roleplayCharacterID
         let promptMacroRequest = await PromptMacroRenderer.render(
             PromptMacroTemplates(
                 global: sessionForRequest?.isGlobalSystemPromptIsolationActive == true ? nil : systemPrompt,
@@ -143,13 +144,15 @@ extension ChatService {
             session: sessionForRequest,
             messages: preparedRequestMessages,
             now: requestStartedAt,
-            roleplayStore: roleplayStore
+            roleplayStore: roleplayStore,
+            activeCharacterID: activeCharacterID
         )
         let promptTemplates = promptMacroRequest.templates
         var resolvedRoleplay = RoleplayRuntime.resolve(
             sessionID: currentSessionID,
             messages: promptMacroRequest.messages,
-            store: roleplayStore
+            store: roleplayStore,
+            activeCharacterID: activeCharacterID
         )
         var requestMessages = promptMacroRequest.messages
         if var resolved = resolvedRoleplay {
@@ -256,10 +259,7 @@ extension ChatService {
         boundWorldbookIDs = boundWorldbookIDs.filter { seenWorldbookIDs.insert($0).inserted }
         var boundWorldbooks = worldbookStore.resolveWorldbooks(ids: boundWorldbookIDs)
         if let resolvedRoleplay {
-            boundWorldbooks = RoleplayRuntime.resolvedWorldbooks(
-                boundWorldbooks,
-                macroContext: resolvedRoleplay.macroContext
-            )
+            boundWorldbooks = RoleplayRuntime.resolvedWorldbooks(boundWorldbooks, session: resolvedRoleplay)
         }
         var promptTemplateMacroContext = resolvedRoleplay?.macroContext ?? RoleplayMacroContext(
             variables: roleplayStore.variableSnapshot(sessionID: currentSessionID),
@@ -292,11 +292,11 @@ extension ChatService {
                 topicPrompt: worldbookScanInput.topic,
                 enhancedPrompt: worldbookScanInput.enhanced,
                 personaDescription: resolvedRoleplay?.persona?.description,
-                characterDescription: resolvedRoleplay?.characters.first?.description,
-                characterPersonality: resolvedRoleplay?.characters.first?.personality,
-                characterDepthPrompt: resolvedRoleplay?.characters.first?.postHistoryInstructions,
-                scenario: resolvedRoleplay?.characters.first?.scenario,
-                creatorNotes: resolvedRoleplay?.characters.first?.creatorNotes
+                characterDescription: resolvedRoleplay?.cardField(\.description, name: "Description"),
+                characterPersonality: resolvedRoleplay?.cardField(\.personality, name: "Personality"),
+                characterDepthPrompt: resolvedRoleplay?.macroContext.character?.depthPrompt.prompt,
+                scenario: resolvedRoleplay.map { $0.cardField(\.scenario, name: "Scenario", override: $0.binding.groupSettings.scenarioOverride) },
+                creatorNotes: resolvedRoleplay?.macroContext.character?.creatorNotes
             )
         )
         worldbookResult = await RoleplayPromptTemplateRenderer.renderWorldbookEvaluation(
@@ -369,7 +369,9 @@ extension ChatService {
         let emBottomMessages = makeWorldbookRoleMessages(worldbookResult.emBottom, tag: "worldbook_em_bottom")
 
         messagesToSend.append(contentsOf: emTopMessages)
-        messagesToSend.append(contentsOf: chatHistory)
+        messagesToSend.append(contentsOf: resolvedRoleplay.map { session in
+            RoleplayRuntime.insertingCardPrompts(in: chatHistory, session: session) { self.findSafeInsertIndex($0, in: chatHistory) }
+        } ?? chatHistory)
         messagesToSend.append(contentsOf: emBottomMessages)
 
         if let resolvedRoleplay,
@@ -398,6 +400,9 @@ extension ChatService {
             appendTailContextMessage(timeMessage, to: &messagesToSend, apiFormat: apiFormat)
         }
 
+        if let resolvedRoleplay, resolvedRoleplay.binding.isGroupChat {
+            if let nudge = RoleplayRuntime.groupNudge(resolvedRoleplay) { messagesToSend.append(nudge) }
+        }
         messagesToSend = await RoleplayPromptTemplateRenderer.renderMessages(
             messagesToSend,
             worldbooks: boundWorldbooks,

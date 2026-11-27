@@ -66,13 +66,47 @@ extension ChatService {
             return
         }
 
-        guard let preparedRetry = prepareMessageRetry(
+        let speakers = roleplaySpeakers(sessionID: sessionID, history: Array(visibleMessages.prefix { $0.id != currentMessage.id }),
+                                       input: currentMessage.role == .user ? currentMessage.content : nil,
+                                       forced: currentMessage.role == .user ? nil : currentMessage.roleplayCharacterID)
+        let groupRound = speakers.flatMap { roleplayGroupTurns.begin($0, session: sessionID) }
+        if speakers != nil, groupRound == nil { return }
+        defer { if let groupRound { roleplayGroupTurns.finish(sessionID, token: groupRound) } }
+        guard var preparedRetry = prepareMessageRetry(
             targetMessage: currentMessage,
             in: messages,
             prefill: prefill
         ) else {
             logger.warning("无法为目标消息建立轮次级重试计划。")
             return
+        }
+        if let groupRound, let id = roleplayGroupTurns.next(groupRound, session: sessionID),
+           let card = roleplayStore.character(id: id) {
+            preparedRetry.loadingMessage.roleplayCharacterID = id
+            preparedRetry.loadingMessage.roleplayCharacterNameSnapshot = card.name
+            let placeholder = preparedRetry.loadingMessage
+            if let i = preparedRetry.storedMessages.firstIndex(where: { $0.id == placeholder.id }) {
+                preparedRetry.storedMessages[i] = placeholder
+                // 单角色重说时保留同一轮随后其他角色的回复；请求历史仍截止到占位。
+                if currentMessage.role == .assistant, preparedRetry.createsNewVersion,
+                   let turn = ChatConversationTurnSupport.turn(containingMessageID: currentMessage.id, in: visibleMessages),
+                   let target = visibleMessages.firstIndex(where: { $0.id == currentMessage.id }) {
+                    let suffix = visibleMessages[(target + 1)..<turn.range.upperBound].drop { $0.role == .tool }
+                    let copies = suffix.map { original in
+                        var copy = original
+                        copy.id = UUID()
+                        copy.conversationEventID = nil
+                        preparedRetry.copiedMessageIDs[original.id] = copy.id
+                        applyResponseAttemptMetadata(responseAttemptMetadata(from: placeholder), to: &copy)
+                        return copy
+                    }
+                    preparedRetry.storedMessages.insert(contentsOf: copies, at: i + 1)
+                }
+            }
+            if let i = preparedRetry.requestMessages.firstIndex(where: { $0.id == placeholder.id }) { preparedRetry.requestMessages[i] = placeholder }
+        }
+        if groupRound != nil {
+            roleplayStore.copyMessageVariables(preparedRetry.copiedMessageIDs, sessionID: sessionID)
         }
         registerRetryAchievementAttempt(
             sessionID: currentSession.id,
@@ -129,12 +163,22 @@ extension ChatService {
             currentImageAttachments: imageAttachments,
             currentFileAttachments: fileAttachments,
             pendingToolCallMessageID: preparedRetry.pendingToolCallMessageID,
-            assistantPrefill: prefill ? preparedRetry.loadingMessage : nil
+            assistantPrefill: prefill ? preparedRetry.loadingMessage : nil,
+            groupRound: groupRound
         )
+        if let groupRound {
+            let configuration = ConversationRunRequestConfiguration(modelIdentifier: runnableModel?.id, temperature: aiTemperature,
+                topP: aiTopP, systemPrompt: systemPrompt, maxChatHistory: maxChatHistory, enableStreaming: enableStreaming,
+                enhancedPrompt: enhancedPrompt, enableMemory: enableMemory, enableMemoryWrite: enableMemoryWrite,
+                enableMemoryActiveRetrieval: enableMemoryActiveRetrieval, includeSystemTime: includeSystemTime,
+                systemTimeInjectionPosition: systemTimeInjectionPosition, enablePeriodicTimeLandmark: enablePeriodicTimeLandmark,
+                periodicTimeLandmarkIntervalMinutes: periodicTimeLandmarkIntervalMinutes, enableResponseSpeedMetrics: enableResponseSpeedMetrics)
+            await generateRemainingGroupSpeakers(session: currentSession, token: groupRound, configuration: configuration, after: preparedRetry.loadingMessage)
+        }
     }
 
     /// 在重试场景下复用现有消息列表发起请求，避免移除尾部对话
-    private func startRequestWithPresetMessages(
+    func startRequestWithPresetMessages(
         messages: [ChatMessage],
         loadingMessageID: UUID,
         currentSession: ChatSession,
@@ -158,7 +202,8 @@ extension ChatService {
         currentImageAttachments: [ImageAttachment],
         currentFileAttachments: [FileAttachment],
         pendingToolCallMessageID: UUID? = nil,
-        assistantPrefill: ChatMessage? = nil
+        assistantPrefill: ChatMessage? = nil,
+        groupRound: UUID? = nil
     ) async {
         emitSessionRequestStatus(.started, sessionID: currentSession.id)
 
@@ -214,7 +259,7 @@ extension ChatService {
         let parentRuntimeRunID = runtimeRun.parentRunID
 
         let requestToken = UUID()
-        setRequestContext(
+        guard installRequestContext(
             RequestExecutionContext(
                 token: requestToken,
                 task: nil,
@@ -223,11 +268,16 @@ extension ChatService {
                 conversationRunID: runtimeRunID,
                 rootConversationRunID: rootRuntimeRunID
             ),
-            for: currentSession.id
-        )
+            for: currentSession.id, groupRound: groupRound
+        ) else {
+            _ = Persistence.updateConversationRunStatus(id: runtimeRunID, status: .cancelled)
+            await removeMessage(withID: loadingMessageID, in: currentSession.id)
+            return
+        }
 
         let requestTask = Task<Void, Error> { [weak self] in
             guard let self else { return }
+            try Task.checkCancellation()
             var localAgentContext: AgentRuntimeContext?
             if includeLocalLinuxCapability {
                 do {
@@ -272,6 +322,7 @@ extension ChatService {
                 agentCapabilities: agentCapabilities,
                 selectedAgentMCPServerIDs: Set(selectedMCPServerIDs)
             )
+            try Task.checkCancellation()
             let resumedRequest: ResumedToolCallRequest
             if let pendingToolCallMessageID {
                 resumedRequest = await self.resumePendingToolCalls(
@@ -281,6 +332,8 @@ extension ChatService {
                     agentRunID: runtimeRunID
                 )
                 guard resumedRequest.shouldContinueRequest else {
+                    self.roleplayGroupTurns.setAuto(currentSession.id, operation: nil)
+                    self.roleplayGroupTurns.finish(currentSession.id)
                     await self.finishSessionRequestAndCleanupFileHistory(sessionID: currentSession.id)
                     return
                 }

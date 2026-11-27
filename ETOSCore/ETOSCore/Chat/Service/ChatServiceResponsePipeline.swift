@@ -845,6 +845,7 @@ extension ChatService {
         await ensureToolCallsVisible(toolCalls, in: toolCallMessageID, sessionID: currentSessionID)
         let activeAttemptMetadata = responseAttemptMetadata(for: toolCallMessageID, in: currentSessionID)
             ?? responseAttemptMetadata(from: responseMessage)
+        let speaker = messagesSnapshot(for: currentSessionID).first { $0.id == toolCallMessageID }
         let activeAgentRunID = conversationRunIDs(for: currentSessionID)?.runID
 
         let toolDefs = availableTools ?? []
@@ -889,6 +890,8 @@ extension ChatService {
                     break
                 }
                 var outcomeMessage = outcome.message
+                outcomeMessage.roleplayCharacterID = speaker?.roleplayCharacterID
+                outcomeMessage.roleplayCharacterNameSnapshot = speaker?.roleplayCharacterNameSnapshot
                 applyResponseAttemptMetadata(activeAttemptMetadata, to: &outcomeMessage)
                 blockingResultMessages.append(outcomeMessage)
                 if outcome.shouldAwaitUserSupplement {
@@ -899,6 +902,8 @@ extension ChatService {
         }
 
         if shouldPauseForConversation {
+            roleplayGroupTurns.setAuto(currentSessionID, operation: nil)
+            roleplayGroupTurns.finish(currentSessionID)
             if !blockingResultMessages.isEmpty {
                 _ = try? await insertConversationResponseAttemptMessagesAtomically(
                     blockingResultMessages,
@@ -911,6 +916,8 @@ extension ChatService {
         }
 
         if shouldAwaitUserSupplement {
+            roleplayGroupTurns.setAuto(currentSessionID, operation: nil)
+            roleplayGroupTurns.finish(currentSessionID)
             _ = try? await insertConversationResponseAttemptMessagesAtomically(
                 blockingResultMessages,
                 afterAttemptOf: toolCallMessageID,
@@ -945,6 +952,8 @@ extension ChatService {
                             )
                         }
                         var outcomeMessage = outcome.message
+                        outcomeMessage.roleplayCharacterID = speaker?.roleplayCharacterID
+                        outcomeMessage.roleplayCharacterNameSnapshot = speaker?.roleplayCharacterNameSnapshot
                         self.applyResponseAttemptMetadata(activeAttemptMetadata, to: &outcomeMessage)
                         _ = try? await self.insertConversationResponseAttemptMessagesAtomically(
                             [outcomeMessage],
@@ -974,6 +983,8 @@ extension ChatService {
                         )
                     }
                     var outcomeMessage = outcome.message
+                    outcomeMessage.roleplayCharacterID = speaker?.roleplayCharacterID
+                    outcomeMessage.roleplayCharacterNameSnapshot = speaker?.roleplayCharacterNameSnapshot
                     applyResponseAttemptMetadata(activeAttemptMetadata, to: &outcomeMessage)
                     nonBlockingResultsForFollowUp.append(outcomeMessage)
                     if outcome.shouldAwaitUserSupplement {
@@ -985,6 +996,8 @@ extension ChatService {
         }
 
         if shouldAwaitUserSupplement {
+            roleplayGroupTurns.setAuto(currentSessionID, operation: nil)
+            roleplayGroupTurns.finish(currentSessionID)
             _ = try? await insertConversationResponseAttemptMessagesAtomically(
                 blockingResultMessages + nonBlockingResultsForFollowUp,
                 afterAttemptOf: toolCallMessageID,
@@ -1000,7 +1013,8 @@ extension ChatService {
             var followUpLoadingMessage = ChatMessage(
                 role: .assistant,
                 content: "",
-                requestedAt: Date()
+                requestedAt: Date(), roleplayCharacterID: speaker?.roleplayCharacterID,
+                roleplayCharacterNameSnapshot: speaker?.roleplayCharacterNameSnapshot
             )
             applyResponseAttemptMetadata(activeAttemptMetadata, to: &followUpLoadingMessage)
             let updatedMessages: [ChatMessage]

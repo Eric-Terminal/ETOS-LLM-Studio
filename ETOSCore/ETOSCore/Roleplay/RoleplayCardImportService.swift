@@ -109,6 +109,8 @@ public struct RoleplayCardImportService {
             packagedAssets: packagedAssets
         )
 
+        let depth = extensions["depth_prompt"] as? [String: Any] ?? [:]
+        let talkativeness = cardData["talkativeness"] ?? extensions["talkativeness"]
         var character = RoleplayCharacter(
             name: name,
             description: string(cardData["description"]) ?? "",
@@ -116,6 +118,10 @@ public struct RoleplayCardImportService {
             scenario: string(cardData["scenario"]) ?? "",
             firstMessage: string(cardData["first_mes"] ?? cardData["firstMessage"]) ?? "",
             alternateGreetings: strings(cardData["alternate_greetings"] ?? cardData["alternateGreetings"]),
+            talkativeness: (talkativeness as? NSNumber)?.doubleValue ?? Double(talkativeness as? String ?? "") ?? 0.5,
+            groupOnlyGreetings: strings(cardData["group_only_greetings"] ?? cardData["groupOnlyGreetings"]),
+            depthPrompt: .init(prompt: string(depth["prompt"]) ?? "", depth: integer(depth["depth"]) ?? 4,
+                               role: RoleplayDepthPromptRole(rawValue: string(depth["role"]) ?? "") ?? .system),
             messageExamples: string(cardData["mes_example"] ?? cardData["messageExamples"]) ?? "",
             creatorNotes: string(cardData["creator_notes"] ?? cardData["creatorNotes"]) ?? "",
             systemPrompt: string(cardData["system_prompt"] ?? cardData["systemPrompt"]) ?? "",

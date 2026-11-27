@@ -244,6 +244,8 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
     public var sourceMessageID: UUID?
     /// 触发当前消息落库的持久邮箱事件。
     public var conversationEventID: UUID?
+    public var roleplayCharacterID: UUID?
+    public var roleplayCharacterNameSnapshot: String?
 
     public init(
         id: UUID = UUID(),
@@ -273,7 +275,9 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         authorKind: ConversationMessageAuthorKind? = nil,
         sourceSessionID: UUID? = nil,
         sourceMessageID: UUID? = nil,
-        conversationEventID: UUID? = nil
+        conversationEventID: UUID? = nil,
+        roleplayCharacterID: UUID? = nil,
+        roleplayCharacterNameSnapshot: String? = nil
     ) {
         self.id = id
         self.role = role
@@ -304,6 +308,8 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         self.sourceSessionID = sourceSessionID
         self.sourceMessageID = sourceMessageID
         self.conversationEventID = conversationEventID
+        self.roleplayCharacterID = roleplayCharacterID
+        self.roleplayCharacterNameSnapshot = roleplayCharacterNameSnapshot
     }
 
     // MARK: - 版本管理方法
@@ -364,12 +370,15 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         case audioFileName, imageFileNames, modelExcludedImageFileNames, fileFileNames, videoAnalysisResults, fullErrorContent, sentSystemPromptSnapshot, responseMetrics
         case responseGroupID, responseAttemptID, responseAttemptIndex, selectedResponseAttemptID
         case authorKind, sourceSessionID, sourceMessageID, conversationEventID
+        case roleplayCharacterID, roleplayCharacterNameSnapshot
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(UUID.self, forKey: .id)
         self.role = try container.decode(MessageRole.self, forKey: .role)
+        roleplayCharacterID = try container.decodeIfPresent(UUID.self, forKey: .roleplayCharacterID)
+        roleplayCharacterNameSnapshot = try container.decodeIfPresent(String.self, forKey: .roleplayCharacterNameSnapshot)
         self.requestedAt = try container.decodeIfPresent(Date.self, forKey: .requestedAt)
 
         // 读取 content 字段：可能是字符串（旧版）或数组（新版）
@@ -451,6 +460,8 @@ public struct ChatMessage: Identifiable, Codable, Hashable, Sendable {
         try container.encodeIfPresent(responseAttemptIndex, forKey: .responseAttemptIndex)
         try container.encodeIfPresent(selectedResponseAttemptID, forKey: .selectedResponseAttemptID)
         try container.encode(authorKind, forKey: .authorKind)
+        try container.encodeIfPresent(roleplayCharacterID, forKey: .roleplayCharacterID)
+        try container.encodeIfPresent(roleplayCharacterNameSnapshot, forKey: .roleplayCharacterNameSnapshot)
         try container.encodeIfPresent(sourceSessionID, forKey: .sourceSessionID)
         try container.encodeIfPresent(sourceMessageID, forKey: .sourceMessageID)
         try container.encodeIfPresent(conversationEventID, forKey: .conversationEventID)

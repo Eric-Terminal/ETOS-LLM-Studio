@@ -294,6 +294,7 @@ public enum StorageUtility {
         let characters = RoleplayStore.shared.loadCharacters()
         let roleplayAvatarFileNames = Set(
             characters.compactMap(\.avatarFileName) +
+            RoleplayStore.shared.loadGroups().compactMap(\.avatarFileName) +
             characters.flatMap { $0.assets ?? [] }.compactMap(\.localFileName) +
             RoleplayStore.shared.loadPersonas().compactMap(\.avatarFileName)
         )

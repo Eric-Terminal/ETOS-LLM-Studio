@@ -212,6 +212,11 @@ public struct RoleplayCharacter: Codable, Identifiable, Hashable, Sendable {
     public var scenario: String
     public var firstMessage: String
     public var alternateGreetings: [String]
+    public var talkativeness: Double {
+        didSet { talkativeness = talkativeness.isFinite ? min(1, max(0, talkativeness)) : 0.5 }
+    }
+    public var groupOnlyGreetings: [String]
+    public var depthPrompt: RoleplayDepthPrompt
     public var messageExamples: String
     public var creatorNotes: String
     public var systemPrompt: String
@@ -242,6 +247,9 @@ public struct RoleplayCharacter: Codable, Identifiable, Hashable, Sendable {
         scenario: String = "",
         firstMessage: String = "",
         alternateGreetings: [String] = [],
+        talkativeness: Double = 0.5,
+        groupOnlyGreetings: [String] = [],
+        depthPrompt: RoleplayDepthPrompt = .init(),
         messageExamples: String = "",
         creatorNotes: String = "",
         systemPrompt: String = "",
@@ -271,6 +279,9 @@ public struct RoleplayCharacter: Codable, Identifiable, Hashable, Sendable {
         self.scenario = scenario
         self.firstMessage = firstMessage
         self.alternateGreetings = alternateGreetings
+        self.talkativeness = talkativeness.isFinite ? min(1, max(0, talkativeness)) : 0.5
+        self.groupOnlyGreetings = groupOnlyGreetings
+        self.depthPrompt = depthPrompt
         self.messageExamples = messageExamples
         self.creatorNotes = creatorNotes
         self.systemPrompt = systemPrompt
@@ -335,6 +346,10 @@ public struct SessionRoleplayBinding: Codable, Identifiable, Hashable, Sendable 
     public var htmlRenderingEnabled: Bool
     public var helperScriptsEnabled: Bool
     public var seededGreetingMessageID: UUID?
+    public var groupID: UUID?
+    public var groupSettings: RoleplayGroupSettings
+    public var seededGreetingMessageIDs: [UUID]
+    public var isGroupChat: Bool { groupID != nil || characterIDs.count >= 2 }
     public var updatedAt: Date
 
     public init(
@@ -346,6 +361,9 @@ public struct SessionRoleplayBinding: Codable, Identifiable, Hashable, Sendable 
         htmlRenderingEnabled: Bool = true,
         helperScriptsEnabled: Bool = true,
         seededGreetingMessageID: UUID? = nil,
+        groupID: UUID? = nil,
+        groupSettings: RoleplayGroupSettings = .init(),
+        seededGreetingMessageIDs: [UUID] = [],
         updatedAt: Date = Date()
     ) {
         self.sessionID = sessionID
@@ -356,13 +374,90 @@ public struct SessionRoleplayBinding: Codable, Identifiable, Hashable, Sendable 
         self.htmlRenderingEnabled = htmlRenderingEnabled
         self.helperScriptsEnabled = helperScriptsEnabled
         self.seededGreetingMessageID = seededGreetingMessageID
+        self.groupID = groupID
+        self.groupSettings = groupSettings
+        self.seededGreetingMessageIDs = seededGreetingMessageIDs
         self.updatedAt = updatedAt
     }
 }
 
 struct RoleplayLibrarySnapshot: Codable, Sendable {
+    var groups: [RoleplayGroup] = []
     var characters: [RoleplayCharacter] = []
     var personas: [PersonaProfile] = []
     var bindings: [SessionRoleplayBinding] = []
     var preferredPersonaID: UUID? = nil
+}
+
+// 新字段使用本地默认值，旧字段保留原有解码约束，损坏的资料不会被空值覆盖。
+extension RoleplayCharacter {
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: values.decode(UUID.self, forKey: .id),
+            name: values.decode(String.self, forKey: .name),
+            avatarFileName: values.decodeIfPresent(String.self, forKey: .avatarFileName),
+            description: values.decode(String.self, forKey: .description),
+            personality: values.decode(String.self, forKey: .personality),
+            scenario: values.decode(String.self, forKey: .scenario),
+            firstMessage: values.decode(String.self, forKey: .firstMessage),
+            alternateGreetings: values.decode([String].self, forKey: .alternateGreetings),
+            talkativeness: values.decodeIfPresent(Double.self, forKey: .talkativeness) ?? 0.5,
+            groupOnlyGreetings: values.decodeIfPresent([String].self, forKey: .groupOnlyGreetings) ?? [],
+            depthPrompt: values.decodeIfPresent(RoleplayDepthPrompt.self, forKey: .depthPrompt) ?? .init(),
+            messageExamples: values.decode(String.self, forKey: .messageExamples),
+            creatorNotes: values.decode(String.self, forKey: .creatorNotes),
+            systemPrompt: values.decode(String.self, forKey: .systemPrompt),
+            postHistoryInstructions: values.decode(String.self, forKey: .postHistoryInstructions),
+            tags: values.decode([String].self, forKey: .tags),
+            creator: values.decode(String.self, forKey: .creator),
+            characterVersion: values.decode(String.self, forKey: .characterVersion),
+            sourceFileName: values.decodeIfPresent(String.self, forKey: .sourceFileName),
+            sourceSpec: values.decodeIfPresent(String.self, forKey: .sourceSpec),
+            sourceSpecVersion: values.decodeIfPresent(String.self, forKey: .sourceSpecVersion),
+            embeddedWorldbookID: values.decodeIfPresent(UUID.self, forKey: .embeddedWorldbookID),
+            regexRules: values.decode([RoleplayRegexRule].self, forKey: .regexRules),
+            helperScripts: values.decode([RoleplayHelperScript].self, forKey: .helperScripts),
+            initialVariables: values.decode([String: JSONValue].self, forKey: .initialVariables),
+            extensions: values.decode([String: JSONValue].self, forKey: .extensions),
+            rawCardData: values.decode([String: JSONValue].self, forKey: .rawCardData),
+            compatibilityReport: values.decode(RoleplayCompatibilityReport.self, forKey: .compatibilityReport),
+            createdAt: values.decode(Date.self, forKey: .createdAt),
+            updatedAt: values.decode(Date.self, forKey: .updatedAt)
+        )
+        assets = try values.decodeIfPresent([RoleplayCardAsset].self, forKey: .assets)
+    }
+}
+
+extension SessionRoleplayBinding {
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            sessionID: values.decode(UUID.self, forKey: .sessionID),
+            characterIDs: values.decode([UUID].self, forKey: .characterIDs),
+            personaID: values.decodeIfPresent(UUID.self, forKey: .personaID),
+            additionalWorldbookIDs: values.decode([UUID].self, forKey: .additionalWorldbookIDs),
+            selectedGreetingIndex: values.decode(Int.self, forKey: .selectedGreetingIndex),
+            htmlRenderingEnabled: values.decode(Bool.self, forKey: .htmlRenderingEnabled),
+            helperScriptsEnabled: values.decode(Bool.self, forKey: .helperScriptsEnabled),
+            seededGreetingMessageID: values.decodeIfPresent(UUID.self, forKey: .seededGreetingMessageID),
+            groupID: values.decodeIfPresent(UUID.self, forKey: .groupID),
+            groupSettings: values.decodeIfPresent(RoleplayGroupSettings.self, forKey: .groupSettings) ?? .init(),
+            seededGreetingMessageIDs: values.decodeIfPresent([UUID].self, forKey: .seededGreetingMessageIDs) ?? [],
+            updatedAt: values.decode(Date.self, forKey: .updatedAt)
+        )
+    }
+}
+
+extension RoleplayLibrarySnapshot {
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            groups: values.decodeIfPresent([RoleplayGroup].self, forKey: .groups) ?? [],
+            characters: values.decode([RoleplayCharacter].self, forKey: .characters),
+            personas: values.decode([PersonaProfile].self, forKey: .personas),
+            bindings: values.decode([SessionRoleplayBinding].self, forKey: .bindings),
+            preferredPersonaID: values.decodeIfPresent(UUID.self, forKey: .preferredPersonaID)
+        )
+    }
 }

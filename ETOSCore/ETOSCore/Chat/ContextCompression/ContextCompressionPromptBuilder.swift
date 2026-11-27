@@ -70,7 +70,9 @@ enum ContextCompressionPromptBuilder {
             audioFileName: message.audioFileName,
             imageFileNames: imageFileNames.isEmpty ? nil : imageFileNames,
             fileFileNames: message.fileFileNames,
-            videoAnalysisResults: message.videoAnalysisResults
+            videoAnalysisResults: message.videoAnalysisResults,
+            roleplayCharacterID: message.roleplayCharacterID,
+            roleplayCharacterNameSnapshot: message.roleplayCharacterNameSnapshot
         )
     }
 

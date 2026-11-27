@@ -14,14 +14,15 @@ struct ResolvedRoleplaySession: Sendable {
     var persona: PersonaProfile?
     var variables: RoleplayVariableSnapshot
     var macroContext: RoleplayMacroContext
+    var historySpeakers: [UUID: RoleplayCharacter] = [:]
 
     var regexRules: [RoleplayRegexRule] {
-        characters.flatMap(\.regexRules)
+        macroContext.character?.regexRules ?? []
     }
 
     var worldbookIDs: [UUID] {
         var seen = Set<UUID>()
-        return (characters.compactMap(\.embeddedWorldbookID) + binding.additionalWorldbookIDs)
+        return (promptCharacters.compactMap(\.embeddedWorldbookID) + binding.additionalWorldbookIDs)
             .filter { seen.insert($0).inserted }
     }
 }
@@ -33,10 +34,14 @@ enum RoleplayRuntime {
         sessionID: UUID,
         messages: [ChatMessage],
         store: RoleplayStore,
-        migrateLegacyValues: Bool = true
+        migrateLegacyValues: Bool = true,
+        activeCharacterID: UUID? = nil
     ) -> ResolvedRoleplaySession? {
         guard let binding = store.binding(sessionID: sessionID), !binding.characterIDs.isEmpty else { return nil }
-        let characters = binding.characterIDs.compactMap(store.character(id:))
+        let relevant = Set(messages.compactMap(\.roleplayCharacterID)).union(binding.characterIDs).union(activeCharacterID.map { [$0] } ?? [])
+        let cards = Dictionary(store.loadCharacters().filter { relevant.contains($0.id) }.map { ($0.id, $0) },
+                               uniquingKeysWith: { first, _ in first })
+        let characters = binding.characterIDs.compactMap { cards[$0] }
         guard !characters.isEmpty else { return nil }
         let variables = store.variableSnapshot(sessionID: sessionID, migrateLegacyValues: migrateLegacyValues)
         let messageContext = latestVariableMessage(in: messages, variables: variables)
@@ -44,8 +49,10 @@ enum RoleplayRuntime {
         let lastUserMessage = messages.last(where: { $0.role == .user })?.content ?? ""
         let lastCharacterMessage = messages.last(where: { $0.role == .assistant })?.content ?? ""
         let persona = binding.personaID.flatMap(store.persona(id:))
-        let macroContext = RoleplayMacroContext(
-            character: characters.first,
+        // 已删除或移出群组的历史发言人不能继承另一张卡的正则、头像和脚本。
+        let active = activeCharacterID.map { cards[$0] } ?? characters.first
+        var macroContext = RoleplayMacroContext(
+            character: active,
             persona: persona,
             variables: variables,
             messageID: messageContext?.id,
@@ -54,19 +61,24 @@ enum RoleplayRuntime {
             lastUserMessage: lastUserMessage,
             lastCharacterMessage: lastCharacterMessage,
             userAvatarPath: persona?.avatarFileName ?? "",
-            characterAvatarPath: characters.first?.avatarFileName ?? "",
+            characterAvatarPath: active?.avatarFileName ?? "",
             currentSwipeID: messageContext.map { $0.getCurrentVersionIndex() },
             lastSwipeID: messageContext.map { max(0, $0.getAllVersions().count - 1) },
             messageCount: messages.count,
             chatSeed: sessionID.uuidString,
             customValues: variables.customMacros
         )
+        if binding.isGroupChat {
+            macroContext.groupMembers = characters
+            macroContext.mutedIDs = Set(binding.groupSettings.disabledCharacterIDs)
+        }
         return ResolvedRoleplaySession(
             binding: binding,
             characters: characters,
             persona: persona,
             variables: variables,
-            macroContext: macroContext
+            macroContext: macroContext,
+            historySpeakers: cards
         )
     }
 
@@ -75,6 +87,10 @@ enum RoleplayRuntime {
         if let persona = resolved.persona {
             let description = RoleplayMacroResolver.resolve(persona.description, context: resolved.macroContext)
             sections.append("<roleplay_persona name=\"\(xmlEscaped(persona.name))\">\n\(description)\n</roleplay_persona>")
+        }
+        if resolved.binding.isGroupChat {
+            sections.append(groupCardPrompt(resolved))
+            return sections.joined(separator: "\n\n")
         }
         for character in resolved.characters {
             let fields: [(String, String)] = [
@@ -96,7 +112,7 @@ enum RoleplayRuntime {
     }
 
     static func postHistoryPrompt(_ resolved: ResolvedRoleplaySession) -> String? {
-        let content = resolved.characters
+        let content = [resolved.macroContext.character].compactMap { $0 }
             .map(\.postHistoryInstructions)
             .map { RoleplayMacroResolver.resolve($0, context: resolved.macroContext) }
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -118,7 +134,9 @@ enum RoleplayRuntime {
         resolved: inout ResolvedRoleplaySession
     ) -> [ChatMessage] {
         var macroContext = resolved.macroContext
-        let regexRules = resolved.regexRules
+        let speakers = resolved.historySpeakers.isEmpty
+            ? Dictionary(resolved.characters.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) : resolved.historySpeakers
+        let active = macroContext.character
         let transformedMessages = messages.enumerated().map { index, message in
             let placement: RoleplayRegexPlacement?
             switch message.role {
@@ -127,6 +145,10 @@ enum RoleplayRuntime {
             case .system, .tool, .error: placement = nil
             }
             var transformed = message
+            let unassigned = resolved.binding.isGroupChat && message.role == .assistant
+            let character = message.roleplayCharacterID.map { speakers[$0] } ?? (unassigned ? nil : active)
+            macroContext.character = character
+            macroContext.characterAvatarPath = character?.avatarFileName ?? ""
             var content = RoleplayMacroResolver.resolve(message.content, context: &macroContext)
             if let placement {
                 let depth = max(0, messages.count - index - 1)
@@ -138,14 +160,28 @@ enum RoleplayRuntime {
                 )
                 content = RoleplayRegexTransformer.apply(
                     content,
-                    rules: regexRules,
+                    rules: character?.regexRules ?? [],
                     context: &regexContext
                 )
                 macroContext = regexContext.macroContext
             }
+            if resolved.binding.isGroupChat, resolved.binding.groupSettings.namesBehavior != .none {
+                let name: String?
+                switch message.role {
+                case .assistant:
+                    name = message.roleplayCharacterID.flatMap { speakers[$0]?.name }
+                        ?? message.roleplayCharacterNameSnapshot ?? "Assistant"
+                case .user where resolved.binding.groupSettings.namesBehavior == .content:
+                    name = resolved.persona?.name ?? "User"
+                default: name = nil
+                }
+                if let name, !name.isEmpty { content = "\(name): \(content)" }
+            }
             transformed.content = content
             return transformed
         }
+        macroContext.character = active
+        macroContext.characterAvatarPath = active?.avatarFileName ?? ""
         resolved.variables = macroContext.variables
         resolved.macroContext = macroContext
         return transformedMessages
@@ -237,6 +273,7 @@ enum RoleplayRuntime {
         versionIndex: Int,
         sessionID: UUID,
         previousMessages: [ChatMessage],
+        activeCharacterID: UUID? = nil,
         store: RoleplayStore
     ) -> RoleplayMVUResult? {
         guard store.binding(sessionID: sessionID)?.characterIDs.isEmpty == false else { return nil }
@@ -290,7 +327,7 @@ enum RoleplayRuntime {
             )
         }
         let commandSource: String
-        if var resolved = resolve(sessionID: sessionID, messages: previousMessages, store: store) {
+        if var resolved = resolve(sessionID: sessionID, messages: previousMessages, store: store, activeCharacterID: activeCharacterID) {
             resolved.macroContext.variables = snapshot
             var regexContext = RoleplayRegexContext(
                 placement: .aiOutput,

@@ -13,12 +13,14 @@ extension ChatService {
         config: JSONValue,
         raw: Bool,
         sessionID: UUID,
-        store: RoleplayStore = .shared
+        store: RoleplayStore = .shared,
+        sourceMessageID: UUID? = nil
     ) async throws -> String {
         try Task.checkCancellation()
         let dictionary = config.roleplayDictionary ?? [:]
         let allMessages = messagesSnapshot(for: sessionID)
-        guard var resolved = RoleplayRuntime.resolve(sessionID: sessionID, messages: allMessages, store: store) else {
+        let speaker = sourceMessageID.flatMap { id in allMessages.first { $0.id == id }?.roleplayCharacterID }
+        guard var resolved = RoleplayRuntime.resolve(sessionID: sessionID, messages: allMessages, store: store, activeCharacterID: speaker) else {
             let fallback = dictionary["user_input"]?.roleplayString ?? ""
             return try await generateDetachedChatCompletion(
                 userPrompt: fallback,
@@ -54,12 +56,15 @@ extension ChatService {
             raw: raw,
             systemPrompts: builtins.system,
             chatHistory: builtins.chatHistory,
-            fallbackSystemPrompt: resolved.characters
+            fallbackSystemPrompt: [resolved.macroContext.character].compactMap { $0 }
                 .map(\.systemPrompt)
                 .map { RoleplayMacroResolver.resolve($0, context: resolved.macroContext) }
                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
                 .joined(separator: "\n\n")
         )
+        if resolved.binding.isGroupChat, !raw {
+            if let nudge = RoleplayRuntime.groupNudge(resolved) { requestMessages.append(nudge) }
+        }
         let scriptIDs = resolved.binding.helperScriptsEnabled
             ? resolved.characters.flatMap { $0.helperScripts.filter(\.enabled).map(\.id) }
             : []
@@ -73,9 +78,11 @@ extension ChatService {
                 )
             }
         }
+        var templateSession = resolved
+        templateSession.macroContext = templateMacroContext
         let templateWorldbooks = RoleplayRuntime.resolvedWorldbooks(
             loadWorldbooks().filter { resolved.worldbookIDs.contains($0.id) },
-            macroContext: templateMacroContext
+            session: templateSession
         )
         requestMessages = await RoleplayPromptTemplateRenderer.renderMessages(
             requestMessages,
@@ -111,10 +118,14 @@ extension ChatService {
         sessionID: UUID,
         macroContext: inout RoleplayMacroContext
     ) async -> (system: [String: String], chatHistory: [ChatMessage]) {
-        let character = resolved.characters.first
+        let character = resolved.macroContext.character
+        let description = resolved.cardField(\.description, name: "Description")
+        let personality = resolved.cardField(\.personality, name: "Personality")
+        let scenario = resolved.cardField(\.scenario, name: "Scenario", override: resolved.binding.groupSettings.scenarioOverride)
+        let examples = resolved.cardField(\.messageExamples, name: "Example Messages", override: resolved.binding.groupSettings.messageExamplesOverride)
         var books = RoleplayRuntime.resolvedWorldbooks(
             loadWorldbooks().filter { resolved.worldbookIDs.contains($0.id) },
-            macroContext: macroContext
+            session: resolved
         )
         books = await RoleplayPromptTemplateRenderer.preprocessWorldbooks(
             books,
@@ -127,11 +138,11 @@ extension ChatService {
             worldbooks: books,
             messages: history,
             personaDescription: resolved.persona?.description,
-            characterDescription: resolved.characters.first?.description,
-            characterPersonality: resolved.characters.first?.personality,
-            characterDepthPrompt: resolved.characters.first?.postHistoryInstructions,
-            scenario: resolved.characters.first?.scenario,
-            creatorNotes: resolved.characters.first?.creatorNotes
+            characterDescription: description,
+            characterPersonality: personality,
+            characterDepthPrompt: character?.depthPrompt.prompt,
+            scenario: scenario,
+            creatorNotes: character?.creatorNotes
         ))
         evaluated = await RoleplayPromptTemplateRenderer.renderWorldbookEvaluation(
             evaluated,
@@ -159,15 +170,15 @@ extension ChatService {
         }
         let dialogueExamples = [
             evaluated.emTop.map(\.content).joined(separator: "\n"),
-            character?.messageExamples ?? "",
+            examples,
             evaluated.emBottom.map(\.content).joined(separator: "\n")
         ].map(resolvedText).filter { !$0.isEmpty }.joined(separator: "\n")
         let system: [String: String] = [
             "world_info_before": overridden("world_info_before", fallback: evaluated.before.map(\.content).joined(separator: "\n")),
             "persona_description": overridden("persona_description", fallback: resolved.persona?.description ?? ""),
-            "char_description": overridden("char_description", fallback: character?.description ?? ""),
-            "char_personality": overridden("char_personality", fallback: character?.personality ?? ""),
-            "scenario": overridden("scenario", fallback: character?.scenario ?? ""),
+            "char_description": overridden("char_description", fallback: description),
+            "char_personality": overridden("char_personality", fallback: personality),
+            "scenario": overridden("scenario", fallback: scenario),
             "world_info_after": overridden("world_info_after", fallback: evaluated.after.map(\.content).joined(separator: "\n")),
             "dialogue_examples": overridden("dialogue_examples", fallback: dialogueExamples)
         ]
@@ -191,7 +202,10 @@ extension ChatService {
         if !authorNoteBlock.isEmpty {
             generationHistory.append(ChatMessage(role: .system, content: authorNoteBlock))
         }
-        return (system, generationHistory)
+        let prepared = RoleplayRuntime.insertingCardPrompts(in: generationHistory, session: resolved) {
+            findSafeInsertIndex($0, in: generationHistory)
+        }
+        return (system, prepared)
     }
 
 }

@@ -91,6 +91,8 @@ struct PersistedMessageRecord: Equatable {
     let sourceSessionID: String?
     let sourceMessageID: String?
     let conversationEventID: String?
+    let roleplayCharacterID: String?
+    let roleplayCharacterNameSnapshot: String?
     let position: Int
     let createdAt: Double
 }

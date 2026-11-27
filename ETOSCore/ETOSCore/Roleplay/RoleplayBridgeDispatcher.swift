@@ -173,7 +173,7 @@ public enum RoleplayBridgeDispatcher {
                   let config = payload["config"].flatMap(JSONValue.init(anyJSONValue:)) else { return }
             let raw = (payload["raw"] as? Bool) ?? false
             do {
-                let result = try await service.generateRoleplayCompletion(config: config, raw: raw, sessionID: sessionID, store: store)
+                let result = try await service.generateRoleplayCompletion(config: config, raw: raw, sessionID: sessionID, store: store, sourceMessageID: messageID)
                 guard !Task.isCancelled else { return }
                 postGenerationResult(result, error: nil, requestID: requestID, sessionID: sessionID)
             } catch {

@@ -50,11 +50,13 @@ extension ChatService {
         case .system, .tool, .error: return updated
         }
         guard let sessionID,
-              let resolved = RoleplayRuntime.resolve(
+              var resolved = RoleplayRuntime.resolve(
                 sessionID: sessionID,
                 messages: messages,
-                store: roleplayStore
+                store: roleplayStore,
+                activeCharacterID: message.roleplayCharacterID
               ) else { return updated }
+        resolved.macroContext = resolved.context(for: resolved.speaker(for: message))
         let index = messages.firstIndex(where: { $0.id == message.id })
         let depth = index.map { max(0, messages.count - $0 - 1) }
         updated.content = RoleplayRuntime.visualContent(

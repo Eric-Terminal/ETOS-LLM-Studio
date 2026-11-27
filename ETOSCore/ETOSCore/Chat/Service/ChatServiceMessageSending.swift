@@ -68,6 +68,12 @@ extension ChatService {
             activatedConversationModels.first(where: { $0.id == identifier })
         } ?? selectedModelSubject.value
         let preparationSessionID = currentSession.id
+        if messageAuthorKind == .user {
+            roleplayGroupTurns.setAuto(preparationSessionID, operation: nil)
+            if roleplayGroupTurns.states.value[preparationSessionID]?.isGenerating == true {
+                await cancelRequest(for: preparationSessionID)
+            }
+        }
         let preparedMode = await Task.detached(priority: .userInitiated) { () -> LocalAgentMode? in
             if let requestedLocalAgentMode {
                 // 明确选择仍为本次发送的权威值；未指定时在后台读取持久化模式。
@@ -296,12 +302,18 @@ extension ChatService {
             return
         }
 
+        let speakers = roleplaySpeakers(sessionID: currentSession.id, history: messagesSnapshot(for: currentSession.id), input: content)
+        let round = speakers.flatMap { roleplayGroupTurns.begin($0, session: currentSession.id) }
+        if let speakers, !speakers.isEmpty, round == nil { return }
+        defer { if let round { roleplayGroupTurns.finish(currentSession.id, token: round) } }
+        let firstSpeaker = round.flatMap { roleplayGroupTurns.next($0, session: currentSession.id) }.flatMap(roleplayStore.character(id:))
+        let savesInputOnly = speakers?.isEmpty == true
         let responseAttempt = ResponseAttemptMetadata(
             groupID: userMessages[userMessages.index(before: userMessages.endIndex)].id,
             attemptID: UUID(),
             attemptIndex: 0
         )
-        if let anchorUserIndex = userMessages.indices.last {
+        if !savesInputOnly, let anchorUserIndex = userMessages.indices.last {
             userMessages[anchorUserIndex].selectedResponseAttemptID = responseAttempt.attemptID
             if primaryUserMessage?.id == userMessages[anchorUserIndex].id {
                 primaryUserMessage = userMessages[anchorUserIndex]
@@ -315,19 +327,21 @@ extension ChatService {
             responseGroupID: responseAttempt.groupID,
             responseAttemptID: responseAttempt.attemptID,
             responseAttemptIndex: responseAttempt.attemptIndex,
-            selectedResponseAttemptID: responseAttempt.attemptID
+            selectedResponseAttemptID: responseAttempt.attemptID,
+            roleplayCharacterID: firstSpeaker?.id,
+            roleplayCharacterNameSnapshot: firstSpeaker?.name
         ) // 内容为空的助手消息作为加载占位符
         var wasTemporarySession = false
 
         do {
             if existingInputMessageID == nil {
-                let submissionMessages = userMessages + [loadingMessage]
+                let submissionMessages = savesInputOnly ? userMessages : userMessages + [loadingMessage]
                 let submissionSessionID = currentSession.id
                 // 先整组提交，再由下方的数据库快照一次发布；不让附件逐条推动显示窗口。
                 _ = try await Task.detached(priority: .userInitiated) {
                     try Persistence.appendConversationMessages(submissionMessages, to: submissionSessionID)
                 }.value
-            } else {
+            } else if !savesInputOnly {
                 _ = try await appendConversationMessage(loadingMessage, to: currentSession.id)
             }
         } catch {
@@ -414,6 +428,12 @@ extension ChatService {
             }
         }
 
+        if savesInputOnly {
+            await shortcutSubmission?.accepted(currentSession)
+            if let conversationRun { _ = Persistence.updateConversationRunStatus(id: conversationRun.id, status: .completed) }
+            emitSessionRequestStatus(.finished, sessionID: currentSession.id)
+            return
+        }
         emitSessionRequestStatus(.started, sessionID: currentSession.id)
 
         let agentCapabilities = AgentToolCapabilityPolicy.resolve(
@@ -481,7 +501,7 @@ extension ChatService {
         let parentRuntimeRunID = runtimeRun.parentRunID
 
         let requestToken = UUID()
-        setRequestContext(
+        guard installRequestContext(
             RequestExecutionContext(
                 token: requestToken,
                 task: nil,
@@ -493,11 +513,16 @@ extension ChatService {
                 shortcutManagesNotifications: runtimeRun.shortcutManagesNotifications,
                 shortcutInvocation: conversationRun == nil && shortcutReadAloud == true ? ShortcutReplySpeech.invocation : nil
             ),
-            for: currentSession.id
-        )
+            for: currentSession.id, groupRound: round
+        ) else {
+            _ = Persistence.updateConversationRunStatus(id: runtimeRunID, status: .cancelled)
+            await removeMessage(withID: loadingMessage.id, in: currentSession.id)
+            return
+        }
 
         let requestTask = Task<Void, Error> { [weak self] in
             guard let self else { return }
+            try Task.checkCancellation()
             var localAgentContext: AgentRuntimeContext?
             if includeLocalLinuxCapability {
                 do {
@@ -545,6 +570,7 @@ extension ChatService {
                 agentCapabilities: agentCapabilities,
                 selectedAgentMCPServerIDs: Set(selectedMCPServerIDs)
             )
+            try Task.checkCancellation()
             await self.executeMessageRequest(
                 messages: messages,
                 loadingMessageID: loadingMessage.id,
@@ -582,6 +608,10 @@ extension ChatService {
 
         do {
             try await requestTask.value
+            if let round, roleplayGroupTurns.owns(round, session: currentSession.id) {
+                clearRequestContextIfNeeded(for: currentSession.id, token: requestToken)
+                await generateRemainingGroupSpeakers(session: currentSession, token: round, configuration: requestConfiguration, after: loadingMessage)
+            }
         } catch is CancellationError {
             logger.info("请求已被用户取消，将等待后续动作。")
         } catch {

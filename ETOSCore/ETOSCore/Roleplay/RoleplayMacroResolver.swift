@@ -10,6 +10,11 @@ import Foundation
 
 public struct RoleplayMacroContext: Sendable {
     public var character: RoleplayCharacter?
+    var groupMembers: [RoleplayCharacter]?
+    var mutedIDs: Set<UUID> = []
+    var groupNames: String {
+        groupMembers?.filter { !mutedIDs.contains($0.id) }.map(\.name).joined(separator: ", ") ?? character?.name ?? "Assistant"
+    }
     public var persona: PersonaProfile?
     public var variables: RoleplayVariableSnapshot
     public var messageID: UUID?
@@ -170,8 +175,11 @@ public enum RoleplayMacroResolver {
             "newline": "\n",
             "noop": "",
             "input": context.lastUserMessage,
-            "group": context.character?.name ?? "Assistant",
-            "charifnotgroup": context.character?.name ?? "Assistant",
+            "group": context.groupNames,
+            "group_muted": context.groupMembers?.map(\.name).joined(separator: ", ") ?? context.groupNames,
+            "not_char": ((context.groupMembers ?? []).filter { $0.id != context.character?.id }.map(\.name)
+                         + [context.persona?.name ?? "User"]).joined(separator: ", "),
+            "charifnotgroup": context.groupNames,
             "ismobile": "true"
         ]
         for (key, value) in context.customValues {
@@ -185,8 +193,8 @@ public enum RoleplayMacroResolver {
             "<USER>": context.persona?.name ?? "User",
             "<BOT>": context.character?.name ?? "Assistant",
             "<CHAR>": context.character?.name ?? "Assistant",
-            "<GROUP>": context.character?.name ?? "Assistant",
-            "<CHARIFNOTGROUP>": context.character?.name ?? "Assistant"
+            "<GROUP>": context.groupNames,
+            "<CHARIFNOTGROUP>": context.groupNames
         ]
         return values.reduce(input) { output, item in
             output.replacingOccurrences(of: item.key, with: item.value, options: .caseInsensitive)
