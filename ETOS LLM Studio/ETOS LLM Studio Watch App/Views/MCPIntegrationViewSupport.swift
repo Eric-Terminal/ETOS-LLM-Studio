@@ -50,6 +50,34 @@ struct MCPServerDetailView: View {
                     .disabled(status.connectionState == .connecting || isReconnecting(status.connectionState))
                 }
 
+                Section(
+                    header: Text(NSLocalizedString("Tool presentation", comment: "")),
+                    footer: Text(
+                        NSLocalizedString(
+                            "Tools on this server set to Inherit follow this policy before falling back to the global presentation mode.",
+                            comment: ""
+                        )
+                    )
+                    .etFont(.footnote)
+                    .foregroundStyle(.secondary)
+                ) {
+                    Picker(
+                        NSLocalizedString("Presentation policy", comment: ""),
+                        selection: Binding(
+                            get: { manager.presentationPolicy(forServerID: server.id) },
+                            set: { policy in
+                                Task {
+                                    try? await manager.setServerPresentationPolicy(serverID: server.id, policy: policy)
+                                }
+                            }
+                        )
+                    ) {
+                        ForEach(ToolPresentationOverridePolicy.allCases, id: \.self) { policy in
+                            Text(policy.displayName).tag(policy)
+                        }
+                    }
+                }
+
                 Section(NSLocalizedString("工具", comment: "")) {
                     if status.tools.isEmpty {
                         Text(NSLocalizedString("当前服务器尚未公布任何工具。", comment: ""))
@@ -262,6 +290,8 @@ struct MCPToolSettingsDetailView: View {
     let serverID: UUID
     let tool: MCPToolDescription
     @ObservedObject private var manager = MCPManager.shared
+    @ObservedObject private var shortcutManager = ShortcutToolManager.shared
+    @ObservedObject private var appConfig = AppConfigStore.shared
     @State private var effectiveDescription = ""
 
     var body: some View {
@@ -290,6 +320,31 @@ struct MCPToolSettingsDetailView: View {
                 NavigationLink(NSLocalizedString("编辑工具描述", value: "Edit Tool Description", comment: "")) {
                     ToolDescriptionEditorView(target: .mcp(serverID: serverID, tool: tool))
                         .watchGuideEntry()
+                }
+            }
+
+            Section(
+                header: Text(NSLocalizedString("Tool presentation", comment: "")),
+                footer: Text(
+                    NSLocalizedString(
+                        "Overrides how this tool is exposed to the model. Inherit uses the server setting, then the global mode in Tool Center.",
+                        comment: ""
+                    )
+                )
+                .etFont(.footnote)
+                .foregroundStyle(.secondary)
+            ) {
+                LabeledContent(
+                    NSLocalizedString("Effective in chat", comment: ""),
+                    value: effectivePresentationState.displayName
+                )
+                Picker(
+                    NSLocalizedString("Presentation policy", comment: ""),
+                    selection: toolPresentationPolicyBinding
+                ) {
+                    ForEach(ToolPresentationOverridePolicy.allCases, id: \.self) { policy in
+                        Text(policy.displayName).tag(policy)
+                    }
                 }
             }
 
@@ -352,6 +407,11 @@ struct MCPToolSettingsDetailView: View {
                     toolId: tool.toolId,
                     policy: application.approvalPolicy
                 )
+                try await manager.setToolPresentationPolicy(
+                    serverID: serverID,
+                    toolId: tool.toolId,
+                    policy: application.presentationPolicy
+                )
                 return application.execution
             }
         )
@@ -364,6 +424,30 @@ struct MCPToolSettingsDetailView: View {
 
     private var currentServer: MCPServerConfiguration? {
         manager.servers.first(where: { $0.id == serverID })
+    }
+
+    private var effectivePresentationState: ToolCatalogPresentationState {
+        WatchToolPresentationLiveSummary.mcpToolState(
+            server: currentServer,
+            toolID: tool.toolId,
+            appConfig: appConfig,
+            mcpManager: manager,
+            shortcutManager: shortcutManager
+        )
+    }
+
+    private var toolPresentationPolicyBinding: Binding<ToolPresentationOverridePolicy> {
+        Binding {
+            manager.toolPresentationPolicy(serverID: serverID, toolId: tool.toolId)
+        } set: { newValue in
+            Task {
+                try? await manager.setToolPresentationPolicy(
+                    serverID: serverID,
+                    toolId: tool.toolId,
+                    policy: newValue
+                )
+            }
+        }
     }
 
     private var toolBinding: Binding<Bool> {
@@ -471,6 +555,10 @@ struct MCPToolListView: View {
                                 toolId: available.tool.toolId
                             )),
                             "approval_policy": .string(manager.approvalPolicy(
+                                serverID: available.server.id,
+                                toolId: available.tool.toolId
+                            ).rawValue),
+                            "presentation_policy": .string(manager.toolPresentationPolicy(
                                 serverID: available.server.id,
                                 toolId: available.tool.toolId
                             ).rawValue)

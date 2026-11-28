@@ -132,6 +132,7 @@ struct MacShortcutToolEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var enabled: Bool
     @State private var runMode: ShortcutRunModeHint
+    @State private var presentationPolicy: ToolPresentationOverridePolicy
     @State private var description: String
     @State private var generatedDescription: String?
     @State private var epoch: UUID
@@ -141,6 +142,7 @@ struct MacShortcutToolEditor: View {
     init(row: MacShortcutToolRow, model: MacShortcutToolsModel, isActive: Bool) {
         self.row = row; self.model = model; self.isActive = isActive
         _enabled = State(initialValue: row.tool.isEnabled); _runMode = State(initialValue: row.tool.runModeHint)
+        _presentationPolicy = State(initialValue: row.tool.presentationPolicy)
         _description = State(initialValue: row.tool.userDescription ?? ""); _epoch = State(initialValue: model.epoch)
         _generatedDescription = State(initialValue: row.tool.generatedDescription)
     }
@@ -153,6 +155,11 @@ struct MacShortcutToolEditor: View {
                                          details: NSLocalizedString("Mac 快捷指令工具使用说明", comment: ""), documentID: "shortcut-tools", isActive: isActive && epoch == model.epoch && !model.isSuspended)
                     LabeledContent(NSLocalizedString("快捷指令名称", comment: ""), value: row.tool.name)
                     Toggle(NSLocalizedString("启用", comment: ""), isOn: $enabled)
+                    Picker(NSLocalizedString("Tool presentation", comment: ""), selection: $presentationPolicy) {
+                        ForEach(ToolPresentationOverridePolicy.allCases, id: \.self) { policy in
+                            Text(policy.displayName).tag(policy)
+                        }
+                    }
                     Picker(NSLocalizedString("运行模式", comment: ""), selection: $runMode) {
                         Text(NSLocalizedString("直连优先", comment: "")).tag(ShortcutRunModeHint.direct)
                         Text(NSLocalizedString("桥接优先", comment: "")).tag(ShortcutRunModeHint.bridge)
@@ -193,7 +200,8 @@ struct MacShortcutToolEditor: View {
                             guard visible, isActive else { return }
                             do {
                                 try await model.save(row.tool, enabled: enabled, runMode: runMode, description: description,
-                                                     generatedDescription: generatedDescription, expectedEpoch: epoch)
+                                                     generatedDescription: generatedDescription, presentationPolicy: presentationPolicy,
+                                                     expectedEpoch: epoch)
                                 if visible, epoch == model.epoch { dismiss() }
                             } catch { self.error = error.localizedDescription }
                         }
@@ -210,6 +218,7 @@ struct MacShortcutToolEditor: View {
                     .readOnly("has_generated_description", label: NSLocalizedString("自动生成描述", comment: ""), value: { .bool(generatedDescription != nil) }),
                     .readOnly("has_input_schema", label: NSLocalizedString("参数说明", comment: ""), value: { .bool(row.schema != nil) }),
                     .bool("enabled", label: NSLocalizedString("启用", comment: ""), get: { enabled }, set: { enabled = $0 }),
+                    .string("presentation_policy", label: NSLocalizedString("Presentation policy", comment: ""), allowedValues: ToolPresentationOverridePolicy.allCases.map(\.rawValue), get: { presentationPolicy.rawValue }, set: { if let value = ToolPresentationOverridePolicy(rawValue: $0) { presentationPolicy = value } }),
                     .string("run_mode", label: NSLocalizedString("运行模式", comment: ""), allowedValues: ShortcutRunModeHint.allCases.map(\.rawValue), get: { runMode.rawValue }, set: { if let value = ShortcutRunModeHint(rawValue: $0) { runMode = value } }),
                     .string("user_description", label: NSLocalizedString("自定义描述", comment: ""), get: { description }, set: { description = $0 })
                 ]

@@ -97,6 +97,12 @@ extension ChatBubble {
         if toolName == "save_memory" {
             return NSLocalizedString("添加记忆", comment: "Tool label for saving memory.")
         }
+        if toolName == "inspect_tools" {
+            return NSLocalizedString("Inspect tools", comment: "Tool label for inspecting on-demand tools.")
+        }
+        if toolName == "call_tool" {
+            return NSLocalizedString("On-demand tool", comment: "Fallback label for calling an on-demand tool.")
+        }
         if let label = MCPManager.shared.displayLabel(for: toolName) {
             return label
         }
@@ -205,7 +211,7 @@ extension ChatBubble {
     @ViewBuilder
     func toolCallSummaryRow(for call: InternalToolCall) -> some View {
         let label = messageState.toolCallDisplayTitle(for: call.id, isEnabled: mcpManager.toolCallTitleEnabled)
-            ?? toolDisplayLabel(for: call.toolName)
+            ?? toolDisplayLabel(for: messageState.effectiveToolName(for: call))
         let status = toolCallStatus(for: call)
         Button {
             showRawToolResultInDetailSheet = false
@@ -244,7 +250,8 @@ extension ChatBubble {
     @ViewBuilder
     func toolCallDetailSheet(for item: ToolCallDetailSheetItem) -> some View {
         let call = resolvedToolCall(for: item)
-        let displayName = toolDisplayLabel(for: call.toolName)
+        let displayName = messageState.toolCallDisplayTitle(for: call.id, isEnabled: mcpManager.toolCallTitleEnabled)
+            ?? toolDisplayLabel(for: messageState.effectiveToolName(for: call))
         let status = toolCallStatus(for: call)
         let argumentText = watchFormattedToolCallJSONOrRaw(call.arguments)
         let resultText = resolvedToolResultText(for: call)

@@ -16,6 +16,8 @@ struct WatchMCPToolCategoryDetailView: View {
     let showEnabledOnly: Bool
 
     @ObservedObject private var manager = MCPManager.shared
+    @ObservedObject private var shortcutManager = ShortcutToolManager.shared
+    @ObservedObject private var appConfig = AppConfigStore.shared
 
     private var catalogTools: [MCPAvailableTool] {
         ToolCatalogSupport.mcpCatalogTools(
@@ -84,6 +86,45 @@ struct WatchMCPToolCategoryDetailView: View {
             }
         }
         .navigationTitle(NSLocalizedString("MCP 工具", comment: "MCP tools section title"))
+        .guideSettingsPageContext(
+            id: "watch-tool-center-mcp-tools",
+            title: NSLocalizedString("MCP 工具", comment: "MCP 工具向导上下文标题"),
+            documents: [GuideDocumentReference(id: "mcp-tools", title: "MCP Toolbox")],
+            settings: [
+                .bool("chat_tools_enabled", label: NSLocalizedString("向模型暴露 MCP 工具", comment: "向导设置字段"), get: { manager.chatToolsEnabled }, set: { manager.setChatToolsEnabled($0) }),
+                .readOnly("current_session_isolation_active", label: NSLocalizedString("当前会话屏蔽工具上下文", comment: "向导设置字段"), value: { .bool(currentSessionIsolationActive) }),
+                .readOnly("current_session_memory_isolation_active", label: NSLocalizedString("当前会话屏蔽记忆上下文", comment: "向导设置字段"), value: { .bool(currentSessionMemoryIsolationActive) }),
+                .readOnly("visible_tools", label: NSLocalizedString("MCP 工具", comment: "向导设置字段"), value: {
+                    let count = WatchToolPresentationLiveSummary.candidateCount(
+                        mcpManager: manager,
+                        shortcutManager: shortcutManager,
+                        isToolIsolated: currentSessionIsolationActive,
+                        isMemoryIsolated: currentSessionMemoryIsolationActive
+                    )
+                    let settings = ToolPresentationSettings(store: appConfig)
+                    return .array(filteredTools.map { available in
+                        let state = ToolCatalogSupport.presentationState(
+                            toolPolicy: manager.toolPresentationPolicy(serverID: available.server.id, toolId: available.tool.toolId),
+                            serverPolicy: available.server.toolPresentationPolicy,
+                            candidateCount: count,
+                            settings: settings
+                        )
+                        return .dictionary([
+                            "server_id": .string(available.server.id.uuidString),
+                            "server_name": .string(available.server.displayName),
+                            "tool_id": .string(available.tool.toolId),
+                            "description": .string(available.tool.description ?? ""),
+                            "enabled": .bool(manager.isToolEnabled(serverID: available.server.id, toolId: available.tool.toolId)),
+                            "approval_policy": .string(manager.approvalPolicy(serverID: available.server.id, toolId: available.tool.toolId).rawValue),
+                            "presentation_policy": .string(manager.toolPresentationPolicy(serverID: available.server.id, toolId: available.tool.toolId).rawValue),
+                            "effective_presentation": .string(state.isDeferred ? "deferred" : "eager"),
+                            "blocked_by_session": .bool(isBlockedBySessionPolicy(available))
+                        ])
+                    })
+                })
+            ]
+        )
+        .watchGuideEntry()
     }
 
     private var mcpToolGroupFooterText: String {
@@ -110,7 +151,16 @@ struct WatchMCPToolCategoryDetailView: View {
         if policy == .alwaysDeny {
             return NSLocalizedString("当前审批策略为始终拒绝，聊天时不会调用该工具。", comment: "Tool always deny status")
         }
-        return policy.displayName
+        let state = WatchToolPresentationLiveSummary.mcpToolState(
+            server: available.server,
+            toolID: available.tool.toolId,
+            appConfig: appConfig,
+            mcpManager: manager,
+            shortcutManager: shortcutManager,
+            isToolIsolated: currentSessionIsolationActive,
+            isMemoryIsolated: currentSessionMemoryIsolationActive
+        )
+        return "\(policy.displayName) · \(state.displayName)"
     }
 
     private func mcpStatusColor(for available: MCPAvailableTool) -> Color {

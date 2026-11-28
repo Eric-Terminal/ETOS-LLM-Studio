@@ -254,8 +254,47 @@ struct ToolCenterView: View {
         return configuredSkillCount
     }
 
+    var presentationOverview: ToolCatalogPresentationOverview {
+        ToolPresentationLiveSummary.overview(
+            appConfig: appConfig,
+            availableBuiltInCount: availableBuiltInCount,
+            hasAvailableSkills: availableSkillCount > 0,
+            mcpManager: mcpManager,
+            shortcutManager: shortcutManager,
+            isToolIsolated: currentSessionIsolationActive,
+            isMemoryIsolated: currentSessionMemoryIsolationActive
+        )
+    }
+
+    var isPresentationOptimizationActive: Bool {
+        appConfig.toolPresentationMode != .eager
+            || appConfig.toolSchemaCompactionEnabled
+            || presentationOverview.deferredCount > 0
+    }
+
+    var isPresentationSectionVisible: Bool {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return !showEnabledOnly || isPresentationOptimizationActive }
+        let matched = matchesSearch(
+            for: [
+                NSLocalizedString("Tool presentation & context", comment: ""),
+                NSLocalizedString("Tool presentation", comment: ""),
+                appConfig.toolPresentationMode.displayName,
+                appConfig.toolDeferredDeliveryTransport.displayName,
+                NSLocalizedString("Compact large schemas", comment: ""),
+                "inspect_tools",
+                "call_tool",
+                "tool_search",
+                "Schema"
+            ]
+        )
+        guard matched else { return false }
+        return !showEnabledOnly || isPresentationOptimizationActive
+    }
+
     var hasVisibleTools: Bool {
-        isApprovalSectionVisible
+        isPresentationSectionVisible
+        || isApprovalSectionVisible
         || isBuiltInSectionVisible
         || isMCPSectionVisible
         || isSkillsSectionVisible
@@ -289,6 +328,9 @@ struct ToolCenterView: View {
             }
 
             filterSection
+            if isPresentationSectionVisible {
+                toolPresentationOverviewSection
+            }
             if isApprovalSectionVisible {
                 approvalAutomationOverviewSection
             }
@@ -346,8 +388,13 @@ struct ToolCenterView: View {
                         toolPermissionCenter.setApprovalMode(mode)
                     }
                 }
-            ),
+            )
+        ]
+        + GuideToolPresentationSettingsSupport.settings(store: appConfig)
+        + [
             .readOnly("session_tool_isolation", label: NSLocalizedString("当前会话工具隔离", comment: "向导设置字段"), value: { .bool(currentSessionIsolationActive) }),
+            .readOnly("always_present_tool_count", label: NSLocalizedString("Always-present tools", comment: "向导设置字段"), value: { .int(presentationOverview.eagerCount) }),
+            .readOnly("on_demand_tool_count", label: NSLocalizedString("On-demand tools", comment: "向导设置字段"), value: { .int(presentationOverview.deferredCount) }),
             .readOnly("configured_builtin_count", label: NSLocalizedString("已启用内置工具数", comment: "向导设置字段"), value: { .int(configuredBuiltInCount) }),
             .readOnly("configured_mcp_count", label: NSLocalizedString("已启用 MCP 工具数", comment: "向导设置字段"), value: { .int(configuredMCPCount) }),
             .readOnly("configured_shortcut_count", label: NSLocalizedString("已启用快捷指令工具数", comment: "向导设置字段"), value: { .int(configuredShortcutCount) }),

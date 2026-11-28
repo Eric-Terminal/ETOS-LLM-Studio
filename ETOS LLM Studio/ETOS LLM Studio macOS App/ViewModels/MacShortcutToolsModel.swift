@@ -79,13 +79,20 @@ final class MacShortcutToolsModel: ObservableObject {
             let status: String
             if isolated { status = NSLocalizedString("当前会话已屏蔽相关上下文，因此不会实际启用该工具。", comment: "") }
             else if !enabled { status = NSLocalizedString("快捷指令工具总开关已关闭。", comment: "") }
-            else { status = tool.isEnabled ? NSLocalizedString("已启用", comment: "") : NSLocalizedString("未启用", comment: "") }
+            else if tool.isEnabled {
+                status = tool.presentationPolicy == .inherit
+                    ? NSLocalizedString("已启用", comment: "")
+                    : "\(NSLocalizedString("已启用", comment: "")) · \(tool.presentationPolicy.displayName)"
+            } else {
+                status = NSLocalizedString("未启用", comment: "")
+            }
             return MacShortcutToolRow(tool: tool, title: tool.displayName, description: tool.effectiveDescription,
                                       status: status, schema: tool.metadata["inputSchema"]?.prettyPrintedCompact())
         }
         let guide: JSONValue = .array(rows.map { row in .dictionary([
             "id": .string(row.id.uuidString), "name": .string(row.tool.name), "display_name": .string(row.title),
             "enabled": .bool(row.tool.isEnabled), "run_mode": .string(row.tool.runModeHint.rawValue),
+            "presentation_policy": .string(row.tool.presentationPolicy.rawValue),
             "available_to_model": .bool(enabled && row.tool.isEnabled && !isolated)
         ]) })
         return (rows, guide)
@@ -96,10 +103,12 @@ final class MacShortcutToolsModel: ObservableObject {
     }
 
     func save(_ original: ShortcutToolDefinition, enabled: Bool, runMode: ShortcutRunModeHint,
-              description: String, generatedDescription: String? = nil, expectedEpoch: UUID) async throws {
+              description: String, generatedDescription: String? = nil,
+              presentationPolicy: ToolPresentationOverridePolicy = .inherit, expectedEpoch: UUID) async throws {
         try await perform(expectedEpoch: expectedEpoch) {
             try await $0.saveSettingsInBackground(original: original, isEnabled: enabled, runMode: runMode,
-                                                 userDescription: description, generatedDescription: generatedDescription)
+                                                 userDescription: description, generatedDescription: generatedDescription,
+                                                 presentationPolicy: presentationPolicy)
         }
     }
 

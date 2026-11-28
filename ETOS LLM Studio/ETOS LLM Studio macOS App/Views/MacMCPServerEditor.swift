@@ -36,6 +36,11 @@ struct MacMCPServerEditor: View {
                     TextField(NSLocalizedString("显示名称", comment: ""), text: $draft.displayName)
                     TextField(NSLocalizedString("备注", comment: ""), text: Binding(get: { draft.notes ?? "" }, set: { draft.notes = $0 }))
                     Toggle(NSLocalizedString("用于聊天", comment: ""), isOn: $draft.isSelectedForChat)
+                    Picker(NSLocalizedString("Tool presentation", comment: ""), selection: $draft.toolPresentationPolicy) {
+                        ForEach(ToolPresentationOverridePolicy.allCases, id: \.self) {
+                            Text($0.displayName).tag($0)
+                        }
+                    }
                 }
                 Section {
                     MacSettingsIntroCard(id: "mcp-configuration", title: NSLocalizedString("MCP 服务器配置", comment: ""), details: NSLocalizedString("stdio 使用 command、args、env 和 cwd；远程连接使用 endpoint。高级字段保留原有格式。已有环境变量引用保持不变，新增 env 值会在保存时转为数据库记录。", comment: ""), documentID: "macos-workspace")

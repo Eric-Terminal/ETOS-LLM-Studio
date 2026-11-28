@@ -308,6 +308,8 @@ struct ShortcutIntegrationView: View {
 private struct ShortcutToolDetailView: View {
     let toolID: UUID
     @ObservedObject private var manager = ShortcutToolManager.shared
+    @ObservedObject private var mcpManager = MCPManager.shared
+    @ObservedObject private var appConfig = AppConfigStore.shared
 
     private var tool: ShortcutToolDefinition? {
         manager.tools.first(where: { $0.id == toolID })
@@ -337,6 +339,41 @@ private struct ShortcutToolDetailView: View {
                             set: { manager.setToolEnabled(id: tool.id, isEnabled: $0) }
                         )
                     )
+                }
+
+                Section(
+                    header: Text(NSLocalizedString("Tool presentation", comment: "")),
+                    footer: Text(
+                        NSLocalizedString(
+                            "Overrides how this shortcut is exposed to the model. Inherit follows the global mode in Tool Center.",
+                            comment: ""
+                        )
+                    )
+                    .etFont(.footnote)
+                    .foregroundStyle(.secondary)
+                ) {
+                    LabeledContent(
+                        NSLocalizedString("Effective in chat", comment: ""),
+                        value: WatchToolPresentationLiveSummary.shortcutState(
+                            tool: tool,
+                            appConfig: appConfig,
+                            mcpManager: mcpManager,
+                            shortcutManager: manager
+                        ).displayName
+                    )
+                    Picker(
+                        NSLocalizedString("Presentation policy", comment: ""),
+                        selection: Binding(
+                            get: { tool.presentationPolicy },
+                            set: { policy in
+                                Task { try? await manager.setToolPresentationPolicy(id: tool.id, policy: policy) }
+                            }
+                        )
+                    ) {
+                        ForEach(ToolPresentationOverridePolicy.allCases, id: \.self) { policy in
+                            Text(policy.displayName).tag(policy)
+                        }
+                    }
                 }
 
                 Section(NSLocalizedString("运行设置", comment: "")) {
@@ -399,9 +436,13 @@ private struct ShortcutToolDetailView: View {
             execute: { proposal in
                 guard let tool else { throw GuideError.invalidToolArguments }
                 let application = try GuideShortcutToolSettingsSupport.apply(proposal, tool: tool)
-                manager.setToolEnabled(id: toolID, isEnabled: application.enabled)
-                manager.setRunModeHint(id: toolID, runModeHint: application.runMode)
-                manager.updateUserDescription(id: toolID, description: application.userDescription)
+                try await manager.saveSettingsInBackground(
+                    original: tool,
+                    isEnabled: application.enabled,
+                    runMode: application.runMode,
+                    userDescription: application.userDescription,
+                    presentationPolicy: application.presentationPolicy
+                )
                 return application.execution
             }
         )

@@ -139,6 +139,24 @@ struct ToolCenterView: View {
         return configuredSkillCount
     }
 
+    private var presentationOverview: ToolCatalogPresentationOverview {
+        WatchToolPresentationLiveSummary.overview(
+            appConfig: appConfig,
+            availableBuiltInCount: ToolCatalogSupport.availableCount(for: builtInStates),
+            hasAvailableSkills: availableSkillCount > 0,
+            mcpManager: mcpManager,
+            shortcutManager: shortcutManager,
+            isToolIsolated: currentSessionIsolationActive,
+            isMemoryIsolated: currentSessionMemoryIsolationActive
+        )
+    }
+
+    private var isPresentationOptimizationActive: Bool {
+        appConfig.toolPresentationMode != .eager
+            || appConfig.toolSchemaCompactionEnabled
+            || presentationOverview.deferredCount > 0
+    }
+
     var body: some View {
         List {
             Section {
@@ -155,6 +173,52 @@ struct ToolCenterView: View {
                     NSLocalizedString("仅显示已启用", comment: "Filter enabled only"),
                     isOn: $showEnabledOnly
                 )
+            }
+
+            if !showEnabledOnly || isPresentationOptimizationActive {
+                Section(
+                    header: Text(NSLocalizedString("Tool presentation & context", comment: "")),
+                    footer: Text(
+                        NSLocalizedString(
+                            "Control when tools stay in every request or load on demand, and trim oversized parameter schemas.",
+                            comment: ""
+                        )
+                    )
+                    .etFont(.footnote)
+                    .foregroundStyle(.secondary)
+                ) {
+                    NavigationLink {
+                        WatchToolPresentationSettingsView(
+                            currentSessionIsolationActive: currentSessionIsolationActive,
+                            currentSessionMemoryIsolationActive: currentSessionMemoryIsolationActive,
+                            enableMemory: enableMemory,
+                            enableMemoryWrite: enableMemoryWrite,
+                            enableMemoryActiveRetrieval: enableMemoryActiveRetrieval
+                        )
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(NSLocalizedString("Tool presentation & context", comment: ""))
+                            Text(
+                                appConfig.toolPresentationMode == .eager && presentationOverview.deferredCount == 0
+                                    ? appConfig.toolPresentationMode.displayName
+                                    : "\(appConfig.toolPresentationMode.displayName) · \(appConfig.toolDeferredDeliveryTransport.displayName)"
+                            )
+                            .etFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            Text(
+                                currentSessionIsolationActive
+                                    ? NSLocalizedString("当前会话已屏蔽相关上下文，因此不会实际启用该工具。", comment: "")
+                                    : String(
+                                        format: NSLocalizedString("%d always present · %d on demand", comment: ""),
+                                        presentationOverview.eagerCount,
+                                        presentationOverview.deferredCount
+                                    )
+                            )
+                            .etFont(.caption2)
+                            .foregroundStyle(isPresentationOptimizationActive ? .green : .secondary)
+                        }
+                    }
+                }
             }
 
             Section(
@@ -367,8 +431,13 @@ struct ToolCenterView: View {
                         toolPermissionCenter.setApprovalMode(mode)
                     }
                 }
-            ),
+            )
+        ]
+        + GuideToolPresentationSettingsSupport.settings(store: appConfig)
+        + [
             .readOnly("session_tool_isolation", label: NSLocalizedString("当前会话工具隔离", comment: "向导设置字段"), value: { .bool(currentSessionIsolationActive) }),
+            .readOnly("always_present_tool_count", label: NSLocalizedString("Always-present tools", comment: "向导设置字段"), value: { .int(presentationOverview.eagerCount) }),
+            .readOnly("on_demand_tool_count", label: NSLocalizedString("On-demand tools", comment: "向导设置字段"), value: { .int(presentationOverview.deferredCount) }),
             .readOnly("configured_builtin_count", label: NSLocalizedString("已启用内置工具数", comment: "向导设置字段"), value: { .int(ToolCatalogSupport.configuredEnabledCount(for: builtInStates)) }),
             .readOnly("configured_mcp_count", label: NSLocalizedString("已启用 MCP 工具数", comment: "向导设置字段"), value: { .int(configuredMCPCount) }),
             .readOnly("configured_shortcut_count", label: NSLocalizedString("已启用快捷指令工具数", comment: "向导设置字段"), value: { .int(configuredShortcutCount) }),

@@ -418,7 +418,8 @@ extension ChatBubble {
     func toolCallsInlineView(_ toolCalls: [InternalToolCall]) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             ForEach(toolCalls, id: \.id) { toolCall in
-                let label = toolDisplayLabel(for: toolCall.toolName)
+                let label = messageState.toolCallDisplayTitle(for: toolCall.id, isEnabled: mcpManager.toolCallTitleEnabled)
+                    ?? toolDisplayLabel(for: messageState.effectiveToolName(for: toolCall))
                 ToolCallDisclosureRow(
                     label: label,
                     arguments: toolCall.arguments,
@@ -497,7 +498,10 @@ extension ChatBubble {
         isPending: Bool,
         expanded: Binding<Bool>? = nil
     ) -> some View {
-        let toolNames = toolCalls.map { toolDisplayLabel(for: $0.toolName) }
+        let toolNames = toolCalls.map {
+            messageState.toolCallDisplayTitle(for: $0.id, isEnabled: mcpManager.toolCallTitleEnabled)
+                ?? toolDisplayLabel(for: messageState.effectiveToolName(for: $0))
+        }
         let expansion = expanded ?? $isToolCallsExpanded
         let summaries: [String] = enableExperimentalToolResultDisplay
             ? toolCalls

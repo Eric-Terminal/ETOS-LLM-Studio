@@ -273,6 +273,8 @@ struct WatchMCPToolCenterDetailView: View {
     let currentSessionIsolationActive: Bool
 
     @ObservedObject private var manager = MCPManager.shared
+    @ObservedObject private var shortcutManager = ShortcutToolManager.shared
+    @ObservedObject private var appConfig = AppConfigStore.shared
 
     var body: some View {
         List {
@@ -298,6 +300,31 @@ struct WatchMCPToolCenterDetailView: View {
 
             Section(NSLocalizedString("启用状态", comment: "Enable status")) {
                 Toggle(NSLocalizedString("启用", comment: "Enable"), isOn: toolBinding)
+            }
+
+            Section(
+                header: Text(NSLocalizedString("Tool presentation", comment: "")),
+                footer: Text(
+                    NSLocalizedString(
+                        "Overrides how this tool is exposed to the model. Inherit uses the server setting, then the global mode in Tool Center.",
+                        comment: ""
+                    )
+                )
+                .etFont(.footnote)
+                .foregroundStyle(.secondary)
+            ) {
+                LabeledContent(
+                    NSLocalizedString("Effective in chat", comment: ""),
+                    value: effectivePresentationState.displayName
+                )
+                Picker(
+                    NSLocalizedString("Presentation policy", comment: ""),
+                    selection: toolPresentationPolicyBinding
+                ) {
+                    ForEach(ToolPresentationOverridePolicy.allCases, id: \.self) { policy in
+                        Text(policy.displayName).tag(policy)
+                    }
+                }
             }
 
             Section(
@@ -334,6 +361,11 @@ struct WatchMCPToolCenterDetailView: View {
                 let application = try GuideMCPToolSettingsSupport.apply(proposal, server: server, tool: tool)
                 manager.setToolEnabled(serverID: serverID, toolId: tool.toolId, isEnabled: application.enabled)
                 manager.setToolApprovalPolicy(serverID: serverID, toolId: tool.toolId, policy: application.approvalPolicy)
+                try await manager.setToolPresentationPolicy(
+                    serverID: serverID,
+                    toolId: tool.toolId,
+                    policy: application.presentationPolicy
+                )
                 return application.execution
             }
         )
@@ -342,6 +374,31 @@ struct WatchMCPToolCenterDetailView: View {
 
     private var currentServer: MCPServerConfiguration? {
         manager.servers.first(where: { $0.id == serverID })
+    }
+
+    private var effectivePresentationState: ToolCatalogPresentationState {
+        WatchToolPresentationLiveSummary.mcpToolState(
+            server: currentServer,
+            toolID: tool.toolId,
+            appConfig: appConfig,
+            mcpManager: manager,
+            shortcutManager: shortcutManager,
+            isToolIsolated: currentSessionIsolationActive
+        )
+    }
+
+    private var toolPresentationPolicyBinding: Binding<ToolPresentationOverridePolicy> {
+        Binding {
+            manager.toolPresentationPolicy(serverID: serverID, toolId: tool.toolId)
+        } set: { newValue in
+            Task {
+                try? await manager.setToolPresentationPolicy(
+                    serverID: serverID,
+                    toolId: tool.toolId,
+                    policy: newValue
+                )
+            }
+        }
     }
 
     private var guidePageID: GuidePageID {
@@ -500,6 +557,8 @@ struct WatchShortcutToolCategoryDetailView: View {
     let showEnabledOnly: Bool
 
     @ObservedObject private var manager = ShortcutToolManager.shared
+    @ObservedObject private var mcpManager = MCPManager.shared
+    @ObservedObject private var appConfig = AppConfigStore.shared
 
     private var filteredTools: [ShortcutToolDefinition] {
         manager.tools
@@ -575,14 +634,27 @@ struct WatchShortcutToolCategoryDetailView: View {
                 .bool("chat_tools_enabled", label: NSLocalizedString("向模型暴露快捷指令工具", comment: "向导设置字段"), get: { manager.chatToolsEnabled }, set: { manager.setChatToolsEnabled($0) }),
                 .readOnly("current_session_isolation_active", label: NSLocalizedString("当前会话屏蔽工具上下文", comment: "向导设置字段"), value: { .bool(currentSessionIsolationActive) }),
                 .readOnly("visible_tools", label: NSLocalizedString("快捷指令工具", comment: "向导设置字段"), value: {
-                    .array(filteredTools.map { tool in
-                        .dictionary([
+                    let count = WatchToolPresentationLiveSummary.candidateCount(
+                        mcpManager: mcpManager,
+                        shortcutManager: manager,
+                        isToolIsolated: currentSessionIsolationActive
+                    )
+                    let settings = ToolPresentationSettings(store: appConfig)
+                    return .array(filteredTools.map { tool in
+                        let state = ToolCatalogSupport.presentationState(
+                            toolPolicy: tool.presentationPolicy,
+                            candidateCount: count,
+                            settings: settings
+                        )
+                        return .dictionary([
                             "id": .string(tool.id.uuidString),
                             "shortcut_name": .string(tool.name),
                             "display_name": .string(tool.displayName),
                             "description": .string(tool.effectiveDescription),
                             "enabled": .bool(tool.isEnabled),
-                            "run_mode": .string(tool.runModeHint.rawValue)
+                            "run_mode": .string(tool.runModeHint.rawValue),
+                            "presentation_policy": .string(tool.presentationPolicy.rawValue),
+                            "effective_presentation": .string(state.isDeferred ? "deferred" : "eager")
                         ])
                     })
                 })
@@ -606,9 +678,17 @@ struct WatchShortcutToolCategoryDetailView: View {
         if !manager.chatToolsEnabled {
             return NSLocalizedString("总开关关闭后，下面的单项配置会保留，但聊天时不会实际暴露这些工具。", comment: "Global switch off explanation")
         }
-        return tool.isEnabled
-            ? NSLocalizedString("已启用。", comment: "Tool enabled status")
-            : NSLocalizedString("已停用。", comment: "Tool disabled status")
+        guard tool.isEnabled else {
+            return NSLocalizedString("已停用。", comment: "Tool disabled status")
+        }
+        let state = WatchToolPresentationLiveSummary.shortcutState(
+            tool: tool,
+            appConfig: appConfig,
+            mcpManager: mcpManager,
+            shortcutManager: manager,
+            isToolIsolated: currentSessionIsolationActive
+        )
+        return "\(NSLocalizedString("已启用", comment: "")) · \(state.displayName)"
     }
 
     private func shortcutStatusColor(for tool: ShortcutToolDefinition) -> Color {
@@ -624,6 +704,8 @@ struct WatchShortcutToolCenterDetailView: View {
     let currentSessionIsolationActive: Bool
 
     @ObservedObject private var manager = ShortcutToolManager.shared
+    @ObservedObject private var mcpManager = MCPManager.shared
+    @ObservedObject private var appConfig = AppConfigStore.shared
     @State private var descriptionDraft: String = ""
 
     private var tool: ShortcutToolDefinition? {
@@ -659,6 +741,42 @@ struct WatchShortcutToolCenterDetailView: View {
                             set: { manager.setToolEnabled(id: tool.id, isEnabled: $0) }
                         )
                     )
+                }
+
+                Section(
+                    header: Text(NSLocalizedString("Tool presentation", comment: "")),
+                    footer: Text(
+                        NSLocalizedString(
+                            "Overrides how this shortcut is exposed to the model. Inherit follows the global mode in Tool Center.",
+                            comment: ""
+                        )
+                    )
+                    .etFont(.footnote)
+                    .foregroundStyle(.secondary)
+                ) {
+                    LabeledContent(
+                        NSLocalizedString("Effective in chat", comment: ""),
+                        value: WatchToolPresentationLiveSummary.shortcutState(
+                            tool: tool,
+                            appConfig: appConfig,
+                            mcpManager: mcpManager,
+                            shortcutManager: manager,
+                            isToolIsolated: currentSessionIsolationActive
+                        ).displayName
+                    )
+                    Picker(
+                        NSLocalizedString("Presentation policy", comment: ""),
+                        selection: Binding(
+                            get: { tool.presentationPolicy },
+                            set: { policy in
+                                Task { try? await manager.setToolPresentationPolicy(id: tool.id, policy: policy) }
+                            }
+                        )
+                    ) {
+                        ForEach(ToolPresentationOverridePolicy.allCases, id: \.self) { policy in
+                            Text(policy.displayName).tag(policy)
+                        }
+                    }
                 }
 
                 Section(NSLocalizedString("运行模式", comment: "Run mode section title")) {
@@ -716,9 +834,13 @@ struct WatchShortcutToolCenterDetailView: View {
             execute: { proposal in
                 guard let tool else { throw GuideError.invalidToolArguments }
                 let application = try GuideShortcutToolSettingsSupport.apply(proposal, tool: tool)
-                manager.setToolEnabled(id: toolID, isEnabled: application.enabled)
-                manager.setRunModeHint(id: toolID, runModeHint: application.runMode)
-                manager.updateUserDescription(id: toolID, description: application.userDescription)
+                try await manager.saveSettingsInBackground(
+                    original: tool,
+                    isEnabled: application.enabled,
+                    runMode: application.runMode,
+                    userDescription: application.userDescription,
+                    presentationPolicy: application.presentationPolicy
+                )
                 descriptionDraft = application.userDescription
                 return application.execution
             }

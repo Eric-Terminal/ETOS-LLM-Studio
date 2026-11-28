@@ -19,6 +19,12 @@ struct MacMessagePresentation: Identifiable {
         let isImage: Bool
     }
 
+    struct PresentedToolCall: Identifiable, Sendable {
+        let id: String
+        let title: String
+        let arguments: String
+    }
+
     let message: ChatMessage
     let content: MacPreparedMessageText
     let userPreview: MacPreparedMessageText?
@@ -26,6 +32,7 @@ struct MacMessagePresentation: Identifiable {
     let roleTitle: String
     let reasoning: MacPreparedMessageText?
     let toolCalls: [InternalToolCall]
+    let presentedToolCalls: [PresentedToolCall]
     let attachments: [Attachment]
     let widget: CompletedToolWidget?
     let versionInfo: ChatResponseAttemptVersionInfo?
@@ -46,6 +53,7 @@ struct MacMessagePresentation: Identifiable {
                         preparedText: MacPreparedMessageText? = nil,
                         preparedReasoning: MacPreparedMessageText? = nil,
                         preparedPreview: MacPreparedMessageText? = nil,
+                        presentedToolCalls: [PresentedToolCall]? = nil,
                         palette: MacChatPalette = MacChatPalette(.defaultProfile),
                         actionBar: MessageActionBarConfiguration = .defaultConfiguration,
                         providers: [Provider] = []) -> MacMessagePresentation {
@@ -82,6 +90,9 @@ struct MacMessagePresentation: Identifiable {
                 MacPreparedMessageText($0, markdown: markdown && !activity.suppressesReasoningContent)
             },
             toolCalls: message.toolCalls ?? [],
+            presentedToolCalls: presentedToolCalls ?? (message.toolCalls ?? []).map {
+                PresentedToolCall(id: $0.id, title: $0.toolName, arguments: $0.arguments)
+            },
             attachments: attachments,
             widget: CompletedToolWidget(message: message),
             versionInfo: versionInfo,
@@ -115,6 +126,7 @@ actor MacMessagePresentationStore {
     private var lineSpacing = FontLibrary.defaultIOSLineSpacingEm
     private var actionBar = MessageActionBarConfiguration.defaultConfiguration
     private var providers: [Provider] = []
+    private var toolCallTitleEnabled = false
     private let versionIndex = ChatResponseAttemptIndexWorker()
     private let streaming = MacStreamingMarkdownStore()
 
@@ -128,6 +140,7 @@ actor MacMessagePresentationStore {
                  providers: [Provider] = []) async throws -> [MacMessagePresentation] {
         let revision = UUID(); preparationID = revision
         let versions = await versionIndex.prepare(messages: messages, sessionID: sessionID).entries
+        let titlesEnabled = await MainActor.run { MCPManager.shared.toolCallTitleEnabled }
         try Task.checkCancellation()
         guard preparationID == revision else { throw CancellationError() }
         let palette = MacChatPalette(appearance)
@@ -136,7 +149,8 @@ actor MacMessagePresentationStore {
         if usesMarkdown != markdown || usesAdvancedRenderer != advanced || self.language != language || self.userPreviewLimit != userPreviewLimit
             || usesCustomPresentation || usedCustomPresentation || self.appearance != appearance
             || self.fontRevision != fontRevision || self.lineSpacing != lineSpacing
-            || self.actionBar != actionBar || self.providers != providers {
+            || self.actionBar != actionBar || self.providers != providers
+            || self.toolCallTitleEnabled != titlesEnabled {
             cache.removeAll()
             usesMarkdown = markdown
             usesAdvancedRenderer = advanced
@@ -145,6 +159,7 @@ actor MacMessagePresentationStore {
             self.appearance = appearance
             self.fontRevision = fontRevision; self.lineSpacing = lineSpacing
             self.actionBar = actionBar; self.providers = providers
+            self.toolCallTitleEnabled = titlesEnabled
         }
         usedCustomPresentation = usesCustomPresentation
         var updated: [UUID: MacMessagePresentation] = [:]
@@ -187,10 +202,12 @@ actor MacMessagePresentationStore {
                         preview = try await prepareColors(base, outgoing: outgoing, appearance: appearance, fontRevision: fontRevision, lineSpacing: lineSpacing)
                     }
                 }
+                let presentedToolCalls = try await prepareToolCalls(message.toolCalls ?? [], titlesEnabled: titlesEnabled)
                 row = MacMessagePresentation.prepare(message, markdown: markdown, versionInfo: versions[message.id],
                                                      renderedContent: extraction?.remainingText ?? visual, roleplayDocuments: documents,
                                                      activeResponseID: activeResponseID, userPreviewLimit: userPreviewLimit,
-                                                     preparedText: text, preparedReasoning: reasoning, preparedPreview: preview, palette: palette,
+                                                     preparedText: text, preparedReasoning: reasoning, preparedPreview: preview,
+                                                     presentedToolCalls: presentedToolCalls, palette: palette,
                                                      actionBar: actionBar, providers: providers)
             }
             // 分组取决于相邻消息；正文缓存命中时也必须更新，覆盖续写追加、删除及版本切换。
@@ -268,6 +285,104 @@ actor MacMessagePresentationStore {
         coloredTexts[text.id] = .init(light: light, dark: dark, fontRevision: fontRevision, lineSpacing: lineSpacing,
                                     appliesRules: appliesRules, text: result)
         return result
+    }
+
+    private func prepareToolCalls(
+        _ calls: [InternalToolCall],
+        titlesEnabled: Bool
+    ) async throws -> [MacMessagePresentation.PresentedToolCall] {
+        guard !calls.isEmpty else { return [] }
+        var result: [MacMessagePresentation.PresentedToolCall] = []
+        result.reserveCapacity(calls.count)
+        for call in calls {
+            try Task.checkCancellation()
+            let title = await resolveToolCallTitle(call, titlesEnabled: titlesEnabled)
+            result.append(MacMessagePresentation.PresentedToolCall(id: call.id, title: title, arguments: call.arguments))
+        }
+        return result
+    }
+
+    private func resolveToolCallTitle(_ call: InternalToolCall, titlesEnabled: Bool) async -> String {
+        if call.toolName == "inspect_tools" {
+            return Self.inspectionSummaryTitle(call.arguments)
+        }
+        if call.toolName == "call_tool" {
+            guard let inner = Self.gatewayTarget(call) else {
+                return NSLocalizedString("On-demand tool", comment: "")
+            }
+            return await resolveDirectToolTitle(
+                toolName: inner.toolName,
+                argumentsJSON: inner.arguments,
+                titlesEnabled: titlesEnabled
+            )
+        }
+        return await resolveDirectToolTitle(
+            toolName: call.toolName,
+            argumentsJSON: call.arguments,
+            titlesEnabled: titlesEnabled
+        )
+    }
+
+    private func resolveDirectToolTitle(toolName: String, argumentsJSON: String, titlesEnabled: Bool) async -> String {
+        if MCPManager.isMCPToolName(toolName) {
+            if titlesEnabled, let customTitle = MCPToolCallTitleMetadata.parse(argumentsJSON: argumentsJSON).title {
+                return customTitle
+            }
+            if let label = await MCPManager.shared.displayLabel(for: toolName) {
+                return label
+            }
+            return toolName
+        }
+        if ShortcutToolManager.isShortcutToolName(toolName) {
+            let manager = await ShortcutToolManager.prepareSharedInBackground()
+            if let label = await manager.displayLabel(for: toolName) {
+                return label
+            }
+            return toolName
+        }
+        if toolName == "save_memory" {
+            return NSLocalizedString("添加记忆", comment: "")
+        }
+        if let builtInLabel = await MainActor.run(body: {
+            SkillManager.shared.displayLabel(for: toolName) ?? AppToolManager.shared.displayLabel(for: toolName)
+        }) {
+            return builtInLabel
+        }
+        return toolName
+    }
+
+    private static func inspectionSummaryTitle(_ rawArguments: String) -> String {
+        let fields = try? JSONDecoder().decode([String: JSONValue].self, from: Data(rawArguments.utf8))
+        let summary: String?
+        if case .string(let query) = fields?["query"], !query.isEmpty {
+            summary = query
+        } else if case .array(let names) = fields?["names"] {
+            summary = names.compactMap { item -> String? in
+                guard case .string(let name) = item else { return nil }
+                return name
+            }.joined(separator: ", ")
+        } else {
+            summary = nil
+        }
+        guard let summary, !summary.isEmpty else {
+            return NSLocalizedString("Inspect tools", comment: "")
+        }
+        return String(format: NSLocalizedString("Inspect tools: %@", comment: ""), String(summary.prefix(120)))
+    }
+
+    private static func gatewayTarget(_ call: InternalToolCall) -> (toolName: String, arguments: String)? {
+        guard let fields = try? JSONDecoder().decode([String: JSONValue].self, from: Data(call.arguments.utf8)),
+              case .string(let name) = fields["tool_name"],
+              !name.isEmpty else {
+            return nil
+        }
+        let arguments: String
+        if case .string(let text) = fields["arguments"] {
+            arguments = text
+        } else {
+            arguments = (fields["arguments"] ?? .null).prettyPrintedCompact()
+        }
+        return (name, arguments)
     }
 }
 

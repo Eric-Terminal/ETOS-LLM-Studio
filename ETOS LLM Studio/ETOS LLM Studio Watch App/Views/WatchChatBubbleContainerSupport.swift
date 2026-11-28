@@ -312,7 +312,7 @@ extension ChatBubble {
 
     @ViewBuilder
     func timelineToolCallRow(for call: InternalToolCall, status: ToolCallBubbleStatus) -> some View {
-        let label = toolDisplayLabel(for: call.toolName)
+        let label = toolDisplayLabel(for: messageState.effectiveToolName(for: call))
         Button {
             showRawToolResultInDetailSheet = false
             selectedToolCallDetailSheetItem = ToolCallDetailSheetItem(

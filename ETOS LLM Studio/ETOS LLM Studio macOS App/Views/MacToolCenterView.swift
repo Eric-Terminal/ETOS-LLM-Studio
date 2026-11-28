@@ -4,6 +4,7 @@ import SwiftUI
 struct MacToolCenterView: View {
     let isActive: Bool
     @EnvironmentObject private var workspace: MacWorkspaceModel
+    @ObservedObject private var appConfig = AppConfigStore.shared
 
     var body: some View {
         List {
@@ -11,6 +12,22 @@ struct MacToolCenterView: View {
                 MacSettingsIntroCard(id: "tool-center", title: NSLocalizedString("工具中心", comment: ""),
                                      details: NSLocalizedString("Mac 工具中心使用说明", comment: ""),
                                      documentID: "settings-tools", isActive: isActive)
+            }
+            Section {
+                NavigationLink {
+                    MacToolPresentationSettingsView(isActive: isActive)
+                } label: {
+                    HStack {
+                        Label(NSLocalizedString("Tool presentation & context", comment: ""), systemImage: "square.stack.3d.down.right")
+                        Spacer()
+                        Text("\(appConfig.toolPresentationMode.displayName) · \(appConfig.toolDeferredDeliveryTransport.displayName)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                NavigationLink {
+                    MacToolApprovalSettingsView(isActive: isActive, model: workspace.toolApproval)
+                } label: { Label(NSLocalizedString("审批自动化", comment: ""), systemImage: "hand.raised") }
             }
             Section {
                 NavigationLink {
@@ -36,11 +53,6 @@ struct MacToolCenterView: View {
                                    isActive: isActive && workspace.canManageLocalModels, model: workspace.browser)
                 } label: { Label(NSLocalizedString("浏览器", comment: ""), systemImage: "safari") }
             }
-            Section {
-                NavigationLink {
-                    MacToolApprovalSettingsView(isActive: isActive, model: workspace.toolApproval)
-                } label: { Label(NSLocalizedString("审批自动化", comment: ""), systemImage: "hand.raised") }
-            }
         }
         .navigationTitle(NSLocalizedString("工具中心", comment: ""))
         .guideSettingsPageContext(
@@ -48,7 +60,8 @@ struct MacToolCenterView: View {
             documents: [GuideDocumentReference(id: "settings-tools", title: "Tool Center"),
                         GuideDocumentReference(id: "macos-workspace", title: "macOS Workspace")],
             isActive: isActive && workspace.canManageLocalModels,
-            settings: [
+            settings: GuideToolPresentationSettingsSupport.settings(store: appConfig) + [
+                .readOnly("presentation_requires_navigation", label: NSLocalizedString("Tool presentation & context", comment: ""), value: { .bool(true) }),
                 .readOnly("built_in_requires_navigation", label: NSLocalizedString("内置工具", comment: ""), value: { .bool(true) }),
                 .readOnly("mcp_requires_navigation", label: NSLocalizedString("MCP 工具", comment: ""), value: { .bool(true) }),
                 .readOnly("shortcuts_requires_navigation", label: NSLocalizedString("快捷指令工具", comment: ""), value: { .bool(true) }),

@@ -47,7 +47,8 @@ extension ChatBubble {
     @ViewBuilder
     func toolCallDetailSheet(for item: ToolCallDetailSheetItem) -> some View {
         let call = resolvedToolCall(for: item)
-        let displayName = toolDisplayLabel(for: call.toolName)
+        let displayName = messageState.toolCallDisplayTitle(for: call.id, isEnabled: mcpManager.toolCallTitleEnabled)
+            ?? toolDisplayLabel(for: messageState.effectiveToolName(for: call))
         let status = toolCallStatus(for: call)
         let argumentText = formattedToolCallJSONOrRaw(call.arguments)
         let resultText = resolvedToolResultText(for: call)

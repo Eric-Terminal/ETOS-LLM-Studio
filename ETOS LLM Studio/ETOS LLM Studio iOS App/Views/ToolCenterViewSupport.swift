@@ -114,6 +114,56 @@ extension ToolCenterView {
         }
     }
 
+    var toolPresentationOverviewSection: some View {
+        let overview = presentationOverview
+        let subtitle = appConfig.toolPresentationMode == .eager && overview.deferredCount == 0
+            ? appConfig.toolPresentationMode.displayName
+            : "\(appConfig.toolPresentationMode.displayName) · \(appConfig.toolDeferredDeliveryTransport.displayName)"
+        let detail = currentSessionIsolationActive
+            ? NSLocalizedString("当前会话已屏蔽相关上下文，因此不会实际启用该工具。", comment: "")
+            : String(
+                format: NSLocalizedString("%d always present · %d on demand", comment: ""),
+                overview.eagerCount,
+                overview.deferredCount
+            )
+        let auxiliary = appConfig.toolSchemaCompactionEnabled
+            ? String(
+                format: NSLocalizedString("Compact schemas above %d bytes", comment: ""),
+                appConfig.toolSchemaCompactionMaxBytes
+            )
+            : nil
+
+        return Section(
+            header: Text(NSLocalizedString("Tool presentation & context", comment: "")),
+            footer: Text(
+                NSLocalizedString(
+                    "Control when tools stay in every request or load on demand, and trim oversized parameter schemas.",
+                    comment: ""
+                )
+            )
+            .etFont(.footnote)
+            .foregroundStyle(.secondary)
+        ) {
+            NavigationLink {
+                ToolPresentationSettingsView(
+                    currentSessionIsolationActive: currentSessionIsolationActive,
+                    currentSessionMemoryIsolationActive: currentSessionMemoryIsolationActive,
+                    enableMemory: enableMemory,
+                    enableMemoryWrite: enableMemoryWrite,
+                    enableMemoryActiveRetrieval: enableMemoryActiveRetrieval
+                )
+            } label: {
+                ToolCenterStatusRow(
+                    title: NSLocalizedString("Tool presentation & context", comment: ""),
+                    subtitle: subtitle,
+                    detail: detail,
+                    auxiliary: auxiliary,
+                    color: isPresentationOptimizationActive ? .green : .secondary
+                )
+            }
+        }
+    }
+
     var approvalAutomationOverviewSection: some View {
         Section(
             header: Text(NSLocalizedString("审批自动化", comment: "")),

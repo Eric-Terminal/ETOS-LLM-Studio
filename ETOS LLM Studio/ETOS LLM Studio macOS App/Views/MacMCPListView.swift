@@ -116,6 +116,22 @@ private struct MacMCPServerDetail: View {
                 }
             }
             Section {
+                Picker(NSLocalizedString("Presentation policy", comment: ""), selection: Binding(
+                    get: { server.toolPresentationPolicy },
+                    set: { value in var updated = server; updated.toolPresentationPolicy = value; save(updated) }
+                )) {
+                    ForEach(ToolPresentationOverridePolicy.allCases, id: \.self) {
+                        Text($0.displayName).tag($0)
+                    }
+                }
+            } header: {
+                Text(NSLocalizedString("Tool presentation", comment: ""))
+            } footer: {
+                Text(NSLocalizedString("Tools on this server set to Inherit follow this policy before falling back to the global presentation mode.", comment: ""))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            Section {
                 ForEach(status.tools) { tool in
                     NavigationLink(tool.toolId) { MacMCPToolSettings(server: server, tool: tool, isActive: isActive) }
                 }
@@ -194,33 +210,74 @@ private struct MacMCPServerDetail: View {
 
 private struct MacMCPToolSettings: View {
     @ObservedObject private var manager = MCPManager.shared
+    @ObservedObject private var appConfig = AppConfigStore.shared
     @Environment(\.dismiss) private var dismiss
     @State var server: MCPServerConfiguration
     let tool: MCPToolDescription
     let isActive: Bool
+    @State private var shortcutManager: ShortcutToolManager?
     @State private var error: String?
+
+    private var effectivePresentationState: ToolCatalogPresentationState {
+        MacToolPresentationLiveSummary.mcpToolState(
+            server: server,
+            toolID: tool.toolId,
+            appConfig: appConfig,
+            mcpManager: manager,
+            shortcutManager: shortcutManager
+        )
+    }
 
     var body: some View {
         Form {
-            Text(server.effectiveDescription(for: tool) ?? "").font(.footnote).foregroundStyle(.secondary)
-            NavigationLink(NSLocalizedString("编辑工具描述", value: "Edit Tool Description", comment: "")) {
-                ToolDescriptionEditorView(target: .mcp(serverID: server.id, tool: tool), isActive: isActive)
+            Section {
+                Text(server.effectiveDescription(for: tool) ?? "").font(.footnote).foregroundStyle(.secondary)
+                NavigationLink(NSLocalizedString("编辑工具描述", value: "Edit Tool Description", comment: "")) {
+                    ToolDescriptionEditorView(target: .mcp(serverID: server.id, tool: tool), isActive: isActive)
+                }
+                Toggle(NSLocalizedString("启用", comment: ""), isOn: Binding(
+                    get: { server.isToolEnabled(tool.toolId) },
+                    set: { value in var updated = server; updated.setToolEnabled(tool.toolId, isEnabled: value); save(updated) }
+                ))
             }
-            Toggle(NSLocalizedString("启用", comment: ""), isOn: Binding(
-                get: { server.isToolEnabled(tool.toolId) },
-                set: { value in var updated = server; updated.setToolEnabled(tool.toolId, isEnabled: value); save(updated) }
-            ))
-            Picker(NSLocalizedString("审批策略", comment: ""), selection: Binding(
-                get: { manager.approvalPolicy(serverID: server.id, toolId: tool.toolId) },
-                set: { policy in var updated = server; updated.toolApprovalPolicies[tool.toolId] = policy; save(updated) }
-            )) {
-                ForEach(MCPToolApprovalPolicy.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            Section {
+                LabeledContent(
+                    NSLocalizedString("Effective in chat", comment: ""),
+                    value: effectivePresentationState.displayName
+                )
+                Picker(NSLocalizedString("Presentation policy", comment: ""), selection: Binding(
+                    get: { server.toolPresentationPolicies[tool.toolId] ?? .inherit },
+                    set: { policy in
+                        var updated = server
+                        updated.toolPresentationPolicies[tool.toolId] = policy == .inherit ? nil : policy
+                        save(updated)
+                    }
+                )) {
+                    ForEach(ToolPresentationOverridePolicy.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+            } header: {
+                Text(NSLocalizedString("Tool presentation", comment: ""))
+            } footer: {
+                Text(NSLocalizedString("Overrides how this tool is exposed to the model. Inherit uses the server setting, then the global mode in Tool Center.", comment: ""))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
-            .disabled(MCPNativeCapabilityPolicy.requiresPerCallApproval(tool.toolId))
+            Section {
+                Picker(NSLocalizedString("审批策略", comment: ""), selection: Binding(
+                    get: { manager.approvalPolicy(serverID: server.id, toolId: tool.toolId) },
+                    set: { policy in var updated = server; updated.toolApprovalPolicies[tool.toolId] = policy; save(updated) }
+                )) {
+                    ForEach(MCPToolApprovalPolicy.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .disabled(MCPNativeCapabilityPolicy.requiresPerCallApproval(tool.toolId))
+            }
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
         }
         .formStyle(.grouped)
         .navigationTitle(tool.toolId)
+        .task {
+            shortcutManager = await ShortcutToolManager.prepareSharedInBackground()
+        }
         .onReceive(manager.$servers) { servers in
             if let current = servers.first(where: { $0.id == server.id }) { server = current }
             else { dismiss() }
@@ -242,6 +299,7 @@ private struct MacMCPToolSettings: View {
                 var updated = original
                 updated.setToolEnabled(tool.toolId, isEnabled: application.enabled)
                 updated.toolApprovalPolicies[tool.toolId] = application.approvalPolicy
+                updated.toolPresentationPolicies[tool.toolId] = application.presentationPolicy == .inherit ? nil : application.presentationPolicy
                 try await manager.saveServerInBackground(updated, replacing: original)
                 return application.execution
             }
