@@ -158,7 +158,7 @@ private final class AppLanguageBundle: Bundle, @unchecked Sendable {
 }
 #endif
 
-public enum ToolPermissionDecision: String {
+public enum ToolPermissionDecision: String, Sendable {
     case deny
     case allowOnce
     case allowForTool

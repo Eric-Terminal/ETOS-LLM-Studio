@@ -11,6 +11,7 @@
 //    运行环境与隔离角色标签的对话上下文，交由审查模型按实际效果（low/medium/high）决策。
 // ============================================================================
 
+import Combine
 import Foundation
 import os.log
 
@@ -558,7 +559,7 @@ public final class DefaultToolSmartApprovalEvaluator: ToolSmartReviewEvaluating,
 
     // MARK: - 上下文收集与模型解析
 
-    private enum ReviewerModelResolution: Sendable {
+    private enum ReviewerModelResolution: @unchecked Sendable {
         case resolved(RunnableModel)
         case missingDedicatedModel
         case noAvailableModel
@@ -618,7 +619,7 @@ public final class DefaultToolSmartApprovalEvaluator: ToolSmartReviewEvaluating,
                 }
             }
             if descriptionText.isEmpty {
-                descriptionText = routed.server.effectiveDescription(for: routed.tool)
+                descriptionText = routed.server.effectiveDescription(for: routed.tool) ?? ""
             }
             if schemaText.isEmpty, let schema = routed.tool.inputSchema {
                 schemaText = schema.prettyPrinted()
