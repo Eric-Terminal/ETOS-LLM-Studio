@@ -91,7 +91,6 @@ struct SettingsView: View {
     @ObservedObject private var announcementManager = AnnouncementManager.shared
     @ObservedObject private var pulseManager = DailyPulseManager.shared
     @ObservedObject private var deliveryCoordinator = DailyPulseDeliveryCoordinator.shared
-    @ObservedObject private var appConfig = AppConfigStore.shared
     let requestedDestination: SettingsNavigationDestination?
     @State private var coreSettingsDestination: CoreSettingsNavigationDestination?
     @State private var settingsResearchTask: Task<Void, Never>?
@@ -150,15 +149,16 @@ struct SettingsView: View {
                     DailyPulseView()
                         .environmentObject(viewModel)
                 } label: {
-                    HStack(spacing: 8) {
-                        settingsListIcon(.dailyPulse)
-                        Text(NSLocalizedString("每日脉冲", comment: "每日脉冲入口标题"))
-                        Spacer()
-                        if let status = dailyPulseEntryStatusText {
+                    if let status = dailyPulseEntryStatusText {
+                        LabeledContent {
                             Text(status)
                                 .etFont(.caption)
                                 .foregroundStyle(pulseManager.hasUnviewedTodayRun ? .blue : .secondary)
+                        } label: {
+                            SettingsListIconLabel("每日脉冲", icon: .dailyPulse)
                         }
+                    } else {
+                        SettingsListIconLabel("每日脉冲", icon: .dailyPulse)
                     }
                 }
 
@@ -487,15 +487,6 @@ struct SettingsView: View {
     }
 
     // MARK: - 辅助方法
-
-    @ViewBuilder
-    private func settingsListIcon(_ icon: SettingsListIcon) -> some View {
-        if appConfig.settingsColorfulIconsEnabled {
-            SettingsListIconView(icon: icon)
-        } else {
-            SettingsListPlainIconView(icon: icon)
-        }
-    }
 
     /// 根据公告类型返回对应图标
     @ViewBuilder

@@ -407,24 +407,16 @@ struct SettingsView: View {
         status: String?,
         statusColor: Color
     ) -> some View {
-        let title = NSLocalizedString(titleKey, comment: "设置列表状态入口标题")
-        HStack(spacing: 8) {
-            if usesNativeSettingsIcons {
-                SettingsListIconView(icon: icon)
-                Text(title)
-            } else {
-                Label {
-                    Text(title)
-                } icon: {
-                    Image(systemName: icon.legacySystemName)
-                }
-            }
-            Spacer()
-            if let status {
+        if let status {
+            HStack(spacing: 8) {
+                settingsNavigationLabel(titleKey, icon: icon)
+                Spacer()
                 Text(status)
                     .etFont(.caption2)
                     .foregroundStyle(statusColor)
             }
+        } else {
+            settingsNavigationLabel(titleKey, icon: icon)
         }
     }
 
