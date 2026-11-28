@@ -177,9 +177,6 @@ private struct ProviderManagementContentView: View {
     var body: some View {
         List {
             Section {
-                settingsIntroCard
-            }
-            Section {
                 // 排序保留在“模型顺序”分页，避免移动手势与此处的长按菜单争抢触摸。
                 ForEach(viewModel.providers) { provider in
                     NavigationLink {
@@ -268,33 +265,6 @@ private struct ProviderManagementContentView: View {
         if case .syncing = syncManager.state { return true }
         return false
     }
-
-    private var settingsIntroCard: some View {
-        NavigationLink {
-            ScrollView {
-                Text(ProviderCompanionTransferHelp.details)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-            }
-            .navigationTitle(ProviderCompanionTransferHelp.title)
-            .guideSettingsPageContext(
-                id: "provider-transfer-introduction",
-                title: ProviderCompanionTransferHelp.title,
-                documents: [GuideDocumentReference(id: "provider-model-basics", title: "Provider and Model Basics")],
-                settings: ProviderCompanionTransferHelp.guideSettings
-            )
-        } label: {
-            VStack(alignment: .leading) {
-                Text(ProviderCompanionTransferHelp.title)
-                Text(ProviderCompanionTransferHelp.summary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-
 }
 
 private struct ProviderConfigurationTabsView: View {

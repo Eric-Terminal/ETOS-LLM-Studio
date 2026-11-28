@@ -56,13 +56,17 @@ struct ProviderTransferRuntimeTests {
         model.providers = providers
         try await waitUntil {
             self.views(in: host.view).compactMap { $0 as? UICollectionView }.contains {
-                $0.numberOfSections > 1 && $0.numberOfItems(inSection: 1) == providers.count
+                $0.numberOfSections == 1 && $0.numberOfItems(inSection: 0) == providers.count
             }
         }
         let list = try #require(views(in: host.view).compactMap { $0 as? UICollectionView }.first {
-            $0.numberOfSections > 1 && $0.numberOfItems(inSection: 1) == providers.count
+            $0.numberOfSections == 1 && $0.numberOfItems(inSection: 0) == providers.count
         })
-        let indexPath = IndexPath(item: providers.count - 1, section: 1)
+        #expect(
+            !accessibilityObjects(list).contains { $0.accessibilityLabel?.contains(ProviderCompanionTransferHelp.title) == true },
+            "提供商管理列表顶部不应再常驻发送单个提供商说明卡片"
+        )
+        let indexPath = IndexPath(item: providers.count - 1, section: 0)
         list.scrollToItem(at: indexPath, at: .bottom, animated: false)
         try await waitUntil { list.cellForItem(at: indexPath) != nil }
         #expect(list.contentOffset.y > 0, "必须从已滚动的列表底部触发，覆盖旧提示被遮住的问题")
