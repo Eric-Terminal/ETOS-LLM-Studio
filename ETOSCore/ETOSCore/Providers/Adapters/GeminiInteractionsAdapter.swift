@@ -83,15 +83,23 @@ public final class GeminiInteractionsAdapter: APIAdapter {
             payload["generation_config"] = ["max_output_tokens": maxTokens]
         }
         if let tools, !tools.isEmpty {
-            payload["tools"] = stableToolDefinitions(tools, sanitizedName: geminiAdapter.sanitizedToolName).map { tool in
-                [
+            payload["tools"] = stableToolDefinitions(tools.filter { $0.kind == nil }, sanitizedName: geminiAdapter.sanitizedToolName).map { tool in
+                var function: [String: Any] = [
                     "type": "function", "name": geminiAdapter.sanitizedToolName(tool.name),
                     "description": tool.description,
                     "parameters": stableJSONSchemaValueForTransport(tool.parameters.toAny())
-                ] as [String: Any]
+                ]
+                if tool.deferLoading { function["defer_loading"] = true }
+                return function
             }
         }
         payload = mergedRequestPayload(payload, with: overrides)
+        if tools?.contains(where: { $0.kind == .nativeToolSearch || $0.deferLoading }) == true {
+            var definitions = payload["tools"] as? [[String: Any]] ?? []
+            let search = definitions.first { $0["type"] as? String == "tool_search" } ?? ["type": "tool_search"]
+            definitions.removeAll { $0["type"] as? String == "tool_search" }
+            payload["tools"] = [search] + definitions
+        }
         // 本地历史已经包含完整上下文，不能同时串联远端历史或启动无人接收结果的后台任务。
         payload.removeValue(forKey: "previous_interaction_id")
         payload.removeValue(forKey: "background")
@@ -115,17 +123,22 @@ public final class GeminiInteractionsAdapter: APIAdapter {
         return content
     }
 
-    func normalizedProvider(_ provider: Provider) -> Provider? {
+    func normalizedProvider(_ provider: Provider, usesToolSearch: Bool = false) -> Provider? {
         guard var url = geminiAdapter.normalizedGeminiBaseURL(from: provider.baseURL),
               let scheme = url.scheme, ["https", "http"].contains(scheme), url.host != nil else { return nil }
-        if url.path.isEmpty || url.path == "/" { url.appendPathComponent("v1") }
+        if usesToolSearch && !url.pathComponents.contains(where: { $0 == "v1" || $0 == "v1beta" }) {
+            url.appendPathComponent("v1beta")
+        } else if url.path.isEmpty || url.path == "/" {
+            url.appendPathComponent("v1")
+        }
         var result = provider
         result.baseURL = url.absoluteString
         return result
     }
 
     func makeRequest(for model: RunnableModel, payload: [String: Any], commonPayload: [String: Any] = [:]) -> URLRequest? {
-        guard let provider = normalizedProvider(model.provider), let baseURL = URL(string: provider.baseURL),
+        let usesToolSearch = (payload["tools"] as? [[String: Any]])?.contains { $0["type"] as? String == "tool_search" } == true
+        guard let provider = normalizedProvider(model.provider, usesToolSearch: usesToolSearch), let baseURL = URL(string: provider.baseURL),
               let key = (commonPayload[GeminiAdapter.apiKeyControlKey] as? String)
                 ?? (commonPayload[providerAPIKeyControlKey] as? String) ?? provider.nextAPIKey(), !key.isEmpty,
               JSONSerialization.isValidJSONObject(payload),

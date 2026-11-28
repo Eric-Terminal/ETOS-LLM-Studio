@@ -22,13 +22,31 @@ extension ChatService {
         MCPToolResultFormatter.isErrorResult(rawResult) ? .failed : .completed
     }
     
+    static func skillDeniedToolMessage(_ name: String) -> String {
+        String(format: NSLocalizedString("%@ 不在当前 Skill 的 allowed-tools 范围内，已拒绝调用。", comment: "Skill 白名单拒绝"), name)
+    }
+
     /// 处理单个工具调用
     func handleToolCall(
         _ toolCall: InternalToolCall,
         sessionID: UUID? = nil,
         agentRunID: UUID? = nil,
-        triggeringMessageID: UUID? = nil
+        triggeringMessageID: UUID? = nil,
+        presentation: RequestToolPresentation? = nil
     ) async -> ToolCallOutcome {
+        if toolCall.toolName == "inspect_tools" || toolCall.toolName == "call_tool" {
+            return await handleGatewayCall(toolCall, presentation: presentation, sessionID: sessionID,
+                                           agentRunID: agentRunID, triggeringMessageID: triggeringMessageID)
+        }
+        if let presentation, MCPManager.isMCPToolName(toolCall.toolName) || ShortcutToolManager.isShortcutToolName(toolCall.toolName),
+           !(await hasActiveRoute(toolCall.toolName, in: presentation)) {
+            let text = String(format: NSLocalizedString("Tool '%@' is unavailable in this request.", comment: "工具路由失效"), toolCall.toolName)
+            var record = toolCall
+            record.result = text
+            record.resultDisposition = .rejected
+            return ToolCallOutcome(message: ChatMessage(role: .tool, content: text, toolCalls: [record]), toolResult: text,
+                                   resultDisposition: .rejected, shouldAwaitUserSupplement: false, shouldPauseForConversation: false)
+        }
         logger.info("正在处理工具调用: \(toolCall.toolName)")
 
         var content = ""
@@ -52,10 +70,7 @@ extension ChatService {
                 runID: agentRunID,
                 exemptToolNames: [SkillManager.chatToolName, OpenAIResponsesLocalShellProtocol.toolName]
            )) {
-            let denied = String(
-                format: NSLocalizedString("%@ 不在当前 Skill 的 allowed-tools 范围内，已拒绝调用。", comment: "Skill allowed tools denied result"),
-                toolCall.toolName
-            )
+            let denied = Self.skillDeniedToolMessage(toolCall.toolName)
             return ToolCallOutcome(
                 message: ChatMessage(
                     role: .tool,

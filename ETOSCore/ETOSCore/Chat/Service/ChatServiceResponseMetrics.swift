@@ -59,6 +59,7 @@ extension ChatService {
     ) -> [String: JSONValue] {
         var merged = existing ?? [:]
         for (key, value) in incoming {
+            if key == OpenAIAdapter.streamOutputIndexKey || key == OpenAIAdapter.streamFullOutputKey { continue }
             if key == GeminiInteractionsAdapter.stepsKey {
                 merged[key] = GeminiInteractionsAdapter.mergingSteps(existing: merged[key], incoming: value)
             } else if key == OpenAIAdapter.responsesOutputItemsKey,
@@ -69,7 +70,33 @@ extension ChatService {
                 } else {
                     existingItems = []
                 }
-                merged[key] = .array(mergedProviderResponseOutputItems(existingItems, incoming: incomingItems))
+                if incoming[OpenAIAdapter.streamFullOutputKey] == .bool(true) {
+                    // completed 中的整个 output 已有官方顺序，匿名条目也不能再追加一次。
+                    merged[key] = value
+                    merged[OpenAIAdapter.streamOutputPositionsKey] = nil
+                } else if case .int(let position) = incoming[OpenAIAdapter.streamOutputIndexKey],
+                          incomingItems.count == 1 {
+                    var positions: [Int] = []
+                    if case .array(let saved) = merged[OpenAIAdapter.streamOutputPositionsKey] {
+                        positions = saved.compactMap { if case .int(let i) = $0 { return i }; return nil }
+                    }
+                    if positions.count == existingItems.count {
+                        var items = existingItems
+                        if let index = positions.firstIndex(of: position) {
+                            items[index] = incomingItems[0]
+                        } else {
+                            let index = positions.firstIndex { $0 > position } ?? positions.count
+                            positions.insert(position, at: index)
+                            items.insert(incomingItems[0], at: index)
+                        }
+                        merged[key] = .array(items)
+                        merged[OpenAIAdapter.streamOutputPositionsKey] = .array(positions.map(JSONValue.int))
+                    } else {
+                        merged[key] = .array(mergedProviderResponseOutputItems(existingItems, incoming: incomingItems))
+                    }
+                } else {
+                    merged[key] = .array(mergedProviderResponseOutputItems(existingItems, incoming: incomingItems))
+                }
             } else {
                 merged[key] = value
             }

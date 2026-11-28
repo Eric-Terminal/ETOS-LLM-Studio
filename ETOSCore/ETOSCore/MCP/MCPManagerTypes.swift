@@ -8,7 +8,7 @@
 
 import Foundation
 
-public struct MCPAvailableTool: Identifiable, Hashable {
+public struct MCPAvailableTool: Identifiable, Hashable, Sendable {
     public let id: String
     public let server: MCPServerConfiguration
     public let tool: MCPToolDescription

@@ -247,6 +247,12 @@ public class AnthropicAdapter: APIAdapter {
                 continue
             }
             
+            if msg.role == .assistant, let original = AnthropicSearchReplay.content(for: msg, sanitize: sanitizedToolName) {
+                let echo = shouldEchoReasoningMetadata(for: msg, mode: reasoningContentEchoMode)
+                let blocks = original.filter { echo || !["thinking", "redacted_thinking"].contains($0["type"] as? String ?? "") }
+                anthropicMessages.append(["role": "assistant", "content": blocks])
+                continue
+            }
             let msgImageAttachments = imageAttachments[msg.id] ?? []
             let hasMedia = !msgImageAttachments.isEmpty
             
@@ -380,7 +386,7 @@ public class AnthropicAdapter: APIAdapter {
         }
         
         if let tools = tools, !tools.isEmpty {
-            let anthropicTools = stableToolDefinitions(tools) { self.sanitizedToolName($0) }.map { tool -> [String: Any] in
+            let anthropicTools = stableToolDefinitions(tools.filter { $0.kind == nil }) { self.sanitizedToolName($0) }.map { tool -> [String: Any] in
                 var toolDef: [String: Any] = [
                     "name": sanitizedToolName(tool.name),
                     "description": tool.description
@@ -388,12 +394,34 @@ public class AnthropicAdapter: APIAdapter {
                 if let params = tool.parameters.toAny() as? [String: Any] {
                     toolDef["input_schema"] = stableJSONSchemaValueForTransport(params)
                 }
+                if tool.deferLoading { toolDef["defer_loading"] = true }
                 return toolDef
             }
             payload["tools"] = anthropicTools
         }
 
         payload = mergedRequestPayload(payload, with: passthroughAnthropicRequestOverrides(overrides))
+        if tools?.contains(where: { $0.kind == .nativeToolSearch || $0.deferLoading }) == true {
+            var definitions = payload["tools"] as? [[String: Any]] ?? []
+            let isSearch: ([String: Any]) -> Bool = { ($0["type"] as? String)?.hasPrefix("tool_search_tool_") == true }
+            let search = definitions.first(where: isSearch) ?? ["type": "tool_search_tool_bm25_20251119", "name": "tool_search_tool_bm25"]
+            definitions.removeAll(where: isSearch)
+            let custom = definitions.indices.filter { definitions[$0]["input_schema"] != nil }
+            if custom.allSatisfy({ definitions[$0]["defer_loading"] as? Bool == true }),
+               let smallest = custom.min(by: {
+                   let lhs = (try? JSONSerialization.data(withJSONObject: definitions[$0]).count) ?? 0
+                   let rhs = (try? JSONSerialization.data(withJSONObject: definitions[$1]).count) ?? 0
+                   return lhs < rhs
+               }) {
+                definitions[smallest].removeValue(forKey: "defer_loading")
+            }
+            payload["tools"] = [search] + definitions
+            var seen = Set<String>()
+            var flags = (request.value(forHTTPHeaderField: "anthropic-beta") ?? "").split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+            flags.append("advanced-tool-use-2025-11-20")
+            request.setValue(flags.filter { !$0.isEmpty && seen.insert($0).inserted }.joined(separator: ","), forHTTPHeaderField: "anthropic-beta")
+        }
         payload.removeValue(forKey: requestLogSuppressionControlKey)
 
         // 拒绝嵌套参数中的非有限数值，避免 JSONSerialization 抛出 Objective-C 异常。
@@ -548,6 +576,7 @@ public class AnthropicAdapter: APIAdapter {
             content: textContent,
             reasoningContent: reasoningContent,
             reasoningProviderSpecificFields: reasoningProviderSpecificFields,
+            providerResponseMetadata: AnthropicSearchReplay.metadata(from: data, hasSearch: contentBlocks.contains { AnthropicSearchReplay.isHosted($0.type) }),
             toolCalls: internalToolCalls.isEmpty ? nil : internalToolCalls,
             tokenUsage: makeTokenUsage(from: apiResponse.usage)
         )
@@ -558,6 +587,10 @@ public class AnthropicAdapter: APIAdapter {
     }
 
     public func parseStreamingResponse(line: String, responseFieldMappings: ProviderResponseFieldMappings?) -> ChatMessagePart? {
+        parseStreamingResponse(line: line, responseFieldMappings: responseFieldMappings, capturesSearch: true)
+    }
+
+    func parseStreamingResponse(line: String, responseFieldMappings: ProviderResponseFieldMappings?, capturesSearch: Bool) -> ChatMessagePart? {
         guard line.hasPrefix("data:") else { return nil }
         
         let dataString = String(line.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines))
@@ -566,7 +599,11 @@ public class AnthropicAdapter: APIAdapter {
             return nil
         }
         
-        let part = parseEvent(data, dataString: dataString)
+        var part = parseEvent(data, dataString: dataString)
+        if capturesSearch, let operation = AnthropicSearchReplay.streamOperation(data) {
+            if part == nil { part = ChatMessagePart() }
+            part?.providerResponseMetadata = [AnthropicSearchReplay.operationKey: operation]
+        }
         guard let mappings = responseFieldMappings, !mappings.isEmpty,
               let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return part }
         return ProviderMappedResponse(payload, format: .anthropic, streaming: true, mappings: mappings)

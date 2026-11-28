@@ -49,6 +49,8 @@ extension MCPServerStore {
             disabledToolIDsJSON: disabledToolIDsJSON,
             toolApprovalPoliciesJSON: toolPoliciesJSON,
             toolDescriptionOverridesJSON: toolDescriptionsJSON,
+            presentationPolicy: row["tool_presentation_policy"],
+            presentationPoliciesJSON: row["tool_presentation_policies_json"],
             oauthPayloadJSON: oauthPayloadJSON,
             streamResumptionToken: streamToken,
             infoJSON: nil,
@@ -132,6 +134,8 @@ extension MCPServerStore {
             disabledToolIds: disabledToolIDs,
             toolApprovalPolicies: toolPolicies,
             toolDescriptionOverrides: payload?.decodeToolDescriptionOverrides() ?? [:],
+            toolPresentationPolicy: payload?.presentationPolicy.flatMap(ToolPresentationOverridePolicy.init(rawValue:)) ?? .inherit,
+            toolPresentationPolicies: MCPServerStoreCodec.decodeJSONTextIfPresent([String: ToolPresentationOverridePolicy].self, from: payload?.presentationPoliciesJSON) ?? [:],
             streamResumptionToken: streamToken,
             sortIndex: header.sortIndex
         )

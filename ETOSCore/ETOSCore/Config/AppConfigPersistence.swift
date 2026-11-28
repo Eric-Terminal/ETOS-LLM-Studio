@@ -21,7 +21,8 @@ extension AppConfigStore {
             case .bool(let defaultValue):
                 result[key.rawValue] = (Persistence.readAppConfigInteger(key: key.rawValue) ?? (defaultValue ? 1 : 0)) != 0
             case .integer(let defaultValue):
-                result[key.rawValue] = Persistence.readAppConfigInteger(key: key.rawValue) ?? defaultValue
+                let stored = Persistence.readAppConfigInteger(key: key.rawValue) ?? defaultValue
+                result[key.rawValue] = normalizedIntegerValue(stored, for: key)
             case .real(let defaultValue):
                 let stored = Persistence.readAppConfigReal(key: key.rawValue) ?? defaultValue
                 result[key.rawValue] = normalizedRealValue(stored, for: key)
@@ -407,6 +408,11 @@ extension AppConfigStore {
         case .localLinuxDefaultShellPath: return .text(localLinuxDefaultShellPath)
         case .localLinuxDefaultSessionMode: return .text(localLinuxDefaultSessionMode)
         case .localLinuxDefaultTimeoutSeconds: return .integer(localLinuxDefaultTimeoutSeconds)
+        case .toolPresentationMode: return .text(toolPresentationMode.rawValue)
+        case .toolDeferredDeliveryTransport: return .text(toolDeferredDeliveryTransport.rawValue)
+        case .toolSchemaCompactionEnabled: return .bool(toolSchemaCompactionEnabled)
+        case .toolSchemaCompactionMaxBytes: return .integer(toolSchemaCompactionMaxBytes)
+        case .toolPresentationAutoThreshold: return .integer(toolPresentationAutoThreshold)
         case .localLinuxOutputPreviewBytes: return .integer(localLinuxOutputPreviewBytes)
         case .localLinuxLocalMCPOnDemand: return .bool(localLinuxLocalMCPOnDemand)
         case .localLinuxActivePromptProfileID: return .text(localLinuxActivePromptProfileID)

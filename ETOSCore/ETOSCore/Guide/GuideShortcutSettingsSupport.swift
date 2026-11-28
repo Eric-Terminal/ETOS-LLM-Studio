@@ -198,6 +198,7 @@ public enum GuideShortcutPreferencesSupport {
 }
 
 public struct GuideShortcutToolApplication: Sendable {
+    public let presentationPolicy: ToolPresentationOverridePolicy
     public let enabled: Bool
     public let runMode: ShortcutRunModeHint
     public let userDescription: String
@@ -207,8 +208,10 @@ public struct GuideShortcutToolApplication: Sendable {
         enabled: Bool,
         runMode: ShortcutRunModeHint,
         userDescription: String,
+        presentationPolicy: ToolPresentationOverridePolicy = .inherit,
         execution: GuideActionExecution
     ) {
+        self.presentationPolicy = presentationPolicy
         self.enabled = enabled
         self.runMode = runMode
         self.userDescription = userDescription
@@ -218,7 +221,7 @@ public struct GuideShortcutToolApplication: Sendable {
 
 public enum GuideShortcutToolSettingsSupport {
     private static let restoreToolName = "restore_shortcut_tool_after_guide_change"
-    private static let allowedKeys: Set<String> = ["enabled", "run_mode", "user_description"]
+    private static let allowedKeys: Set<String> = ["enabled", "run_mode", "user_description", "presentation_policy"]
 
     public static func snapshot(_ tool: ShortcutToolDefinition) -> GuidePageSnapshot {
         GuidePageSnapshot(fields: [
@@ -246,6 +249,7 @@ public enum GuideShortcutToolSettingsSupport {
                 label: NSLocalizedString("启用", comment: "快捷指令工具向导快照字段"),
                 value: .bool(tool.isEnabled)
             ),
+            "presentation_policy": GuideToolPresentationSettingsSupport.field(tool.presentationPolicy),
             "run_mode": GuideSnapshotField(
                 label: NSLocalizedString("运行模式", comment: "快捷指令工具向导快照字段"),
                 value: .string(tool.runModeHint.rawValue)
@@ -289,6 +293,9 @@ public enum GuideShortcutToolSettingsSupport {
                 newValue: .string(resolved.runMode.rawValue)
             ))
         }
+        if let mutation = GuideToolPresentationSettingsSupport.mutation(from: tool.presentationPolicy, to: resolved.presentation) {
+            mutations.append(mutation)
+        }
         let oldDescription = tool.userDescription ?? ""
         if resolved.userDescription != oldDescription {
             mutations.append(GuideSettingMutation(
@@ -329,6 +336,7 @@ public enum GuideShortcutToolSettingsSupport {
             mutations: [],
             arguments: [
                 "enabled": .bool(tool.isEnabled),
+                "presentation_policy": .string(tool.presentationPolicy.rawValue),
                 "run_mode": .string(tool.runModeHint.rawValue),
                 "user_description": .string(tool.userDescription ?? "")
             ]
@@ -337,6 +345,7 @@ public enum GuideShortcutToolSettingsSupport {
             enabled: resolved.enabled,
             runMode: resolved.runMode,
             userDescription: resolved.userDescription,
+            presentationPolicy: resolved.presentation,
             execution: GuideActionExecution(
                 message: String(
                     format: NSLocalizedString("已更新快捷指令工具“%@”。", comment: "快捷指令工具向导执行结果"),
@@ -350,7 +359,7 @@ public enum GuideShortcutToolSettingsSupport {
     private static func values(
         _ arguments: [String: JSONValue],
         tool: ShortcutToolDefinition
-    ) throws -> (enabled: Bool, runMode: ShortcutRunModeHint, userDescription: String) {
+    ) throws -> (enabled: Bool, runMode: ShortcutRunModeHint, userDescription: String, presentation: ToolPresentationOverridePolicy) {
         try GuideToolArguments.requireOnlyKeys(allowedKeys, in: arguments)
         let enabled = try GuideToolArguments.optionalBool("enabled", in: arguments) ?? tool.isEnabled
         let runMode: ShortcutRunModeHint
@@ -365,6 +374,7 @@ public enum GuideShortcutToolSettingsSupport {
         let description = try GuideToolArguments.optionalString("user_description", in: arguments)
             ?? tool.userDescription
             ?? ""
-        return (enabled, runMode, description.trimmingCharacters(in: .whitespacesAndNewlines))
+        return (enabled, runMode, description.trimmingCharacters(in: .whitespacesAndNewlines),
+                try GuideToolPresentationSettingsSupport.policy(arguments, current: tool.presentationPolicy))
     }
 }

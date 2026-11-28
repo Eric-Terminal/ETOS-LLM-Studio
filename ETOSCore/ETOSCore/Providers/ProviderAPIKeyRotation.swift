@@ -56,7 +56,9 @@ extension Provider {
         case "anthropic": result.setValue(key, forHTTPHeaderField: "x-api-key")
         default: result.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         }
-        applyHeaderOverrides(headerOverrides, apiKey: key, to: &result)
+        // 构建请求后协议层可能合并了 beta 标志；换钥只需要重新展开带凭据的覆盖头。
+        applyHeaderOverrides(headerOverrides.filter { $0.value.contains("{api_key}") || ["authorization", "x-api-key", "x-goog-api-key"].contains($0.key.lowercased()) },
+                             apiKey: key, to: &result)
         return (result, key)
     }
 

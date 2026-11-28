@@ -281,6 +281,11 @@ public enum AppConfigKey: String, CaseIterable, Sendable {
     case appToolsEnabledToolIDs = "appTools.enabledToolIDs"
     case appToolsKnownDefaultToolIDs = "appTools.knownDefaultToolIDs"
     case appToolsToolApprovalPolicies = "appTools.toolApprovalPolicies"
+    case toolPresentationMode = "tools.presentation.mode"
+    case toolPresentationAutoThreshold = "tools.presentation.autoThreshold"
+    case toolDeferredDeliveryTransport = "tools.presentation.deferredTransport"
+    case toolSchemaCompactionEnabled = "tools.schemaCompaction.enabled"
+    case toolSchemaCompactionMaxBytes = "tools.schemaCompaction.maxBytes"
     case mcpChatToolsEnabled = "mcp.chatToolsEnabled"
     case mcpToolCallTitleEnabled = "mcp.toolCallTitle.enabled"
     case mcpDeletedBuiltInServerIDs = "mcp.deletedBuiltInServerIDs"
@@ -524,6 +529,11 @@ public enum AppConfigKey: String, CaseIterable, Sendable {
             return .text(LocalLinuxChatPreviewPlacement.defaultPlacement.rawValue)
         case .browserAgentDelegateToIPhone:
             return .bool(false)
+        case .toolPresentationMode: return .text("automatic")
+        case .toolDeferredDeliveryTransport: return .text("gateway")
+        case .toolPresentationAutoThreshold: return .integer(8)
+        case .toolSchemaCompactionMaxBytes: return .integer(5000)
+        case .toolSchemaCompactionEnabled: return .bool(true)
         case .appToolsChatToolsEnabled,
              .mcpChatToolsEnabled,
              .mcpToolCallTitleEnabled,

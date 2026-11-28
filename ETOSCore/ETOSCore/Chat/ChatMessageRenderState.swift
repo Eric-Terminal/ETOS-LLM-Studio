@@ -24,6 +24,8 @@ public final class ChatMessageRenderState: ObservableObject, Identifiable {
     public private(set) var retainsStreamingAssistantWidth: Bool
     public let streamingMarkdownState: ETStreamingMarkdownRenderState
     @Published private var toolCallDisplayTitles: [String: String] = [:]
+    private var gatewayLabels: [String: String] = [:]
+    private var gatewayTargets: [String: String] = [:]
     private(set) var toolCallTitlePreparationTask: Task<Void, Never>?
     
     public init(message: ChatMessage, userContentPreview: ChatUserMessagePreview? = nil) {
@@ -92,23 +94,54 @@ public final class ChatMessageRenderState: ObservableObject, Identifiable {
     }
 
     public func toolCallDisplayTitle(for toolCallID: String, isEnabled: Bool) -> String? {
-        isEnabled ? toolCallDisplayTitles[toolCallID] : nil
+        (isEnabled ? toolCallDisplayTitles[toolCallID] : nil) ?? gatewayLabels[toolCallID]
+    }
+
+    /// 供气泡按真实工具选择卡片类型，协议记录仍持有模型发送的名称。
+    public func effectiveToolName(for call: InternalToolCall) -> String {
+        gatewayTargets[call.id] ?? call.toolName
     }
 
     private func prepareToolCallDisplayTitles() {
         toolCallTitlePreparationTask?.cancel()
         toolCallDisplayTitles = [:]
+        gatewayLabels = [:]
+        gatewayTargets = [:]
         guard let toolCalls = visualMessage.toolCalls, !toolCalls.isEmpty else { return }
 
         // 参数可能包含很长的脚本；双端气泡只读取预计算标题，不在渲染时解析 JSON。
         toolCallTitlePreparationTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let titles = toolCalls.reduce(into: [String: String]()) { titles, call in
-                guard !Task.isCancelled, MCPManager.isMCPToolName(call.toolName) else { return }
-                titles[call.id] = MCPToolCallTitleMetadata.parse(argumentsJSON: call.arguments).title
+            var preparedTitles: [String: String] = [:]
+            var preparedLabels: [String: String] = [:]
+            var preparedTargets: [String: String] = [:]
+            for call in toolCalls {
+                guard !Task.isCancelled else { return }
+                if call.toolName == "inspect_tools" {
+                    preparedLabels[call.id] = DeferredToolGateway.inspectionTitle(call.arguments)
+                } else if let inner = DeferredToolGateway.target(of: call) {
+                    preparedTargets[call.id] = inner.toolName
+                    if MCPManager.isMCPToolName(inner.toolName) {
+                        preparedLabels[call.id] = await MCPManager.shared.displayLabel(for: inner.toolName) ?? inner.toolName
+                        preparedTitles[call.id] = MCPToolCallTitleMetadata.parse(argumentsJSON: inner.arguments).title
+                    } else if ShortcutToolManager.isShortcutToolName(inner.toolName) {
+                        let manager = await ShortcutToolManager.prepareSharedInBackground()
+                        preparedLabels[call.id] = await manager.displayLabel(for: inner.toolName) ?? inner.toolName
+                    } else {
+                        preparedLabels[call.id] = inner.toolName
+                    }
+                } else if MCPManager.isMCPToolName(call.toolName) {
+                    preparedTitles[call.id] = MCPToolCallTitleMetadata.parse(argumentsJSON: call.arguments).title
+                }
             }
+            let titles = preparedTitles
+            let labels = preparedLabels
+            let targets = preparedTargets
             await MainActor.run { [weak self] in
                 // 切换消息版本后，旧参数的解析结果不能覆盖新版本的显示状态。
-                guard !Task.isCancelled, let self, self.toolCallDisplayTitles != titles else { return }
+                guard !Task.isCancelled, let self,
+                      self.toolCallDisplayTitles != titles || self.gatewayLabels != labels || self.gatewayTargets != targets else { return }
+                self.gatewayTargets = targets
+                self.gatewayLabels = labels
                 self.layoutRevision &+= 1
                 self.toolCallDisplayTitles = titles
             }

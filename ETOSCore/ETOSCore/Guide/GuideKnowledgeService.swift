@@ -271,12 +271,17 @@ public enum GuideDocumentCatalog {
         GuideDocument(
             id: "mcp-tools",
             title: "MCP 工具接入与聊天工具开关",
-            keywords: ["MCP", "工具", "服务器", "stdio", "HTTP", "审批", "接入MCP", "外部工具", "编辑工具描述"],
+            keywords: ["MCP", "工具", "服务器", "stdio", "HTTP", "审批", "接入MCP", "外部工具", "编辑工具描述", "工具呈递", "按需加载", "常驻", "presentation policy"],
             content: """
             在「设置 → 工具中心 → MCP 工具」中，可以给聊天模型接入外部 MCP（Model Context Protocol）服务器，或管理软件自带的 Apple 原生系统能力工具。注意**「添加并连接服务器」和「加入聊天工具」是分开的两步**：服务器保存甚至连上以后，还需要开启加入普通聊天，且确认里面的具体工具处于启用状态，聊天时模型才能调用它。
 
             怎么接入不同类型的服务器：
             远程服务器按服务方说明选择 `HTTP` 或 `SSE` 并填写地址、请求头或认证信息；本地 `stdio` 模式在 iPhone 与 Apple Watch 上依赖软件内置的本地 Linux 环境运行，在 Mac 上则直接启动电脑本机程序（通过标准输入输出通信，需提前在 Mac 上安装好 `node`、`uvx` 等对应运行环境）。Mac 的服务器详情页还支持手动查看和读取资源（Resources）、资源模板（需手动把模板 URI 里的变量替换成实际值）与提示词（Prompts，必填参数都填字符串）。
+
+            怎么控制服务器与单工具的「呈递策略」（常驻 vs 按需加载）：
+            你可以在 MCP 服务器详情页设置整台服务器的默认呈递策略（`presentation_policy`），也可以点进单个工具单独覆盖。优先级为：**单个工具设置 > 所属服务器设置 > 工具中心全局呈递模式**（默认选「继承」即依次沿用上级规则）。设为「按需加载」的工具平时不会把完整 JSON Schema 塞进顶层工具列表，等模型真正需要时再检索并调用；审批策略与启用检查仍在实际执行真实工具时正常生效。
+
+            Set a server's presentation policy to apply it to its tools. A tool's own always-present or on-demand policy takes priority; Inherit uses the server policy, then the global mode. Approval and availability are checked when the tool actually runs.
 
             怎么精简与自定义工具描述：
             点进单个 MCP 工具后，可以开关该工具、调整审批策略（涉及隐私或敏感系统操作的原生工具固定为「每次询问」，不能放宽），还能点「编辑工具描述」缩短发给模型的说明文字来省 Token（工具名称、输入 Schema 和执行方式不可修改）。在描述编辑器里，只有关闭默认开关（`use_default=false`）并点「保存」才会启用自定义描述（留空保存也是有效值）；切回 `use_default=true` 并保存则会恢复原描述。自定义描述与工具开关都会按服务器 ID 和工具 ID 持久记住，平时断连重连、切换开关或刷新工具列表（`tools/list`）都不会冲掉它，只有删除服务器才会一并清除。
@@ -371,9 +376,18 @@ public enum GuideDocumentCatalog {
         GuideDocument(
             id: "settings-tools",
             title: "工具中心与工具审批",
-            keywords: ["工具", "审批", "智能自动审批", "AI审查", "自动审批", "无人值守", "审查模型", "内置工具", "超时", "启用", "权限", "自动批准", "倒计时", "approval", "countdown", "自动同意工具"],
+            keywords: ["工具", "审批", "智能自动审批", "AI审查", "自动审批", "无人值守", "审查模型", "内置工具", "超时", "启用", "权限", "自动批准", "倒计时", "approval", "countdown", "自动同意工具", "工具呈递", "按需加载", "延迟加载", "工具过多", "节省上下文", "网关", "inspect_tools", "call_tool", "tool_search", "Schema 压缩"],
             content: """
-            「工具中心」统一管理普通聊天时 AI 可以使用的内置工具、MCP 工具服务器、快捷指令工具、Agent Skills、会话浏览器（Browser Agent），以及控制安全边界的「工具审批 / 审批自动化」。注意工具「已添加」「已启用」「已加入聊天」和「当前会话可用」是不同层级：哪怕总开关和单项开关都开了，如果当前聊天会话开启了「会话工具隔离」、外部服务尚未连上，或者审批未通过，模型也不会直接执行它；平时关掉某个工具只会让聊天暂时不用它，不会删掉你配好的参数。
+            「工具中心」统一管理普通聊天时 AI 可以使用的内置工具、MCP 工具服务器、快捷指令工具、Agent Skills、会话浏览器（Browser Agent），以及控制上下文体积的「工具呈递与上下文优化」和控制安全边界的「审批自动化」。注意工具「已添加」「已启用」「已加入聊天」和「当前会话可用」是不同层级：哪怕总开关和单项开关都开了，如果当前聊天会话开启了「会话工具隔离」、外部服务尚未连上，或者审批未通过，模型也不会直接执行它；平时关掉某个工具只会让聊天暂时不用它，不会删掉你配好的参数。
+
+            工具太多占用上下文怎么办（工具呈递与超长 Schema 压缩）：
+            1. 三种全局呈递模式：默认「自动按需」（`automatic`）会统计当次请求可用的 MCP 与快捷指令候选工具数量，不超过阈值（默认 `8` 个，可调 `1–64`）时直接常驻展示，超过阈值后自动将未手动锁定的工具转为按需加载；也可切为「全部常驻」（`eager`）或「全部按需」（`deferred`）。核心内置控制工具（如记忆读写、网页卡片、结构化提问、系统时间、`use_skill` 与本地 Shell）始终常驻。单个工具或整台 MCP 服务器都可单独设为「常驻」或「按需」覆盖全局规则。
+            2. 两种按需传输协议（严格按你的选择执行，不做隐藏静默切换）：
+               - 「通用客户端网关」（`gateway`，默认推荐）：兼容所有第三方 OpenAI Chat Completions 中转站、传统 Gemini、Anthropic 及本地 GGUF 模型。请求顶层只暴露 `inspect_tools` 与 `call_tool` 两个固定网关工具以保持前缀 KV 缓存稳定，并在系统提示词附上精简工具目录；模型先按需检索工具参数，再通过 `call_tool` 调用真实工具（软件会在审批前用完整原始 Schema 预校验必填参数并给出纠错提示）。
+               - 「服务商原生延迟加载」（`provider_native`）：在原生支持该特性的协议（OpenAI `Responses`、Anthropic `Messages`、Google `Gemini Interactions`）上下发官方 `tool_search` 与 `defer_loading: true`；其余无原生字段的协议（Chat Completions、传统 Gemini `:generateContent`、本地模型）仍使用客户端网关。注意：部分老模型或第三方中转站可能不支持原生 `tool_search` 并直接报错，遇到接口拒绝时切回「通用客户端网关」即可。
+            3. 超长参数 Schema 自动瘦身：默认对超过 `5000` UTF-8 字节（可调 `1024–65536`）的臃肿工具 JSON Schema 逐轮精简深层注释、本地 `$ref/$defs` 与深层嵌套对象，同时完整保留顶层参数名和 `required` 必填项。
+
+            Automatic presentation counts eligible MCP and shortcut tools for each request (up to 8 shown directly by default; above the threshold, inherited tools load on demand). Universal gateway lists tools concisely by source and exposes inspect_tools and call_tool across all APIs and relays while keeping the tool prefix cache stable. Provider native uses official hosted tool search on OpenAI Responses, Anthropic Messages, and Gemini Interactions (other protocols use the gateway; if a relay or model rejects native tool search, switch back to Universal gateway). Schema compaction trims oversized tool schemas above 5000 bytes while preserving top-level properties and required fields.
 
             内置工具与各端原生能力差异：
             1. 内置工具开关：网页卡片、向用户发起选项提问、获取系统时间各自有独立开关；「记忆写入」需要同时开启记忆总开关和写入开关，「主动检索记忆」还需要开启主动检索开关并把检索条数（Top K）设为大于 `0`（会话工具隔离会影响全部内置工具，记忆隔离只影响记忆工具）。

@@ -255,7 +255,12 @@ extension GeminiAdapter {
                     "description": tool.description
                 ]
                 if let params = tool.parameters.toAny() as? [String: Any] {
-                    funcDef["parameters"] = normalizedGeminiToolParameters(params)
+                    if tool.name == "call_tool" {
+                        // Schema 消息无法表达任意属性，网关必须保留 arguments 的开放对象语义。
+                        funcDef["parametersJsonSchema"] = stableJSONSchemaValueForTransport(params)
+                    } else {
+                        funcDef["parameters"] = normalizedGeminiToolParameters(params)
+                    }
                 }
                 return funcDef
             }

@@ -75,6 +75,8 @@ struct MCPServerPayloadRecord: Codable, FetchableRecord, MutablePersistableRecor
         case disabledToolIDsJSON = "disabled_tool_ids_json"
         case toolApprovalPoliciesJSON = "tool_approval_policies_json"
         case toolDescriptionOverridesJSON = "tool_description_overrides_json"
+        case presentationPolicy = "tool_presentation_policy"
+        case presentationPoliciesJSON = "tool_presentation_policies_json"
         case oauthPayloadJSON = "oauth_payload_json"
         case streamResumptionToken = "stream_resumption_token"
         case infoJSON = "info_json"
@@ -90,6 +92,8 @@ struct MCPServerPayloadRecord: Codable, FetchableRecord, MutablePersistableRecor
     var disabledToolIDsJSON: String?
     var toolApprovalPoliciesJSON: String?
     var toolDescriptionOverridesJSON: String?
+    var presentationPolicy: String?
+    var presentationPoliciesJSON: String?
     var oauthPayloadJSON: String?
     var streamResumptionToken: String?
     var infoJSON: String?
@@ -105,6 +109,8 @@ struct MCPServerPayloadRecord: Codable, FetchableRecord, MutablePersistableRecor
         disabledToolIDsJSON: String?,
         toolApprovalPoliciesJSON: String?,
         toolDescriptionOverridesJSON: String? = nil,
+        presentationPolicy: String? = nil,
+        presentationPoliciesJSON: String? = nil,
         oauthPayloadJSON: String?,
         streamResumptionToken: String?,
         infoJSON: String?,
@@ -119,6 +125,8 @@ struct MCPServerPayloadRecord: Codable, FetchableRecord, MutablePersistableRecor
         self.disabledToolIDsJSON = disabledToolIDsJSON
         self.toolApprovalPoliciesJSON = toolApprovalPoliciesJSON
         self.toolDescriptionOverridesJSON = toolDescriptionOverridesJSON
+        self.presentationPolicy = presentationPolicy
+        self.presentationPoliciesJSON = presentationPoliciesJSON
         self.oauthPayloadJSON = oauthPayloadJSON
         self.streamResumptionToken = streamResumptionToken
         self.infoJSON = infoJSON
@@ -130,6 +138,9 @@ struct MCPServerPayloadRecord: Codable, FetchableRecord, MutablePersistableRecor
 
     init(server: MCPServerConfiguration, metadata: MCPServerMetadataCache?) {
         id = server.id.uuidString
+        presentationPolicy = server.toolPresentationPolicy == .inherit ? nil : server.toolPresentationPolicy.rawValue
+        let overrides = server.toolPresentationPolicies.filter { $0.value != .inherit }
+        presentationPoliciesJSON = overrides.isEmpty ? nil : MCPServerStoreCodec.encodeJSONTextIfPresent(overrides)
         streamResumptionToken = server.streamResumptionToken
         disabledToolIDsJSON = server.disabledToolIds.isEmpty ? nil : MCPServerStoreCodec.encodeJSONTextIfPresent(server.disabledToolIds)
         toolApprovalPoliciesJSON = server.toolApprovalPolicies.isEmpty ? nil : MCPServerStoreCodec.encodeJSONTextIfPresent(server.toolApprovalPolicies)

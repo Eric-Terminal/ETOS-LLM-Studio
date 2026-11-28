@@ -604,7 +604,8 @@ extension OpenAIAdapter {
         )
     }
 
-    func responsesProviderMetadata(response: [String: Any]? = nil, outputItem: [String: Any]? = nil) -> [String: JSONValue]? {
+    func responsesProviderMetadata(response: [String: Any]? = nil, outputItem: [String: Any]? = nil,
+                                   outputIndex: Int? = nil) -> [String: JSONValue]? {
         var metadata: [String: JSONValue] = [:]
 
         if let responseID = response?["id"] as? String, !responseID.isEmpty {
@@ -622,7 +623,9 @@ extension OpenAIAdapter {
         if let outputItem,
            let item = jsonValue(fromJSONObject: outputItem) {
             outputItems.append(item)
+            if let outputIndex { metadata[Self.streamOutputIndexKey] = .int(outputIndex) }
         }
+        if response?["output"] != nil, !outputItems.isEmpty { metadata[Self.streamFullOutputKey] = .bool(true) }
         if !outputItems.isEmpty {
             metadata[Self.responsesOutputItemsKey] = .array(outputItems)
         }
@@ -680,7 +683,7 @@ extension OpenAIAdapter {
             if let status = item?["status"] as? String, !status.isEmpty {
                 providerSpecificFields[Self.responsesOutputItemStatusKey] = .string(status)
             }
-            let responseMetadata = item.flatMap { responsesProviderMetadata(outputItem: $0) }
+            let responseMetadata = item.flatMap { responsesProviderMetadata(outputItem: $0, outputIndex: payload["output_index"] as? Int) }
             return ChatMessagePart(
                 providerResponseMetadata: responseMetadata,
                 toolCallDeltas: [
@@ -700,7 +703,7 @@ extension OpenAIAdapter {
                   let itemType = item["type"] as? String else {
                 return nil
             }
-            let responseMetadata = responsesProviderMetadata(outputItem: item)
+            let responseMetadata = responsesProviderMetadata(outputItem: item, outputIndex: payload["output_index"] as? Int)
             if itemType == "reasoning",
                let reasoningItem = jsonValue(fromJSONObject: item) {
                 return ChatMessagePart(
@@ -756,7 +759,7 @@ extension OpenAIAdapter {
                   let itemType = item["type"] as? String else {
                 return nil
             }
-            let responseMetadata = responsesProviderMetadata(outputItem: item)
+            let responseMetadata = responsesProviderMetadata(outputItem: item, outputIndex: payload["output_index"] as? Int)
             guard itemType == "reasoning" else {
                 if itemType == "shell_call" {
                     let callID = (item["call_id"] as? String) ?? (item["id"] as? String)

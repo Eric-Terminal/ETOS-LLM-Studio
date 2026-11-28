@@ -84,6 +84,13 @@ public struct MCPServerConfiguration: Codable, Identifiable, Hashable, Sendable 
     public var toolApprovalPolicies: [String: MCPToolApprovalPolicy]
     /// 与服务器元数据分开保存，tools/list 刷新不能覆盖用户编辑；空字符串也是有效覆盖。
     public var toolDescriptionOverrides: [String: String]
+    public var toolPresentationPolicy: ToolPresentationOverridePolicy
+    public var toolPresentationPolicies: [String: ToolPresentationOverridePolicy]
+
+    public func resolvedPresentationPolicy(for toolId: String) -> ToolPresentationOverridePolicy {
+        let override = toolPresentationPolicies[toolId] ?? .inherit
+        return override == .inherit ? toolPresentationPolicy : override
+    }
     public var streamResumptionToken: String?
     public var sortIndex: Int
 
@@ -96,6 +103,8 @@ public struct MCPServerConfiguration: Codable, Identifiable, Hashable, Sendable 
         disabledToolIds: [String] = [],
         toolApprovalPolicies: [String: MCPToolApprovalPolicy] = [:],
         toolDescriptionOverrides: [String: String] = [:],
+        toolPresentationPolicy: ToolPresentationOverridePolicy = .inherit,
+        toolPresentationPolicies: [String: ToolPresentationOverridePolicy] = [:],
         streamResumptionToken: String? = nil,
         sortIndex: Int = 0
     ) {
@@ -107,6 +116,8 @@ public struct MCPServerConfiguration: Codable, Identifiable, Hashable, Sendable 
         self.disabledToolIds = disabledToolIds
         self.toolApprovalPolicies = toolApprovalPolicies
         self.toolDescriptionOverrides = toolDescriptionOverrides
+        self.toolPresentationPolicy = toolPresentationPolicy
+        self.toolPresentationPolicies = toolPresentationPolicies.filter { $0.value != .inherit }
         self.streamResumptionToken = streamResumptionToken?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.sortIndex = sortIndex
     }
@@ -121,7 +132,7 @@ extension MCPServerConfiguration {
         case isSelectedForChat
         case disabledToolIds
         case toolApprovalPolicies
-        case toolDescriptionOverrides
+        case toolDescriptionOverrides, toolPresentationPolicy, toolPresentationPolicies
         case streamResumptionToken
         case sortIndex
     }
@@ -136,6 +147,8 @@ extension MCPServerConfiguration {
         disabledToolIds = try container.decodeIfPresent([String].self, forKey: .disabledToolIds) ?? []
         toolApprovalPolicies = try container.decodeIfPresent([String: MCPToolApprovalPolicy].self, forKey: .toolApprovalPolicies) ?? [:]
         toolDescriptionOverrides = try container.decodeIfPresent([String: String].self, forKey: .toolDescriptionOverrides) ?? [:]
+        toolPresentationPolicy = try container.decodeIfPresent(ToolPresentationOverridePolicy.self, forKey: .toolPresentationPolicy) ?? .inherit
+        toolPresentationPolicies = try container.decodeIfPresent([String: ToolPresentationOverridePolicy].self, forKey: .toolPresentationPolicies)?.filter { $0.value != .inherit } ?? [:]
         sortIndex = try container.decodeIfPresent(Int.self, forKey: .sortIndex) ?? 0
         let decodedToken = try container.decodeIfPresent(String.self, forKey: .streamResumptionToken)
         if let decodedToken {
@@ -166,6 +179,13 @@ extension MCPServerConfiguration {
         }
         if !normalizedToolApprovalPolicies.isEmpty {
             try container.encode(normalizedToolApprovalPolicies, forKey: .toolApprovalPolicies)
+        }
+        if toolPresentationPolicy != .inherit {
+            try container.encode(toolPresentationPolicy, forKey: .toolPresentationPolicy)
+        }
+        let overrides = toolPresentationPolicies.filter { $0.value != .inherit }
+        if !overrides.isEmpty {
+            try container.encode(overrides, forKey: .toolPresentationPolicies)
         }
         if !toolDescriptionOverrides.isEmpty {
             try container.encode(toolDescriptionOverrides, forKey: .toolDescriptionOverrides)

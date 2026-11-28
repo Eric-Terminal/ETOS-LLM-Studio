@@ -29,6 +29,9 @@ struct ProviderResponseStreamParser {
     let adapter: APIAdapter
     let provider: Provider
     private var expectsError = false
+    private var anthropicReplay = AnthropicSearchReplay()
+    private var interactionsSearchIndices = Set<Int>()
+    private let capturesAnthropicSearch: Bool
     private var partialJSON = Data()
     private var partialUsesSSE = false
     private(set) var failureBody: String?
@@ -36,7 +39,8 @@ struct ProviderResponseStreamParser {
     private var oneHourWrites: Int?
     private var reportedWrites: Int?
 
-    init(adapter: APIAdapter, provider: Provider) {
+    init(adapter: APIAdapter, provider: Provider, capturesAnthropicSearch: Bool = true) {
+        self.capturesAnthropicSearch = capturesAnthropicSearch
         self.adapter = adapter
         self.provider = provider
     }
@@ -71,7 +75,31 @@ struct ProviderResponseStreamParser {
                 }
             }
         }
-        guard var part = adapter.parseStreamingResponse(line: line, responseFieldMappings: mappings) else { return nil }
+        let parsed: ChatMessagePart?
+        if let anthropic = adapter as? AnthropicAdapter {
+            parsed = anthropic.parseStreamingResponse(line: line, responseFieldMappings: mappings, capturesSearch: capturesAnthropicSearch)
+        } else {
+            parsed = adapter.parseStreamingResponse(line: line, responseFieldMappings: mappings)
+        }
+        guard var part = parsed else { return nil }
+        if capturesAnthropicSearch, adapter is AnthropicAdapter { anthropicReplay.consume(&part) }
+        if adapter is GeminiInteractionsAdapter,
+           case .dictionary(let operations) = part.providerResponseMetadata?[GeminiInteractionsAdapter.stepsKey] {
+            for (key, operation) in operations {
+                guard let index = Int(key), case .dictionary(let fields) = operation,
+                      case .dictionary(let step) = fields["step"], case .string(let type) = step["type"] else { continue }
+                if type == "tool_search_call" || type == "tool_search_result" { interactionsSearchIndices.insert(index) }
+                else { interactionsSearchIndices.remove(index) }
+            }
+            if let deltas = part.toolCallDeltas, !interactionsSearchIndices.isEmpty {
+                // 检索与函数调用共用 arguments_delta 事件，只有函数调用交给本地执行。
+                let functions = deltas.filter { delta in
+                    guard let index = delta.index else { return true }
+                    return !interactionsSearchIndices.contains(index)
+                }
+                part.toolCallDeltas = functions.isEmpty ? nil : functions
+            }
+        }
         if !mappings[.errorMessage].isEmpty, case .failed = part.streamTermination, line.hasPrefix("data:") {
             failureBody = String(line.dropFirst(5))
         }

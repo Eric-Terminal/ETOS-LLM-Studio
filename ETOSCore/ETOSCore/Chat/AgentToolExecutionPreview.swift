@@ -29,6 +29,7 @@ public struct AgentToolExecutionPreviewSnapshot: Equatable, Identifiable, Sendab
     public var id: String { "\(messageID.uuidString)#\(toolCallID)" }
 
     init(messageID: UUID, toolCall: InternalToolCall) {
+        let toolCall = DeferredToolGateway.target(of: toolCall) ?? toolCall
         let hasResult = toolCall.result?.isEmpty == false
         self.messageID = messageID
         toolCallID = toolCall.id
@@ -36,7 +37,7 @@ public struct AgentToolExecutionPreviewSnapshot: Equatable, Identifiable, Sendab
         let presentedArguments = MCPManager.isMCPToolName(toolCall.toolName)
             ? MCPToolCallTitleMetadata.parse(argumentsJSON: toolCall.arguments)
             : MCPToolCallTitleMetadata.ParsedArguments(title: nil, argumentsJSON: toolCall.arguments)
-        displayTitle = presentedArguments.title
+        displayTitle = toolCall.toolName == "inspect_tools" ? DeferredToolGateway.inspectionTitle(toolCall.arguments) : presentedArguments.title
         let boundedArguments = Self.boundedPrefix(presentedArguments.argumentsJSON, limit: 6_000)
         let boundedResult = Self.boundedTail(toolCall.result ?? "", limit: 6_000)
         arguments = boundedArguments.text

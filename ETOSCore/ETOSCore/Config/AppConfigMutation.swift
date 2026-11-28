@@ -28,6 +28,7 @@ extension AppConfigStore {
 
     func setBool(_ value: Bool, for key: AppConfigKey) {
         switch key {
+        case .toolSchemaCompactionEnabled: toolSchemaCompactionEnabled = value
         case .syncProviders: syncProviders = value
         case .syncSessions: syncSessions = value
         case .syncBackgrounds: syncBackgrounds = value
@@ -139,6 +140,8 @@ extension AppConfigStore {
 
     func setInteger(_ value: Int, for key: AppConfigKey) {
         switch key {
+        case .toolSchemaCompactionMaxBytes: toolSchemaCompactionMaxBytes = value
+        case .toolPresentationAutoThreshold: toolPresentationAutoThreshold = value
         case .maxChatHistory: maxChatHistory = value
         case .maximumRequestRetries: maximumRequestRetries = Self.normalizedIntegerValue(value, for: key)
         case .contextCompressionReminderTokenThreshold:
@@ -205,6 +208,8 @@ extension AppConfigStore {
 
     func setText(_ value: String, for key: AppConfigKey) {
         switch key {
+        case .toolPresentationMode: toolPresentationMode = ToolPresentationMode(rawValue: value) ?? .automatic
+        case .toolDeferredDeliveryTransport: toolDeferredDeliveryTransport = ToolDeferredDeliveryTransport(rawValue: value) ?? .gateway
         case .syncBackupUploadEndpoint: syncBackupUploadEndpoint = value
         case .syncBackupS3Region: syncBackupS3Region = value
         case .syncBackupS3Bucket: syncBackupS3Bucket = value
@@ -611,6 +616,8 @@ extension AppConfigStore {
 
     nonisolated static func normalizedTextValue(_ value: String, for key: AppConfigKey) -> String {
         switch key {
+        case .toolPresentationMode: return (ToolPresentationMode(rawValue: value) ?? .automatic).rawValue
+        case .toolDeferredDeliveryTransport: return (ToolDeferredDeliveryTransport(rawValue: value) ?? .gateway).rawValue
         case .reasoningContentEchoMode:
             return ReasoningContentEchoMode.normalized(value).rawValue
         case .videoFrameExtractionMode:
@@ -653,6 +660,8 @@ extension AppConfigStore {
             return max(1, value)
         case .localLinuxDefaultTimeoutSeconds:
             return min(max(0, value), 4_294_967)
+        case .toolPresentationAutoThreshold: return min(64, max(1, value))
+        case .toolSchemaCompactionMaxBytes: return min(65536, max(1024, value))
         case .localLinuxOutputPreviewBytes:
             return max(4_096, value)
         case .videoFrameMaximumCount:

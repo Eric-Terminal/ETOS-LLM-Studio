@@ -322,6 +322,10 @@ extension OpenAIAdapter {
         }
 
         if let tools, !tools.isEmpty {
+            if tools.contains(where: { $0.kind == .nativeToolSearch || $0.deferLoading }),
+               !responsesTools.contains(where: { $0["type"] as? String == "tool_search" }) {
+                responsesTools.append(["type": "tool_search"])
+            }
             if let localShell = tools.first(where: { $0.kind == .openAIResponsesLocalShell }) {
                 var environment: [String: Any] = ["type": "local"]
                 if let rawSkills = localShell.providerSpecificFields?[OpenAIResponsesLocalShellProtocol.skillsField],
@@ -341,13 +345,15 @@ extension OpenAIAdapter {
             }.map { tool -> [String: Any] in
                 let rawParams = tool.parameters.toAny() as? [String: Any] ?? [:]
                 let functionParams = normalizedOpenAIToolParameters(rawParams)
-                return [
+                var definition: [String: Any] = [
                     "type": "function",
                     "name": sanitizedToolName(tool.name),
                     "description": tool.description,
                     "parameters": functionParams,
                     "strict": false
                 ]
+                if tool.deferLoading { definition["defer_loading"] = true }
+                return definition
             }
             for functionTool in functionTools {
                 let name = functionTool["name"] as? String

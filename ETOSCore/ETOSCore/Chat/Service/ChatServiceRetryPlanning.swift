@@ -377,7 +377,8 @@ extension ChatService {
         sourceMessageID: UUID,
         loadingMessageID: UUID,
         sessionID: UUID,
-        agentRunID: UUID
+        agentRunID: UUID,
+        presentation: RequestToolPresentation? = nil
     ) async -> ResumedToolCallRequest {
         var storedMessages = messagesSnapshot(for: sessionID)
         guard let sourceIndex = storedMessages.firstIndex(where: { $0.id == sourceMessageID }),
@@ -456,7 +457,8 @@ extension ChatService {
                 call,
                 sessionID: sessionID,
                 agentRunID: agentRunID,
-                triggeringMessageID: attemptMetadata?.groupID
+                triggeringMessageID: attemptMetadata?.groupID,
+                presentation: presentation
             )
             let result = (outcome.toolResult ?? outcome.message.content)
                 .trimmingCharacters(in: .whitespacesAndNewlines)

@@ -87,10 +87,22 @@ extension GeminiInteractionsAdapter {
             result.providerResponseMetadata = stepMetadata(index: index, operation: "delta", value: delta)
             return result
         case "step.stop":
+            if let index = event["index"] as? Int, let step = event["step"] as? [String: Any] {
+                return ChatMessagePart(providerResponseMetadata: stepMetadata(index: index, operation: "step", value: step), tokenUsage: usage)
+            }
             return ChatMessagePart(tokenUsage: usage)
         case "interaction.completed":
             guard let interaction = event["interaction"] as? [String: Any] else { return nil }
+            var metadata: [String: JSONValue]?
+            if let steps = interaction["steps"] as? [[String: Any]], !steps.isEmpty {
+                var completed: [String: JSONValue] = [:]
+                for (index, step) in steps.enumerated() where step["type"] as? String != "user_input" {
+                    if let value = jsonValue(step) { completed[String(index)] = .dictionary(["step": value]) }
+                }
+                metadata = [Self.stepsKey: .dictionary(completed)]
+            }
             return ChatMessagePart(
+                providerResponseMetadata: metadata,
                 tokenUsage: tokenUsage(interaction["usage"] as? [String: Any], count: count) ?? usage,
                 streamTermination: termination(interaction)
             )
@@ -250,12 +262,12 @@ extension GeminiInteractionsAdapter {
     func replaySteps(for message: ChatMessage) -> [[String: Any]]? {
         guard let stored = message.providerResponseMetadata?[Self.stepsKey]?.toAny() as? [String: [String: Any]] else { return nil }
         var steps = stored.keys.sorted { (Int($0) ?? 0) < (Int($1) ?? 0) }.compactMap { stored[$0] }
-        for index in steps.indices where steps[index]["type"] as? String == "function_call" {
+        for index in steps.indices where ["function_call", "tool_search_call"].contains(steps[index]["type"] as? String ?? "") {
             if let arguments = steps[index]["arguments"] as? String {
                 guard let data = arguments.data(using: .utf8),
                       let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
                 steps[index]["arguments"] = object
-            } else if steps[index]["arguments"] == nil {
+            } else if steps[index]["arguments"] == nil, steps[index]["type"] as? String == "function_call" {
                 // 零参数工具可能只有起始事件，没有参数分片；回放仍需要完整参数对象。
                 steps[index]["arguments"] = [String: Any]()
             }

@@ -151,6 +151,16 @@ public struct ShortcutDeepImportManifest: Codable, Hashable, Sendable {
 }
 
 public struct ShortcutToolDefinition: Codable, Identifiable, Hashable, Sendable {
+    static let presentationMetadataKey = "etosPresentationPolicy"
+
+    public var presentationPolicy: ToolPresentationOverridePolicy {
+        get {
+            guard case .string(let value) = metadata[Self.presentationMetadataKey] else { return .inherit }
+            return ToolPresentationOverridePolicy(rawValue: value) ?? .inherit
+        }
+        set { metadata[Self.presentationMetadataKey] = newValue == .inherit ? nil : .string(newValue.rawValue) }
+    }
+
     public var id: UUID
     public var name: String
     public var externalID: String?

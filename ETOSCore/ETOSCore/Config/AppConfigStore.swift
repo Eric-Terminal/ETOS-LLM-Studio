@@ -193,6 +193,30 @@ public final class AppConfigStore: ObservableObject {
     @Published public var localLinuxChatPreviewMode: String { didSet { write(.localLinuxChatPreviewMode, localLinuxChatPreviewMode) } }
     @Published public var localLinuxChatPreviewPlacement: String { didSet { write(.localLinuxChatPreviewPlacement, localLinuxChatPreviewPlacement) } }
 
+    @Published public var toolPresentationMode: ToolPresentationMode = .automatic {
+        didSet { write(.toolPresentationMode, toolPresentationMode.rawValue) }
+    }
+    @Published public var toolDeferredDeliveryTransport: ToolDeferredDeliveryTransport = .gateway {
+        didSet { write(.toolDeferredDeliveryTransport, toolDeferredDeliveryTransport.rawValue) }
+    }
+    @Published public var toolPresentationAutoThreshold = 8 {
+        didSet {
+            let normalized = Self.normalizedIntegerValue(toolPresentationAutoThreshold, for: .toolPresentationAutoThreshold)
+            if toolPresentationAutoThreshold != normalized { toolPresentationAutoThreshold = normalized }
+            write(.toolPresentationAutoThreshold, toolPresentationAutoThreshold)
+        }
+    }
+    @Published public var toolSchemaCompactionMaxBytes = 5000 {
+        didSet {
+            let normalized = Self.normalizedIntegerValue(toolSchemaCompactionMaxBytes, for: .toolSchemaCompactionMaxBytes)
+            if toolSchemaCompactionMaxBytes != normalized { toolSchemaCompactionMaxBytes = normalized }
+            write(.toolSchemaCompactionMaxBytes, toolSchemaCompactionMaxBytes)
+        }
+    }
+    @Published public var toolSchemaCompactionEnabled = true {
+        didSet { write(.toolSchemaCompactionEnabled, toolSchemaCompactionEnabled) }
+    }
+
     @Published public var aiTemperature: Double { didSet { write(.aiTemperature, aiTemperature) } }
     @Published public var aiTopP: Double { didSet { write(.aiTopP, aiTopP) } }
     @Published public var aiTemperatureEnabled: Bool { didSet { write(.aiTemperatureEnabled, aiTemperatureEnabled) } }
@@ -598,6 +622,19 @@ public final class AppConfigStore: ObservableObject {
         }
         Self.snapshotCache.replace(with: Self.snapshot(from: initialValues, includeLocalOnly: true))
 
+        if case .text(let mode) = initialValues[.toolPresentationMode] {
+            toolPresentationMode = ToolPresentationMode(rawValue: mode) ?? .automatic
+        }
+        if case .text(let transport) = initialValues[.toolDeferredDeliveryTransport] {
+            toolDeferredDeliveryTransport = ToolDeferredDeliveryTransport(rawValue: transport) ?? .gateway
+        }
+        if case .integer(let threshold) = initialValues[.toolPresentationAutoThreshold] {
+            toolPresentationAutoThreshold = Self.normalizedIntegerValue(threshold, for: .toolPresentationAutoThreshold)
+        }
+        if case .integer(let bytes) = initialValues[.toolSchemaCompactionMaxBytes] {
+            toolSchemaCompactionMaxBytes = Self.normalizedIntegerValue(bytes, for: .toolSchemaCompactionMaxBytes)
+        }
+        toolSchemaCompactionEnabled = Self.boolValue(.toolSchemaCompactionEnabled, initialValues: initialValues)
         syncProviders = Self.boolValue(.syncProviders, userDefaults: userDefaults)
         syncSessions = Self.boolValue(.syncSessions, userDefaults: userDefaults)
         syncBackgrounds = Self.boolValue(.syncBackgrounds, userDefaults: userDefaults)

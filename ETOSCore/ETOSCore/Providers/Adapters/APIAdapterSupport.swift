@@ -95,15 +95,10 @@ func stableToolDefinitions(
     _ tools: [InternalToolDefinition],
     sanitizedName: (String) -> String
 ) -> [InternalToolDefinition] {
-    tools.sorted { lhs, rhs in
-        let lhsFields = stableToolSortFields(for: lhs, sanitizedName: sanitizedName)
-        let rhsFields = stableToolSortFields(for: rhs, sanitizedName: sanitizedName)
-        for index in lhsFields.indices {
-            guard lhsFields[index] != rhsFields[index] else { continue }
-            return lhsFields[index] < rhsFields[index]
-        }
-        return false
-    }
+    // 排序键包含完整 Schema，排序过程中重复序列化会放大大型工具目录的开销。
+    tools.map { (tool: $0, fields: stableToolSortFields(for: $0, sanitizedName: sanitizedName)) }
+        .sorted { $0.fields.lexicographicallyPrecedes($1.fields) }
+        .map { $0.tool }
 }
 
 private func stableToolSortFields(
@@ -118,7 +113,8 @@ private func stableToolSortFields(
         tool.name,
         tool.description,
         tool.parameters.prettyPrintedCompact(),
-        tool.isBlocking ? "1" : "0"
+        tool.isBlocking ? "1" : "0",
+        tool.deferLoading ? "1" : "0"
     ]
 }
 

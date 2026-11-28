@@ -234,7 +234,7 @@ extension ChatService {
                 if isToolIsolationActive {
                     return nil
                 }
-                if message.toolCalls?.contains(where: { isMemoryToolName($0.toolName) }) == true {
+                if message.toolCalls?.contains(where: isMemoryToolCall) == true {
                     return nil
                 }
             }
@@ -244,7 +244,7 @@ extension ChatService {
                 sanitized.toolCalls = nil
                 sanitized.toolCallsPlacement = nil
             } else if let toolCalls = sanitized.toolCalls {
-                let retainedToolCalls = toolCalls.filter { !isMemoryToolName($0.toolName) }
+                let retainedToolCalls = toolCalls.filter { !isMemoryToolCall($0) }
                 sanitized.toolCalls = retainedToolCalls.isEmpty ? nil : retainedToolCalls
                 if retainedToolCalls.isEmpty {
                     sanitized.toolCallsPlacement = nil
@@ -263,8 +263,9 @@ extension ChatService {
         }
     }
 
-    private func isMemoryToolName(_ name: String) -> Bool {
-        name == "save_memory"
+    private func isMemoryToolCall(_ call: InternalToolCall) -> Bool {
+        let name = DeferredToolGateway.target(of: call)?.toolName ?? call.toolName
+        return name == "save_memory"
             || name == "search_memory"
             || MCPBuiltInAppToolServer.category(for: name) == .memory
     }

@@ -265,6 +265,7 @@ public enum GuideToolCatalog {
         parameters: objectSchema(properties: [
             "display_name": stringProperty("服务器显示名称"),
             "notes": stringProperty("备注，空字符串表示清除"),
+            "presentation_policy": GuideToolPresentationSettingsSupport.schema,
             "selected_for_chat": boolProperty("是否加入普通聊天工具"),
             "configuration": .dictionary([
                 "type": .string("object"),
@@ -278,6 +279,7 @@ public enum GuideToolCatalog {
         description: "提出当前 MCP 工具的启用状态与审批策略修改。原生敏感能力固定为每次询问。",
         parameters: objectSchema(properties: [
             "enabled": boolProperty("是否启用此工具"),
+            "presentation_policy": GuideToolPresentationSettingsSupport.schema,
             "approval_policy": .dictionary([
                 "type": .string("string"),
                 "enum": .array(MCPToolApprovalPolicy.allCases.map { .string($0.rawValue) }),
@@ -301,6 +303,7 @@ public enum GuideToolCatalog {
         description: "提出当前快捷指令工具的启用状态、运行模式或自定义描述修改。",
         parameters: objectSchema(properties: [
             "enabled": boolProperty("是否启用此工具"),
+            "presentation_policy": GuideToolPresentationSettingsSupport.schema,
             "run_mode": .dictionary([
                 "type": .string("string"),
                 "enum": .array(ShortcutRunModeHint.allCases.map { .string($0.rawValue) }),

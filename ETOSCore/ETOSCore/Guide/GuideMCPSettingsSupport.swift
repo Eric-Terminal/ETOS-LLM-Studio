@@ -23,7 +23,7 @@ public enum GuideMCPServerSettingsSupport {
     private static let allowedKeys: Set<String> = [
         "display_name",
         "notes",
-        "selected_for_chat",
+        "selected_for_chat", "presentation_policy",
         "configuration"
     ]
 
@@ -37,6 +37,7 @@ public enum GuideMCPServerSettingsSupport {
                 "description": .string(tool.description ?? ""),
                 "enabled": .bool(server.isToolEnabled(tool.toolId)),
                 "approval_policy": .string(server.approvalPolicy(for: tool.toolId).rawValue),
+                "presentation_policy": .string((server.toolPresentationPolicies[tool.toolId] ?? .inherit).rawValue),
                 "approval_locked": .bool(MCPNativeCapabilityPolicy.requiresPerCallApproval(tool.toolId))
             ])
         }
@@ -58,6 +59,7 @@ public enum GuideMCPServerSettingsSupport {
                 label: NSLocalizedString("用于聊天", comment: "MCP 向导快照字段"),
                 value: .bool(server.isSelectedForChat)
             ),
+            "presentation_policy": GuideToolPresentationSettingsSupport.field(server.toolPresentationPolicy),
             "configuration": GuideSnapshotField(
                 label: NSLocalizedString("连接配置", comment: "MCP 向导快照字段"),
                 value: safeConfigurationValue(server)
@@ -158,6 +160,7 @@ public enum GuideMCPServerSettingsSupport {
     ) throws -> MCPServerConfiguration {
         try GuideToolArguments.requireOnlyKeys(allowedKeys, in: arguments)
         var updated = server
+        updated.toolPresentationPolicy = try GuideToolPresentationSettingsSupport.policy(arguments, current: server.toolPresentationPolicy)
         if let displayName = try GuideToolArguments.optionalString("display_name", in: arguments) {
             let trimmed = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { throw GuideError.invalidToolArguments }
@@ -288,6 +291,7 @@ public enum GuideMCPServerSettingsSupport {
             "display_name": .string(server.displayName),
             "notes": .string(server.notes ?? ""),
             "selected_for_chat": .bool(server.isSelectedForChat),
+            "presentation_policy": .string(server.toolPresentationPolicy.rawValue),
             "configuration": safeConfigurationValue(server)
         ])
     }
@@ -410,9 +414,11 @@ public enum GuideMCPServerSettingsSupport {
 public struct GuideMCPToolApplication: Sendable {
     public let enabled: Bool
     public let approvalPolicy: MCPToolApprovalPolicy
+    public let presentationPolicy: ToolPresentationOverridePolicy
     public let execution: GuideActionExecution
 
-    public init(enabled: Bool, approvalPolicy: MCPToolApprovalPolicy, execution: GuideActionExecution) {
+    public init(enabled: Bool, approvalPolicy: MCPToolApprovalPolicy, presentationPolicy: ToolPresentationOverridePolicy = .inherit, execution: GuideActionExecution) {
+        self.presentationPolicy = presentationPolicy
         self.enabled = enabled
         self.approvalPolicy = approvalPolicy
         self.execution = execution
@@ -421,7 +427,7 @@ public struct GuideMCPToolApplication: Sendable {
 
 public enum GuideMCPToolSettingsSupport {
     private static let restoreToolName = "restore_mcp_tool_after_guide_change"
-    private static let allowedKeys: Set<String> = ["enabled", "approval_policy"]
+    private static let allowedKeys: Set<String> = ["enabled", "approval_policy", "presentation_policy"]
 
     public static func snapshot(
         server: MCPServerConfiguration,
@@ -462,6 +468,7 @@ public enum GuideMCPToolSettingsSupport {
                 label: NSLocalizedString("启用", comment: "MCP 工具向导快照字段"),
                 value: .bool(server.isToolEnabled(tool.toolId))
             ),
+            "presentation_policy": GuideToolPresentationSettingsSupport.field(server.toolPresentationPolicies[tool.toolId] ?? .inherit),
             "approval_policy": GuideSnapshotField(
                 label: NSLocalizedString("审批策略", comment: "MCP 工具向导快照字段"),
                 value: .string(server.approvalPolicy(for: tool.toolId).rawValue)
@@ -488,6 +495,9 @@ public enum GuideMCPToolSettingsSupport {
         var mutations: [GuideSettingMutation] = []
         let oldEnabled = server.isToolEnabled(tool.toolId)
         let oldPolicy = server.approvalPolicy(for: tool.toolId)
+        if let mutation = GuideToolPresentationSettingsSupport.mutation(from: server.toolPresentationPolicies[tool.toolId] ?? .inherit, to: resolved.presentation) {
+            mutations.append(mutation)
+        }
         if resolved.enabled != oldEnabled {
             mutations.append(GuideSettingMutation(
                 path: "enabled",
@@ -523,7 +533,7 @@ public enum GuideMCPToolSettingsSupport {
         server: MCPServerConfiguration,
         tool: MCPToolDescription
     ) throws -> GuideMCPToolApplication {
-        let resolved: (enabled: Bool, approvalPolicy: MCPToolApprovalPolicy)
+        let resolved: (enabled: Bool, approvalPolicy: MCPToolApprovalPolicy, presentation: ToolPresentationOverridePolicy)
         let undo: GuideActionProposal?
         if proposal.toolName == restoreToolName {
             resolved = try values(proposal.arguments, server: server, tool: tool)
@@ -541,6 +551,7 @@ public enum GuideMCPToolSettingsSupport {
                 mutations: [],
                 arguments: [
                     "enabled": .bool(server.isToolEnabled(tool.toolId)),
+                    "presentation_policy": .string((server.toolPresentationPolicies[tool.toolId] ?? .inherit).rawValue),
                     "approval_policy": .string(server.approvalPolicy(for: tool.toolId).rawValue)
                 ]
             )
@@ -548,6 +559,7 @@ public enum GuideMCPToolSettingsSupport {
         return GuideMCPToolApplication(
             enabled: resolved.enabled,
             approvalPolicy: resolved.approvalPolicy,
+            presentationPolicy: resolved.presentation,
             execution: GuideActionExecution(
                 message: String(
                     format: NSLocalizedString("已更新 MCP 工具“%@”。", comment: "MCP 工具向导执行结果"),
@@ -562,7 +574,7 @@ public enum GuideMCPToolSettingsSupport {
         _ arguments: [String: JSONValue],
         server: MCPServerConfiguration,
         tool: MCPToolDescription
-    ) throws -> (enabled: Bool, approvalPolicy: MCPToolApprovalPolicy) {
+    ) throws -> (enabled: Bool, approvalPolicy: MCPToolApprovalPolicy, presentation: ToolPresentationOverridePolicy) {
         try GuideToolArguments.requireOnlyKeys(allowedKeys, in: arguments)
         let enabled = try GuideToolArguments.optionalBool("enabled", in: arguments)
             ?? server.isToolEnabled(tool.toolId)
@@ -578,6 +590,6 @@ public enum GuideMCPToolSettingsSupport {
         let approvalPolicy = MCPNativeCapabilityPolicy.requiresPerCallApproval(tool.toolId)
             ? .askEveryTime
             : requestedPolicy
-        return (enabled, approvalPolicy)
+        return (enabled, approvalPolicy, try GuideToolPresentationSettingsSupport.policy(arguments, current: server.toolPresentationPolicies[tool.toolId] ?? .inherit))
     }
 }

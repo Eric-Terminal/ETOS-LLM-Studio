@@ -200,6 +200,16 @@ public final class ShortcutToolManager: ObservableObject {
         persistCurrentTools()
     }
 
+    public func toolPresentationPolicy(for id: UUID) -> ToolPresentationOverridePolicy {
+        tools.first { $0.id == id }?.presentationPolicy ?? .inherit
+    }
+
+    public func setToolPresentationPolicy(id: UUID, policy: ToolPresentationOverridePolicy) async throws {
+        guard let tool = tools.first(where: { $0.id == id }), tool.presentationPolicy != policy else { return }
+        try await saveSettingsInBackground(original: tool, isEnabled: tool.isEnabled, runMode: tool.runModeHint,
+                                           userDescription: tool.userDescription ?? "", presentationPolicy: policy)
+    }
+
     public func updateUserDescription(id: UUID, description: String) {
         guard let index = tools.firstIndex(where: { $0.id == id }) else { return }
         tools[index].userDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)

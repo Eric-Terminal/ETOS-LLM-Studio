@@ -14,11 +14,11 @@ public enum ShortcutToolSettingsWriteError: LocalizedError, Equatable {
 extension ShortcutToolStore {
     public static func saveSettingsDraft(
         original: ShortcutToolDefinition, isEnabled: Bool, runMode: ShortcutRunModeHint, userDescription: String,
-        generatedDescription: String? = nil
+        generatedDescription: String? = nil, presentationPolicy: ToolPresentationOverridePolicy? = nil
     ) throws -> [ShortcutToolDefinition] {
         let result = Persistence.withConfigDatabaseWrite { db in
             try saveSettingsDraft(original: original, isEnabled: isEnabled, runMode: runMode,
-                                  userDescription: userDescription, generatedDescription: generatedDescription, in: db)
+                                  userDescription: userDescription, generatedDescription: generatedDescription, presentationPolicy: presentationPolicy, in: db)
         }
         guard let result else { throw ShortcutToolSettingsWriteError.persistenceFailed }
         guard let tools = result else { throw ShortcutToolSettingsWriteError.changedExternally }
@@ -30,7 +30,7 @@ extension ShortcutToolStore {
     /// 比较和更新共用事务，不替换整个目录，其他工具与未知元数据原样保留。
     static func saveSettingsDraft(
         original: ShortcutToolDefinition, isEnabled: Bool, runMode: ShortcutRunModeHint,
-        userDescription: String, generatedDescription: String? = nil, in db: Database
+        userDescription: String, generatedDescription: String? = nil, presentationPolicy: ToolPresentationOverridePolicy? = nil, in db: Database
     ) throws -> [ShortcutToolDefinition]? {
         guard try loadTools(from: db).first(where: { $0.id == original.id }) == original else { return nil }
         let description = userDescription == (original.userDescription ?? "")
@@ -41,6 +41,15 @@ extension ShortcutToolStore {
             WHERE id = ?
             """, arguments: [isEnabled ? 1 : 0, runMode.rawValue, description, generatedDescription ?? original.generatedDescription,
                              Date().timeIntervalSince1970, original.id.uuidString])
+        if let presentationPolicy, presentationPolicy != original.presentationPolicy {
+            try db.execute(sql: "DELETE FROM shortcut_tool_metadata WHERE tool_id = ? AND meta_key = ?",
+                           arguments: [original.id.uuidString, ShortcutToolDefinition.presentationMetadataKey])
+            if presentationPolicy != .inherit {
+                let value = RelationalJSONValueCodec.encode(.string(presentationPolicy.rawValue))
+                try db.execute(sql: "INSERT INTO shortcut_tool_metadata (tool_id, meta_key, value_type, string_value) VALUES (?, ?, ?, ?)",
+                               arguments: [original.id.uuidString, ShortcutToolDefinition.presentationMetadataKey, value.type, value.stringValue])
+            }
+        }
         return try loadTools(from: db)
     }
 }
@@ -57,10 +66,10 @@ actor ShortcutToolPersistenceWorker {
 
     func saveSettings(
         original: ShortcutToolDefinition, isEnabled: Bool, runMode: ShortcutRunModeHint, userDescription: String,
-        generatedDescription: String? = nil
+        generatedDescription: String? = nil, presentationPolicy: ToolPresentationOverridePolicy? = nil
     ) throws -> ShortcutToolPersistenceResult {
         let tools = try ShortcutToolStore.saveSettingsDraft(original: original, isEnabled: isEnabled,
-                                                          runMode: runMode, userDescription: userDescription, generatedDescription: generatedDescription)
+                                                          runMode: runMode, userDescription: userDescription, generatedDescription: generatedDescription, presentationPolicy: presentationPolicy)
         return snapshot(tools: tools)
     }
 
@@ -89,10 +98,10 @@ extension ShortcutToolManager {
 
     public func saveSettingsInBackground(
         original: ShortcutToolDefinition, isEnabled: Bool, runMode: ShortcutRunModeHint, userDescription: String,
-        generatedDescription: String? = nil
+        generatedDescription: String? = nil, presentationPolicy: ToolPresentationOverridePolicy? = nil
     ) async throws {
         let result = try await backgroundPersistence.saveSettings(original: original, isEnabled: isEnabled,
-                                                                 runMode: runMode, userDescription: userDescription, generatedDescription: generatedDescription)
+                                                                 runMode: runMode, userDescription: userDescription, generatedDescription: generatedDescription, presentationPolicy: presentationPolicy)
         applyBackgroundState(result)
     }
 

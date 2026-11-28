@@ -90,7 +90,7 @@ public struct MCPServerInfo: Codable, Hashable {
     public var metadata: [String: JSONValue]?
 }
 
-public struct MCPToolDescription: Codable, Identifiable, Hashable {
+public struct MCPToolDescription: Codable, Identifiable, Hashable, Sendable {
     public var id: String { toolId }
 
     public let toolId: String

@@ -166,6 +166,7 @@ extension ChatService {
         requestStartedAt: Date,
         requestLogContext: RequestLogContext,
         availableTools: [InternalToolDefinition]?,
+        presentation: RequestToolPresentation? = nil,
         imageAttachments: [UUID: [ImageAttachment]] = [:]
     ) async {
         guard let record = localModelRecord(for: runnableModel) else {
@@ -212,7 +213,7 @@ extension ChatService {
                 from: messagesToSend,
                 imageAttachments: imageAttachments
             )
-            let localTools = LocalLLMChatMessageBuilder.toolDefinitions(from: availableTools)
+            let localTools = LocalLLMChatMessageBuilder.toolDefinitions(from: presentation?.presentedTools ?? availableTools)
             let options = LocalLLMGenerationOptions(
                 mmprojPath: localModelStore.mmprojURL(for: record)?.path,
                 loraPath: localModelStore.loraURL(for: record)?.path,
@@ -421,6 +422,7 @@ extension ChatService {
                 userMessage: userMessage,
                 wasTemporarySession: wasTemporarySession,
                 availableTools: availableTools,
+                presentation: presentation,
                 aiTemperature: aiTemperature,
                 aiTopP: aiTopP,
                 systemPrompt: systemPrompt,

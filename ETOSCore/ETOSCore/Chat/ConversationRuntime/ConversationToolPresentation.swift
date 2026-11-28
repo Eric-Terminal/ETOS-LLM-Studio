@@ -32,6 +32,7 @@ public struct ConversationToolTargetPresentation: Identifiable, Equatable, Senda
 public enum ConversationToolPresentationLoader {
     /// 返回空数组表示该工具不指向具体会话，或结果尚未包含可识别的目标。
     public static func loadTargets(for toolCall: InternalToolCall) -> [ConversationToolTargetPresentation] {
+        let toolCall = DeferredToolGateway.target(of: toolCall) ?? toolCall
         guard ConversationToolDefinitions.containsExposedName(toolCall.toolName) else { return [] }
         let targetIDs = targetSessionIDs(for: toolCall)
         guard !targetIDs.isEmpty else { return [] }

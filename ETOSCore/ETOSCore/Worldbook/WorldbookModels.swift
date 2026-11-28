@@ -731,6 +731,7 @@ private extension KeyedDecodingContainer where K == WorldbookEntry.CodingKeys {
 /// 内部工具定义，与服务商无关。
 public enum InternalToolKind: String, Codable, Hashable, Sendable {
     case openAIResponsesLocalShell = "openai_responses_local_shell"
+    case nativeToolSearch = "native_tool_search"
 }
 
 public struct InternalToolDefinition: Codable, Hashable, Sendable {
@@ -740,6 +741,7 @@ public struct InternalToolDefinition: Codable, Hashable, Sendable {
     public let isBlocking: Bool // 此工具是否需要阻塞主流程并等待返回结果
     /// nil 表示普通函数工具；非空值只由明确支持该原生工具的适配器消费。
     public let kind: InternalToolKind?
+    public let deferLoading: Bool
     public let providerSpecificFields: [String: JSONValue]?
 
     public init(
@@ -748,6 +750,7 @@ public struct InternalToolDefinition: Codable, Hashable, Sendable {
         parameters: JSONValue,
         isBlocking: Bool = true,
         kind: InternalToolKind? = nil,
+        deferLoading: Bool = false,
         providerSpecificFields: [String: JSONValue]? = nil
     ) {
         self.name = name
@@ -755,7 +758,26 @@ public struct InternalToolDefinition: Codable, Hashable, Sendable {
         self.parameters = parameters
         self.isBlocking = isBlocking
         self.kind = kind
+        self.deferLoading = deferLoading
         self.providerSpecificFields = providerSpecificFields
+    }
+}
+
+extension InternalToolDefinition {
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(name: values.decode(String.self, forKey: .name),
+                      description: values.decode(String.self, forKey: .description),
+                      parameters: values.decode(JSONValue.self, forKey: .parameters),
+                      isBlocking: values.decode(Bool.self, forKey: .isBlocking),
+                      kind: values.decodeIfPresent(InternalToolKind.self, forKey: .kind),
+                      deferLoading: values.decodeIfPresent(Bool.self, forKey: .deferLoading) ?? false,
+                      providerSpecificFields: values.decodeIfPresent([String: JSONValue].self, forKey: .providerSpecificFields))
+    }
+
+    func presented(parameters: JSONValue, deferred: Bool) -> Self {
+        Self(name: name, description: description, parameters: parameters, isBlocking: isBlocking,
+             kind: kind, deferLoading: deferred, providerSpecificFields: providerSpecificFields)
     }
 }
 

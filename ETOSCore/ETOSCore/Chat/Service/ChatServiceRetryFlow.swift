@@ -329,7 +329,8 @@ extension ChatService {
                     sourceMessageID: pendingToolCallMessageID,
                     loadingMessageID: loadingMessageID,
                     sessionID: currentSession.id,
-                    agentRunID: runtimeRunID
+                    agentRunID: runtimeRunID,
+                    presentation: await self.makeToolPresentation(requestTooling.tools, supportsNative: false, recoveringGateway: true)
                 )
                 guard resumedRequest.shouldContinueRequest else {
                     self.roleplayGroupTurns.setAuto(currentSession.id, operation: nil)
