@@ -15,11 +15,14 @@ public final class GuideStreamingState: ObservableObject {
     public private(set) var messageID: UUID?
     public private(set) var content = ""
     public private(set) var revision = 0
+    private var hasVisibleContent = false
+    public var visibleContent: String? { hasVisibleContent ? content : nil }
 
     func begin(messageID: UUID) {
         objectWillChange.send()
         self.messageID = messageID
         content.removeAll(keepingCapacity: true)
+        hasVisibleContent = false
         revision &+= 1
     }
 
@@ -27,6 +30,8 @@ public final class GuideStreamingState: ObservableObject {
         guard self.messageID == messageID, !delta.isEmpty else { return }
         objectWillChange.send()
         content.append(contentsOf: delta)
+        // 保留开头的缩进，首个非空白片段到达后才把累计正文交给视图。
+        hasVisibleContent = hasVisibleContent || delta.guideVisibleContent != nil
         revision &+= 1
     }
 
@@ -35,6 +40,7 @@ public final class GuideStreamingState: ObservableObject {
         objectWillChange.send()
         self.messageID = nil
         content.removeAll(keepingCapacity: false)
+        hasVisibleContent = false
         revision &+= 1
     }
 }
@@ -459,19 +465,19 @@ public final class GuideConversationController: ObservableObject {
                     publishStreamingContent(bufferedDelta, messageID: placeholderID)
                 }
                 guard let response = completedMessage else { throw GuideError.invalidResponse }
+                let calls = response.toolCalls ?? []
+                let message = GuideConversationMessage(
+                    id: placeholderID, role: .assistant, content: response.content, toolCalls: calls
+                )
                 if let index = messages.firstIndex(where: { $0.id == placeholderID }) {
-                    messages[index] = GuideConversationMessage(
-                        id: placeholderID,
-                        role: .assistant,
-                        content: response.content,
-                        toolCalls: response.toolCalls ?? []
-                    )
+                    messages[index] = message
                 }
                 resetStreamingContent(messageID: placeholderID)
-                requestHistory.append(response)
+                if message.visibleContent != nil || !calls.isEmpty {
+                    requestHistory.append(response)
+                }
                 scheduleHistorySave()
 
-                let calls = response.toolCalls ?? []
                 if calls.isEmpty {
                     removeEmptyAssistantMessage(id: placeholderID)
                     compactRequestHistoryAfterCompletedTurn()
@@ -662,8 +668,9 @@ public final class GuideConversationController: ObservableObject {
     }
 
     private func removeEmptyAssistantMessage(id: UUID) {
+        // 工具批次的状态仍供当前会话使用，即使本轮没有可见正文。
         messages.removeAll {
-            $0.id == id && $0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.toolCalls.isEmpty
+            $0.id == id && $0.visibleContent == nil && $0.toolCalls.isEmpty
         }
         if !messages.contains(where: { $0.id == id }) {
             latestTurnMessageIDs.remove(id)
@@ -701,16 +708,16 @@ public final class GuideConversationController: ObservableObject {
     /// 停止或失败时保留用户已经看到的部分回答；正常完成则由协议终态一次性写入最终消息。
     private func commitStreamingContent() {
         guard let messageID = streamingMessageID else { return }
-        if !streamingContent.isEmpty,
+        if let content = streamingState.visibleContent,
            let index = messages.firstIndex(where: { $0.id == messageID }) {
             let message = messages[index]
             messages[index] = GuideConversationMessage(
                 id: message.id,
                 role: message.role,
-                content: streamingContent,
+                content: content,
                 toolCalls: message.toolCalls
             )
-            requestHistory.append(ChatMessage(role: .assistant, content: streamingContent))
+            requestHistory.append(ChatMessage(role: .assistant, content: content))
         }
         resetStreamingContent(messageID: messageID)
     }
@@ -762,16 +769,12 @@ public final class GuideConversationController: ObservableObject {
     private func removeEmptyAssistantMessages() {
         let removedIDs = Set(messages.compactMap { message in
             message.role == .assistant
-                && message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && message.visibleContent == nil
                 && message.toolCalls.isEmpty
                 ? message.id
                 : nil
         })
-        messages.removeAll {
-            $0.role == .assistant
-                && $0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && $0.toolCalls.isEmpty
-        }
+        messages.removeAll { removedIDs.contains($0.id) }
         latestTurnMessageIDs.subtract(removedIDs)
     }
 

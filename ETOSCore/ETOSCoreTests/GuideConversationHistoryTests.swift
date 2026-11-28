@@ -25,22 +25,34 @@ extension GuideInfrastructureTests {
             InternalToolCall(id: "ordinary", toolName: "propose_setting", arguments: #"{"api_key":"secret-key"}"#,
                              result: "secret-body", resultDisposition: .completed)
         ]
-        let original = GuideConversationMessage(role: .assistant, content: "", toolCalls: calls)
+        let original = GuideConversationMessage(role: .assistant, content: "\n\n", toolCalls: calls)
+        let read = GuideConversationMessage(role: .assistant, content: "\t \n", toolCalls: [
+            InternalToolCall(id: "ordinary-read", toolName: GuideToolCatalog.listProviderTemplates.name,
+                             arguments: "{}", resultDisposition: .completed)
+        ])
+        let streaming = GuideConversationMessage(role: .assistant, content: "")
         let store = GuideConversationHistoryStore(directoryURL: directory)
         await store.save(GuideConversationHistorySnapshot(
-            messages: [original], requestHistory: [], streamingMessageID: nil, streamingContent: "",
+            messages: [read, original, streaming], requestHistory: [ChatMessage(role: .assistant, content: "\t ")],
+            streamingMessageID: streaming.id, streamingContent: "\n",
             latestUserMessageID: nil, latestUserMessageAllowsEditing: false
         ))
         let file = directory.appendingPathComponent("contextualHelp.json")
         let raw = try String(contentsOf: file, encoding: .utf8)
-        for forbidden in ["secret-", "api_key", "arguments", "dataImport", "toolCenter"] {
+        let archive = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+        #expect((archive?["turns"] as? [[String: Any]])?.isEmpty == true)
+        for forbidden in ["secret-", "api_key", "arguments", "dataImport", "toolCenter", "ordinary-read", streaming.id.uuidString] {
             #expect(!raw.contains(forbidden))
         }
         let reopened = GuideConversationHistoryStore(directoryURL: directory)
         var requested = false
         let observation = GuideNavigationCoordinator.shared.navigationRequests.sink { _ in requested = true }
         defer { observation.cancel() }
-        let message = try #require(await reopened.load()?.messages.first)
+        let restored = try #require(await reopened.load())
+        #expect(restored.messages.map(\.id) == [original.id])
+        #expect(restored.requestHistory.isEmpty)
+        let message = try #require(restored.messages.first)
+        #expect(message.visibleContent == nil)
         #expect(GuideNavigationSupport.suggestedDestinations(in: message) == [.worldbook, .feedbackCenter])
         #expect(GuideNavigationSupport.suggestedDestinations(in: message) == GuideNavigationSupport.suggestedDestinations(in: original))
         #expect(message.toolCalls.dropFirst().allSatisfy { $0.arguments == "{}" })
@@ -49,11 +61,18 @@ extension GuideInfrastructureTests {
 
         // 使用确切的旧版结构，避免用当前编码器制作的夹具掩盖兼容问题。
         let legacy = """
-        {"version":1,"messages":[{"id":"\(original.id.uuidString)","role":"assistant","content":"旧记录",
-        "tools":[{"id":"old","name":"\(name)","disposition":"completed"}]}],"turns":[],"latestUserMessageAllowsEditing":false}
+        {"version":1,"messages":[
+        {"id":"\(read.id.uuidString)","role":"assistant","content":"\\n\\n",
+        "tools":[{"id":"ordinary-read","name":"list_guide_provider_templates","disposition":"completed"}]},
+        {"id":"\(original.id.uuidString)","role":"assistant","content":"旧记录",
+        "tools":[{"id":"old","name":"\(name)","disposition":"completed"}]}],
+        "turns":[{"role":"assistant","content":" \\t"}],"latestUserMessageAllowsEditing":false}
         """
         try Data(legacy.utf8).write(to: file)
-        let old = try #require(await reopened.load()?.messages.first)
+        let legacyHistory = try #require(await reopened.load())
+        #expect(legacyHistory.messages.map(\.id) == [original.id])
+        #expect(legacyHistory.requestHistory.isEmpty)
+        let old = try #require(legacyHistory.messages.first)
         #expect(old.content == "旧记录")
         #expect(GuideNavigationSupport.suggestedDestinations(in: old).isEmpty)
     }

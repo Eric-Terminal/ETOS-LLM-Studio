@@ -36,7 +36,7 @@ private struct GuideStreamingObservedContent<Content: View>: View {
 /// 每条消息独立比较渲染输入，流式增量只允许刷新当前回答，历史 Markdown 不参与重绘。
 private struct GuideMessageBubble: View, Equatable {
     let message: GuideConversationMessage
-    let displayedContent: String
+    let displayedContent: String?
     let compact: Bool
     let isStreaming: Bool
     let tools: GuideMessageTools
@@ -68,7 +68,7 @@ private struct GuideMessageBubble: View, Equatable {
     }
 
     var body: some View {
-        if !displayedContent.isEmpty || tools.isVisible(active: isToolActive, awaiting: awaitingToolCallID) {
+        if displayedContent != nil || isLatestError || tools.isVisible(active: isToolActive, awaiting: awaitingToolCallID) {
             let isUser = message.role == .user
             let shape = TelegramBubbleShape(isOutgoing: isUser)
             HStack {
@@ -79,8 +79,8 @@ private struct GuideMessageBubble: View, Equatable {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
-                    if !displayedContent.isEmpty {
-                        messageContent
+                    if let displayedContent {
+                        messageContent(displayedContent)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     GuideToolStatusLine(tools, active: isToolActive, awaiting: awaitingToolCallID)
@@ -97,7 +97,7 @@ private struct GuideMessageBubble: View, Equatable {
                     LongPressGesture(minimumDuration: 0.45)
                         .onEnded { _ in
                             var actionMessage = message
-                            actionMessage.content = displayedContent
+                            actionMessage.content = displayedContent ?? ""
                             onOpenActions(actionMessage)
                         }
                 )
@@ -107,7 +107,7 @@ private struct GuideMessageBubble: View, Equatable {
     }
 
     @ViewBuilder
-    private var messageContent: some View {
+    private func messageContent(_ displayedContent: String) -> some View {
         if message.role == .assistant {
             ETAdvancedMarkdownRenderer(
                 content: displayedContent,
@@ -259,7 +259,7 @@ struct GuideConversationView: View {
                             let isStreaming = controller.streamingMessageID == message.id
                             GuideMessageBubble(
                                 message: message,
-                                displayedContent: isStreaming ? controller.streamingContent : message.content,
+                                displayedContent: isStreaming ? controller.streamingState.visibleContent : message.visibleContent,
                                 compact: compact,
                                 isStreaming: isStreaming,
                                 tools: presentation.tools[message.id] ?? GuideMessageTools(),

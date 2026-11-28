@@ -182,7 +182,7 @@ extension GuideInfrastructureTests {
     }
 
     @MainActor
-    @Test("导航工具返回可显示的目标和标题，全无合法目标时没有按钮", arguments: [true, false])
+    @Test("导航工具轮次的纯换行不显示正文，有效目标仍生成按钮并配对续聊", arguments: [true, false])
     func navigationToolReturnsStaticButtons(valid: Bool) async throws {
         let coordinator = GuideContextCoordinator()
         coordinator.register(
@@ -192,7 +192,7 @@ extension GuideInfrastructureTests {
         )
         let call = InternalToolCall(id: "navigation", toolName: GuideToolCatalog.suggestSettingsNavigation.name,
                                     arguments: valid ? #"{"destinations":["worldbook","bad","worldbook"]}"# : #"{"destinations":["bad"]}"#)
-        let client = GuideBatchRecordingClient(calls: [call])
+        let client = GuideBatchRecordingClient(calls: [call], toolContent: "\n\n")
         let router = GuideModelRouter(builtInClient: client)
         let previousRoute = router.route
         defer { router.route = previousRoute }
@@ -201,17 +201,46 @@ extension GuideInfrastructureTests {
         controller.send("世界书在哪里？")
         try await waitForGuidePause(controller)
         let visible = try #require(controller.messages.first { !$0.toolCalls.isEmpty })
+        #expect(visible.visibleContent == nil)
+        #expect(controller.messages.compactMap(\.visibleContent) == ["世界书在哪里？", "已回答"])
         #expect(visible.toolCalls.first?.result == nil)
         #expect(visible.toolCalls.first?.resultDisposition == (valid ? .completed : .failed))
         #expect(GuideNavigationSupport.suggestedDestinations(in: visible) == (valid ? [.worldbook] : []))
         #expect(controller.pendingProposal == nil)
+        let request = try #require(client.requests.last)
+        let toolTurn = try #require(request.last { $0.role == .assistant })
+        #expect(toolTurn.content == "\n\n")
+        #expect(toolTurn.toolCalls?.first?.id == call.id)
+        let response = try #require(request.last { $0.role == .tool })
+        #expect(response.toolCalls?.first?.id == call.id)
         if valid {
-            let response = try #require(client.requests.last?.last { $0.role == .tool })
             let fields = try GuideToolArguments.decode(response.content)
             #expect(fields["destinations"] == .array([.dictionary([
                 "id": .string("worldbook"), "title": .string(GuideNavigationDestination.worldbook.localizedTitle)
             ])]))
         }
+    }
+
+    @MainActor
+    @Test("流式换行保持等待提示，出现正文后保留原始缩进")
+    func whitespaceDeltasKeepWaitingIndicator() {
+        let controller = GuideConversationController()
+        let presentation = GuideMessagePresentation(controller: controller)
+        controller.send("怎么配置？")
+        defer { controller.cancel() }
+
+        let stream = controller.streamingState
+        let id = UUID()
+        stream.begin(messageID: id)
+        stream.append("\n\n", messageID: id)
+        stream.append("    ", messageID: id)
+        #expect(stream.visibleContent == nil)
+        #expect(presentation.isWaitingForReply(controller))
+        stream.append("示例", messageID: id)
+        #expect(stream.visibleContent == "\n\n    示例")
+        #expect(!presentation.isWaitingForReply(controller))
+        stream.reset(messageID: id)
+        #expect(stream.visibleContent == nil)
     }
 
     @MainActor
@@ -343,9 +372,13 @@ private func waitForGuidePause(_ controller: GuideConversationController) async 
 private final class GuideBatchRecordingClient: GuideCompletionClient, @unchecked Sendable {
     private let lock = NSLock()
     private let calls: [InternalToolCall]
+    private let toolContent: String
     private var recordedRequests: [[ChatMessage]] = []
 
-    init(calls: [InternalToolCall]) { self.calls = calls }
+    init(calls: [InternalToolCall], toolContent: String = "") {
+        self.calls = calls
+        self.toolContent = toolContent
+    }
 
     var requests: [[ChatMessage]] { lock.withLock { recordedRequests } }
 
@@ -356,7 +389,7 @@ private final class GuideBatchRecordingClient: GuideCompletionClient, @unchecked
         }
         return AsyncThrowingStream { continuation in
             continuation.yield(.completed(ChatMessage(
-                role: .assistant, content: isFirst && !calls.isEmpty ? "" : "已回答",
+                role: .assistant, content: isFirst && !calls.isEmpty ? toolContent : "已回答",
                 toolCalls: isFirst && !calls.isEmpty ? calls : nil
             )))
             continuation.finish()

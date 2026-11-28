@@ -22,7 +22,7 @@ public final class GuideMessagePresentation: ObservableObject {
     @Published public private(set) var tools: [UUID: GuideMessageTools] = [:]
 
     public func isWaitingForReply(_ controller: GuideConversationController) -> Bool {
-        guard controller.isResponding, controller.streamingContent.isEmpty else { return false }
+        guard controller.isResponding, controller.streamingState.visibleContent == nil else { return false }
         guard let last = controller.messages.last else { return true }
         return tools[last.id]?.hasPendingRead != true
     }

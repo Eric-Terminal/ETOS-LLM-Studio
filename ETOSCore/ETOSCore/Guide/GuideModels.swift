@@ -262,6 +262,13 @@ public enum GuideModelSetupState: String, Codable, Hashable, Sendable {
     case ready
 }
 
+extension String {
+    /// 纯空白没有可渲染的正文；有正文时保留 Markdown 的缩进和换行。
+    var guideVisibleContent: String? {
+        unicodeScalars.contains { !$0.properties.isWhitespace } ? self : nil
+    }
+}
+
 public struct GuideConversationMessage: Identifiable, Hashable, Sendable {
     public enum Role: String, Codable, Hashable, Sendable {
         case user
@@ -272,7 +279,11 @@ public struct GuideConversationMessage: Identifiable, Hashable, Sendable {
 
     public let id: UUID
     public let role: Role
-    public var content: String
+    public private(set) var visibleContent: String?
+    public var content: String {
+        get { visibleContent ?? "" }
+        set { visibleContent = newValue.guideVisibleContent }
+    }
     public let toolCalls: [InternalToolCall]
 
     public init(
@@ -283,7 +294,7 @@ public struct GuideConversationMessage: Identifiable, Hashable, Sendable {
     ) {
         self.id = id
         self.role = role
-        self.content = content
+        self.visibleContent = content.guideVisibleContent
         self.toolCalls = toolCalls
     }
 }

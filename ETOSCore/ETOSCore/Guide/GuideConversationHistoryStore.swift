@@ -43,22 +43,22 @@ public actor GuideConversationHistoryStore {
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
             let archive = try JSONDecoder().decode(Archive.self, from: Data(contentsOf: url))
             guard archive.version == 1 else { return nil }
-            let messages = archive.messages.map { message in
-                GuideConversationMessage(
+            let messages = archive.messages.compactMap { message -> GuideConversationMessage? in
+                let restored = GuideConversationMessage(
                     id: message.id, role: message.role, content: message.content,
-                    toolCalls: message.tools.map { tool in
-                        tool.restoredCall
-                    }
+                    toolCalls: message.tools.map(\.restoredCall)
                 )
+                return restored.isRestorableHistoryMessage ? restored : nil
             }
             let latestIndex = messages.lastIndex { $0.role == .user }
             let latestID = latestIndex.map { messages[$0].id }
             return GuideRestoredConversation(
                 messages: messages,
                 requestHistory: archive.turns.compactMap { turn in
+                    guard let content = turn.content.guideVisibleContent else { return nil }
                     switch turn.role {
-                    case .user: return ChatMessage(role: .user, content: turn.content)
-                    case .assistant: return ChatMessage(role: .assistant, content: turn.content)
+                    case .user: return ChatMessage(role: .user, content: content)
+                    case .assistant: return ChatMessage(role: .assistant, content: content)
                     default: return nil
                     }
                 },
@@ -76,7 +76,8 @@ public actor GuideConversationHistoryStore {
     func save(_ snapshot: GuideConversationHistorySnapshot) {
         do {
             let url = try fileURL()
-            if snapshot.messages.isEmpty {
+            let archive = Archive(snapshot: snapshot)
+            if archive.messages.isEmpty {
                 if FileManager.default.fileExists(atPath: url.path) {
                     try FileManager.default.removeItem(at: url)
                 }
@@ -84,7 +85,7 @@ public actor GuideConversationHistoryStore {
             }
             let directory = url.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let data = try JSONEncoder().encode(Archive(snapshot: snapshot))
+            let data = try JSONEncoder().encode(archive)
             try data.write(to: url, options: .atomic)
         } catch {
             logger.error("保存向导历史失败：\(error.localizedDescription, privacy: .public)")
@@ -115,11 +116,13 @@ public actor GuideConversationHistoryStore {
             latestUserMessageID = snapshot.latestUserMessageID
             latestUserMessageAllowsEditing = snapshot.latestUserMessageAllowsEditing
             messages = snapshot.messages.compactMap { message in
-                guard message.role != .tool else { return nil }
-                let content = message.id == snapshot.streamingMessageID ? snapshot.streamingContent : message.content
-                guard !content.isEmpty || !message.toolCalls.isEmpty else { return nil }
+                var message = message
+                if message.id == snapshot.streamingMessageID {
+                    message.content = snapshot.streamingContent
+                }
+                guard message.isRestorableHistoryMessage else { return nil }
                 return StoredMessage(
-                    id: message.id, role: message.role, content: content,
+                    id: message.id, role: message.role, content: message.content,
                     tools: message.toolCalls.map(StoredTool.init(call:))
                 )
             }
@@ -133,8 +136,8 @@ public actor GuideConversationHistoryStore {
                 default: return nil
                 }
             }
-            if snapshot.streamingMessageID != nil, !snapshot.streamingContent.isEmpty {
-                turns.append(StoredTurn(role: .assistant, content: snapshot.streamingContent))
+            if snapshot.streamingMessageID != nil, let turn = StoredTurn(role: .assistant, content: snapshot.streamingContent) {
+                turns.append(turn)
             }
             self.turns = turns
         }
@@ -185,5 +188,23 @@ public actor GuideConversationHistoryStore {
     private struct StoredTurn: Codable {
         let role: GuideConversationMessage.Role
         let content: String
+
+        init?(role: GuideConversationMessage.Role, content: String) {
+            guard let content = content.guideVisibleContent else { return nil }
+            self.role = role
+            self.content = content
+        }
+    }
+}
+
+private extension GuideConversationMessage {
+    // 重开后工具不再执行，只有已完成的有效导航按钮可以独立于正文显示。
+    var isRestorableHistoryMessage: Bool {
+        switch role {
+        case .assistant: visibleContent != nil || !GuideNavigationSupport.suggestedDestinations(in: self).isEmpty
+        case .user: visibleContent != nil
+        case .error: true
+        case .tool: false
+        }
     }
 }

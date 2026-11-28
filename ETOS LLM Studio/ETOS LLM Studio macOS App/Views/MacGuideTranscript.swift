@@ -28,12 +28,12 @@ struct MacGuideTranscript: View {
                     }
                     ForEach(controller.messages) { message in
                         let streaming = stream.messageID == message.id
-                        let text = streaming ? stream.content : message.content
+                        let text = streaming ? stream.visibleContent : message.visibleContent
                         let tools = presentation.tools[message.id] ?? GuideMessageTools()
                         let active = controller.isResponding && controller.messages.last?.id == message.id
                         let awaiting = controller.pendingProposal?.toolCallID
                         let isLatestError = message.role == .error && controller.lastErrorMessageID == message.id
-                        if isLatestError || !text.isEmpty || tools.isVisible(active: active, awaiting: awaiting) {
+                        if isLatestError || text != nil || tools.isVisible(active: active, awaiting: awaiting) {
                             MacGuideBubble(message: message, content: text, streaming: streaming,
                                            tools: tools, active: active, awaiting: awaiting,
                                            isLatestError: isLatestError,
@@ -70,7 +70,7 @@ struct MacGuideTranscript: View {
 
 private struct MacGuideBubble: View, Equatable {
     let message: GuideConversationMessage
-    let content: String
+    let content: String?
     let streaming: Bool
     let tools: GuideMessageTools
     let active: Bool
@@ -104,7 +104,7 @@ private struct MacGuideBubble: View, Equatable {
                 Label(NSLocalizedString("页面操作", value: "Page Actions", comment: "向导工具消息标签"), systemImage: "checkmark.circle")
                     .font(.caption2).foregroundStyle(.secondary)
             }
-            if !content.isEmpty {
+            if let content {
                 if !streaming, let prepared, prepared.source == content {
                     MacMessageTextView(text: prepared)
                 } else {
@@ -126,9 +126,8 @@ private struct MacGuideBubble: View, Equatable {
         .padding(outgoing ? .leading : .trailing)
         .frame(maxWidth: .infinity, alignment: outgoing ? .trailing : .leading)
         // 流式片段立即显示，正文定稿后只在后台解析一次 Markdown。
-        .task(id: streaming || message.role != .assistant ? nil : message.content) {
-            guard !streaming, message.role == .assistant, !message.content.isEmpty else { return }
-            let source = message.content
+        .task(id: streaming || message.role != .assistant ? nil : content) {
+            guard !streaming, message.role == .assistant, let source = content else { return }
             let rendered = await Task.detached { MacPreparedMessageText(source, markdown: true) }.value
             if !Task.isCancelled { prepared = rendered }
         }

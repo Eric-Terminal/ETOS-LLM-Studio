@@ -27,7 +27,7 @@ private struct WatchGuideStreamingObservedContent<Content: View>: View {
 /// watchOS 只刷新正在增长的回答，避免 List 在每批流式文本到达时重建历史 Markdown。
 private struct WatchGuideMessageContent: View, Equatable {
     let message: GuideConversationMessage
-    let displayedContent: String
+    let displayedContent: String?
     let isStreaming: Bool
     let tools: GuideMessageTools
     let isToolActive: Bool
@@ -50,7 +50,7 @@ private struct WatchGuideMessageContent: View, Equatable {
     var body: some View {
         if message.role == .assistant {
             VStack(alignment: .leading) {
-                if !displayedContent.isEmpty {
+                if let displayedContent {
                     ETAdvancedMarkdownRenderer(
                         content: displayedContent,
                         preparedContent: nil,
@@ -64,7 +64,7 @@ private struct WatchGuideMessageContent: View, Equatable {
                 }
                 GuideToolStatusLine(tools, active: isToolActive, awaiting: awaitingToolCallID)
             }
-        } else {
+        } else if let displayedContent {
             Text(displayedContent)
                 .font(.footnote)
                 .foregroundStyle(message.role == .error ? .red : .primary)
@@ -225,7 +225,7 @@ struct WatchGuideConversationView: View {
         let isStreaming = controller.streamingMessageID == message.id
         let tools = presentation.tools[message.id] ?? GuideMessageTools()
         let active = controller.isResponding && controller.messages.last?.id == message.id
-        let content = isStreaming ? controller.streamingContent : message.content
+        let content = isStreaming ? controller.streamingState.visibleContent : message.visibleContent
         let row = WatchGuideMessageContent(
             message: message,
             displayedContent: content,
@@ -238,7 +238,7 @@ struct WatchGuideConversationView: View {
         )
         .equatable()
 
-        if !content.isEmpty || tools.awaits(controller.pendingProposal?.toolCallID) || (active && tools.hasPendingRead) {
+        if content != nil || tools.awaits(controller.pendingProposal?.toolCallID) || (active && tools.hasPendingRead) {
             row.swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 if controller.canRetryMessage(message.id) {
                     Button {
@@ -256,7 +256,9 @@ struct WatchGuideConversationView: View {
                 }
             }
         }
-        GuideDestinationButtons(tools.destinations)
+        if !tools.destinations.isEmpty {
+            GuideDestinationButtons(tools.destinations)
+        }
     }
 
     private var selectedModelTitle: String {
