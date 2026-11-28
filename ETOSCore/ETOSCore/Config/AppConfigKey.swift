@@ -368,6 +368,7 @@ public enum AppConfigKey: String, CaseIterable, Sendable {
     case enableAdvancedRenderer = "enableAdvancedRenderer"
     case enableExperimentalToolResultDisplay = "enableExperimentalToolResultDisplay"
     case enableAutoReasoningPreview = "enableAutoReasoningPreview"
+    case mergeReasoningAndToolCalls = "chat.mergeReasoningAndToolCalls"
     case enableResponsiveReasoningPreviewHeight = "chat.reasoningPreviewHeight.responsive"
     case reasoningPreviewHeightPercent = "chat.reasoningPreviewHeight.percent"
     case enableBackground = "enableBackground"
@@ -690,6 +691,7 @@ public enum AppConfigKey: String, CaseIterable, Sendable {
              .enableAdvancedRenderer,
              .enableExperimentalToolResultDisplay,
              .enableAutoReasoningPreview,
+             .mergeReasoningAndToolCalls,
              .enableResponsiveReasoningPreviewHeight,
              .enableBackground,
              .enableChatTopBlurFade,

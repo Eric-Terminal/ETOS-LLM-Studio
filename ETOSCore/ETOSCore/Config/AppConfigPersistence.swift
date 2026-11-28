@@ -483,6 +483,7 @@ extension AppConfigStore {
         case .enableAdvancedRenderer: return .bool(enableAdvancedRenderer)
         case .enableExperimentalToolResultDisplay: return .bool(enableExperimentalToolResultDisplay)
         case .enableAutoReasoningPreview: return .bool(enableAutoReasoningPreview)
+        case .mergeReasoningAndToolCalls: return .bool(mergeReasoningAndToolCalls)
         case .enableResponsiveReasoningPreviewHeight: return .bool(enableResponsiveReasoningPreviewHeight)
         case .reasoningPreviewHeightPercent: return .real(reasoningPreviewHeightPercent)
         case .enableBackground: return .bool(enableBackground)

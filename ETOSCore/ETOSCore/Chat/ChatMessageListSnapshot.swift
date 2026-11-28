@@ -41,6 +41,7 @@ public struct ChatMessageListSnapshot: Sendable {
     public let toolCallResultIDs: Set<String>
     public let existingToolCallIDs: Set<String>
     public let agentToolPreview: AgentToolExecutionPreviewSnapshot?
+    public let mergedProcessSnapshot: ChatMergedProcessSnapshot
     public let renderConfiguration: ChatMessageRenderConfiguration
     public let forceRendering: Bool
     public let canQuickRetry: Bool
@@ -48,6 +49,7 @@ public struct ChatMessageListSnapshot: Sendable {
     public let sendingRetryableMessageIDs: Set<UUID>
     public let userContentPreviews: [UUID: ChatUserMessagePreview]
     private let previewCharacterLimit: Int
+    private let mergeReasoningAndToolCalls: Bool
     private let fontRevision: String
     private let visualRules: [MessageRegexRule]
     private let userPreviewSources: [UUID: String]
@@ -57,10 +59,12 @@ public struct ChatMessageListSnapshot: Sendable {
         messages: [ChatMessage], sessionID: UUID?, previous: Self? = nil,
         renderConfiguration: ChatMessageRenderConfiguration = .init(), forceRendering: Bool = false,
         previewCharacterLimit: Int = ChatUserMessagePreview.defaultCharacterLimit,
-        visualRules: [MessageRegexRule] = []
+        visualRules: [MessageRegexRule] = [],
+        mergeReasoningAndToolCalls: Bool = false
     ) {
         self.messages = messages
         self.sessionID = sessionID
+        self.mergeReasoningAndToolCalls = mergeReasoningAndToolCalls
         revision = (previous?.revision ?? 0) &+ 1
         let previous = previous?.sessionID == sessionID ? previous : nil
         self.renderConfiguration = renderConfiguration
@@ -69,6 +73,7 @@ public struct ChatMessageListSnapshot: Sendable {
         self.forceRendering = forceRendering || previous?.renderConfiguration != renderConfiguration
             || previous?.previewCharacterLimit != previewCharacterLimit || previous?.visualRules != visualRules
             || previous?.fontRevision != fontRevision
+            || previous?.mergeReasoningAndToolCalls != mergeReasoningAndToolCalls
         baseRevision = previous?.revision
         let oldMessages = previous?.messages ?? []
         hasSameMessageIdentity = previous != nil && oldMessages.count == messages.count
@@ -184,6 +189,19 @@ public struct ChatMessageListSnapshot: Sendable {
             toolCallResultIDs = resultIDs
             existingToolCallIDs = callIDs
             agentToolPreview = preview.preferred
+        }
+
+        if !mergeReasoningAndToolCalls {
+            mergedProcessSnapshot = .empty
+        } else if let previous, !self.forceRendering, !topologyChanged, !toolsChanged,
+                  changes.allSatisfy({ $0.message.role != .assistant }) {
+            mergedProcessSnapshot = previous.mergedProcessSnapshot
+        } else {
+            mergedProcessSnapshot = ChatMergedProcessSupport.resolve(
+                in: visibleMessages,
+                hiddenToolCallResultIDs: toolCallResultIDs,
+                isEnabled: true
+            )
         }
     }
 }

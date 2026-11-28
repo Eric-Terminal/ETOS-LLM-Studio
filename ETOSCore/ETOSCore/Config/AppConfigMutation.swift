@@ -93,6 +93,7 @@ extension AppConfigStore {
         case .enableAdvancedRenderer: enableAdvancedRenderer = value
         case .enableExperimentalToolResultDisplay: enableExperimentalToolResultDisplay = value
         case .enableAutoReasoningPreview: enableAutoReasoningPreview = value
+        case .mergeReasoningAndToolCalls: mergeReasoningAndToolCalls = value
         case .enableResponsiveReasoningPreviewHeight: enableResponsiveReasoningPreviewHeight = value
         case .enableBackground: enableBackground = value
         case .enableAutoRotateBackground: enableAutoRotateBackground = value

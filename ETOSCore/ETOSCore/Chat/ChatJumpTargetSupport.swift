@@ -11,10 +11,15 @@ import Foundation
 public enum ChatJumpTargetSupport {
     public static func renderedMessageIDs(
         in messages: [ChatMessage],
-        hiddenToolCallResultIDs: Set<String>
+        hiddenToolCallResultIDs: Set<String>,
+        absorbedMessageIDs: Set<UUID> = []
     ) -> [UUID] {
         ChatResponseAttemptSupport.visibleMessages(from: messages).compactMap { message in
-            isRenderedAsBubble(message, hiddenToolCallResultIDs: hiddenToolCallResultIDs)
+            isRenderedAsBubble(
+                message,
+                hiddenToolCallResultIDs: hiddenToolCallResultIDs,
+                absorbedMessageIDs: absorbedMessageIDs
+            )
                 ? message.id
                 : nil
         }
@@ -23,7 +28,9 @@ public enum ChatJumpTargetSupport {
     public static func messageID(
         at rawMessageIndex: Int,
         in messages: [ChatMessage],
-        hiddenToolCallResultIDs: Set<String>
+        hiddenToolCallResultIDs: Set<String>,
+        absorbedMessageIDs: Set<UUID> = [],
+        hostMessageIDByAbsorbedID: [UUID: UUID] = [:]
     ) -> UUID? {
         guard messages.indices.contains(rawMessageIndex) else { return nil }
         let rawTarget = messages[rawMessageIndex]
@@ -42,16 +49,30 @@ public enum ChatJumpTargetSupport {
               let selectedIndex = visibleMessages.firstIndex(where: { $0.id == selectedTarget.id }) else {
             return nil
         }
-        if isRenderedAsBubble(selectedTarget, hiddenToolCallResultIDs: hiddenToolCallResultIDs) {
+        if let mappedHostID = hostMessageIDByAbsorbedID[selectedTarget.id] {
+            return mappedHostID
+        }
+        if isRenderedAsBubble(
+            selectedTarget,
+            hiddenToolCallResultIDs: hiddenToolCallResultIDs,
+            absorbedMessageIDs: absorbedMessageIDs
+        ) {
             return selectedTarget.id
         }
 
-        // 工具结果可能已合并进助手气泡；序号仍应落到离它最近的实际气泡。
+        // 工具结果或中间推理步骤可能已合并进宿主气泡；序号仍应落到离它最近的实际气泡。
         for distance in 1..<visibleMessages.count {
             let previousIndex = selectedIndex - distance
             if visibleMessages.indices.contains(previousIndex) {
                 let previous = visibleMessages[previousIndex]
-                if isRenderedAsBubble(previous, hiddenToolCallResultIDs: hiddenToolCallResultIDs) {
+                if let mappedHostID = hostMessageIDByAbsorbedID[previous.id] {
+                    return mappedHostID
+                }
+                if isRenderedAsBubble(
+                    previous,
+                    hiddenToolCallResultIDs: hiddenToolCallResultIDs,
+                    absorbedMessageIDs: absorbedMessageIDs
+                ) {
                     return previous.id
                 }
             }
@@ -59,7 +80,14 @@ public enum ChatJumpTargetSupport {
             let nextIndex = selectedIndex + distance
             if visibleMessages.indices.contains(nextIndex) {
                 let next = visibleMessages[nextIndex]
-                if isRenderedAsBubble(next, hiddenToolCallResultIDs: hiddenToolCallResultIDs) {
+                if let mappedHostID = hostMessageIDByAbsorbedID[next.id] {
+                    return mappedHostID
+                }
+                if isRenderedAsBubble(
+                    next,
+                    hiddenToolCallResultIDs: hiddenToolCallResultIDs,
+                    absorbedMessageIDs: absorbedMessageIDs
+                ) {
                     return next.id
                 }
             }
@@ -69,8 +97,12 @@ public enum ChatJumpTargetSupport {
 
     public static func isRenderedAsBubble(
         _ message: ChatMessage,
-        hiddenToolCallResultIDs: Set<String>
+        hiddenToolCallResultIDs: Set<String>,
+        absorbedMessageIDs: Set<UUID> = []
     ) -> Bool {
+        if absorbedMessageIDs.contains(message.id) {
+            return false
+        }
         guard message.role == .tool,
               let toolCalls = message.toolCalls,
               !toolCalls.isEmpty else {

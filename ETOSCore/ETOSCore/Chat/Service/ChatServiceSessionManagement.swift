@@ -587,15 +587,21 @@ extension ChatService {
 
     /// 删除明确选中的消息，并清理已经合并进所选气泡的隐藏工具结果记录。
     public func deleteMessages(withIDs messageIDs: Set<UUID>) {
+        _ = deleteTurnStepMessages(withIDs: messageIDs, targetSessionID: nil)
+    }
+
+    /// 删除指定会话中的单个或一组轮次消息，同步清理配对的隐藏工具结果记录。
+    @discardableResult
+    public func deleteTurnStepMessages(withIDs messageIDs: Set<UUID>, targetSessionID: UUID? = nil) -> Bool {
         guard !messageIDs.isEmpty,
-              let currentSession = currentSessionSubject.value else { return }
-        var messages = messagesForSessionSubject.value
+              let sessionID = targetSessionID ?? currentSessionSubject.value?.id else { return false }
+        var messages = messagesSnapshot(for: sessionID)
         let resolvedMessageIDs = BatchSelectionSupport.deletionIDs(
             selectedIDs: messageIDs,
             in: messages
         )
         let deletedMessages = messages.filter { resolvedMessageIDs.contains($0.id) }
-        guard !deletedMessages.isEmpty else { return }
+        guard !deletedMessages.isEmpty else { return false }
 
         for deletedMessage in deletedMessages {
             invalidateAttachmentCache(for: deletedMessage)
@@ -607,14 +613,14 @@ extension ChatService {
         messages.removeAll { resolvedMessageIDs.contains($0.id) }
         repairSelectedResponseAttempts(in: &messages, affectedBy: deletedMessages)
 
-        publishMessages(messages)
-        persistMessages(messages, for: currentSession.id)
+        persistAndPublishMessages(messages, for: sessionID)
         scheduleStoredAttachmentCleanup(
             for: deletedMessages,
-            excludingSessionIDs: [currentSession.id],
+            excludingSessionIDs: [sessionID],
             retainedMessages: messages
         )
-        logger.info("已批量删除选中消息: \(deletedMessages.count) 条。")
+        logger.info("已删除选定轮次消息: \(deletedMessages.count) 条。")
+        return true
     }
 
     public func deleteAllVersions(of message: ChatMessage, targetSessionID: UUID? = nil) {

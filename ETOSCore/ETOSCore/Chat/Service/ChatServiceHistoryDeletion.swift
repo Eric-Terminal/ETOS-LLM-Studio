@@ -1,7 +1,7 @@
 import Foundation
 
 public enum MessageHistoryDeletionKind: String, Sendable {
-    case message, currentVersion, allVersions
+    case message, singleTurnStep, currentVersion, allVersions
 }
 
 extension ChatService {
@@ -12,12 +12,14 @@ extension ChatService {
         let source = messagesSnapshot(for: sessionID)
         guard let position = source.firstIndex(where: { $0.id == original.id }), source[position] == original else { return false }
         let groupID = original.responseGroupID ?? (source.contains(where: { $0.responseGroupID == original.id }) ? original.id : nil)
-        if kind != .message, let groupID, let originalAttempt = original.responseAttemptID {
+        if kind != .message && kind != .singleTurnStep, let groupID, let originalAttempt = original.responseAttemptID {
             guard ChatResponseAttemptSupport.selectedAttemptID(for: groupID, in: source) == originalAttempt else { return false }
         }
         switch kind {
         case .message:
             deleteMessage(original, targetSessionID: sessionID)
+        case .singleTurnStep:
+            return deleteTurnStepMessages(withIDs: [original.id], targetSessionID: sessionID)
         case .allVersions:
             deleteAllVersions(of: original, targetSessionID: sessionID)
         case .currentVersion:

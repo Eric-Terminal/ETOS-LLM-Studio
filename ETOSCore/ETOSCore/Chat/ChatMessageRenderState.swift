@@ -23,9 +23,11 @@ public final class ChatMessageRenderState: ObservableObject, Identifiable {
     /// 流式气泡一旦占用稳定宽度便不再释放，直到该消息的渲染状态被销毁。
     public private(set) var retainsStreamingAssistantWidth: Bool
     public let streamingMarkdownState: ETStreamingMarkdownRenderState
+    public private(set) var mergedProcess: ChatHostMergedProcessPresentation?
     @Published private var toolCallDisplayTitles: [String: String] = [:]
     private var gatewayLabels: [String: String] = [:]
     private var gatewayTargets: [String: String] = [:]
+    private var lastPreparedToolSignature: [String] = []
     private(set) var toolCallTitlePreparationTask: Task<Void, Never>?
     
     public init(message: ChatMessage, userContentPreview: ChatUserMessagePreview? = nil) {
@@ -93,6 +95,36 @@ public final class ChatMessageRenderState: ObservableObject, Identifiable {
         }
     }
 
+    public func updateMergedProcess(
+        _ next: ChatHostMergedProcessPresentation?,
+        allowsSilentTextUpdate: Bool = false
+    ) {
+        guard mergedProcess != next else { return }
+        if allowsSilentTextUpdate && ChatMergedProcessSupport.hasSameStructure(mergedProcess, next) {
+            mergedProcess = next
+            return
+        }
+        objectWillChange.send()
+        mergedProcess = next
+        layoutRevision &+= 1
+        prepareToolCallDisplayTitles()
+    }
+
+    public func resolvedToolCall(
+        id toolCallID: String,
+        messageID: UUID,
+        fallback: InternalToolCall
+    ) -> InternalToolCall {
+        if message.id == messageID,
+           let match = message.toolCalls?.first(where: { $0.id == toolCallID }) {
+            return match
+        }
+        if let match = mergedProcess?.allMergedToolCalls.first(where: { $0.id == toolCallID }) {
+            return match
+        }
+        return fallback
+    }
+
     public func toolCallDisplayTitle(for toolCallID: String, isEnabled: Bool) -> String? {
         (isEnabled ? toolCallDisplayTitles[toolCallID] : nil) ?? gatewayLabels[toolCallID]
     }
@@ -103,13 +135,27 @@ public final class ChatMessageRenderState: ObservableObject, Identifiable {
     }
 
     private func prepareToolCallDisplayTitles() {
+        var seenIDs = Set<String>()
+        var combinedCalls: [InternalToolCall] = []
+        for call in (visualMessage.toolCalls ?? []) + (mergedProcess?.allMergedToolCalls ?? []) {
+            if seenIDs.insert(call.id).inserted {
+                combinedCalls.append(call)
+            }
+        }
+        let signature = combinedCalls.map { "\($0.id)|\($0.toolName)|\($0.arguments)" }
+        guard signature != lastPreparedToolSignature else { return }
+        lastPreparedToolSignature = signature
+
         toolCallTitlePreparationTask?.cancel()
-        toolCallDisplayTitles = [:]
-        gatewayLabels = [:]
-        gatewayTargets = [:]
-        guard let toolCalls = visualMessage.toolCalls, !toolCalls.isEmpty else { return }
+        guard !combinedCalls.isEmpty else {
+            toolCallDisplayTitles = [:]
+            gatewayLabels = [:]
+            gatewayTargets = [:]
+            return
+        }
 
         // 参数可能包含很长的脚本；双端气泡只读取预计算标题，不在渲染时解析 JSON。
+        let toolCalls = combinedCalls
         toolCallTitlePreparationTask = Task.detached(priority: .userInitiated) { [weak self] in
             var preparedTitles: [String: String] = [:]
             var preparedLabels: [String: String] = [:]

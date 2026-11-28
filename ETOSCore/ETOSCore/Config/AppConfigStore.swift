@@ -303,6 +303,7 @@ public final class AppConfigStore: ObservableObject {
     @Published public var enableAdvancedRenderer: Bool { didSet { write(.enableAdvancedRenderer, enableAdvancedRenderer) } }
     @Published public var enableExperimentalToolResultDisplay: Bool { didSet { write(.enableExperimentalToolResultDisplay, enableExperimentalToolResultDisplay) } }
     @Published public var enableAutoReasoningPreview: Bool { didSet { write(.enableAutoReasoningPreview, enableAutoReasoningPreview) } }
+    @Published public var mergeReasoningAndToolCalls: Bool { didSet { write(.mergeReasoningAndToolCalls, mergeReasoningAndToolCalls) } }
     @Published public var enableResponsiveReasoningPreviewHeight: Bool { didSet { write(.enableResponsiveReasoningPreviewHeight, enableResponsiveReasoningPreviewHeight) } }
     @Published public var reasoningPreviewHeightPercent: Double { didSet { write(.reasoningPreviewHeightPercent, reasoningPreviewHeightPercent) } }
     @Published public var enableBackground: Bool { didSet { write(.enableBackground, enableBackground) } }
@@ -762,6 +763,7 @@ public final class AppConfigStore: ObservableObject {
         enableAdvancedRenderer = Self.boolValue(.enableAdvancedRenderer, userDefaults: userDefaults)
         enableExperimentalToolResultDisplay = Self.boolValue(.enableExperimentalToolResultDisplay, userDefaults: userDefaults)
         enableAutoReasoningPreview = Self.boolValue(.enableAutoReasoningPreview, userDefaults: userDefaults)
+        mergeReasoningAndToolCalls = Self.boolValue(.mergeReasoningAndToolCalls, userDefaults: userDefaults)
         enableResponsiveReasoningPreviewHeight = Self.boolValue(.enableResponsiveReasoningPreviewHeight, userDefaults: userDefaults)
         reasoningPreviewHeightPercent = Self.realValue(.reasoningPreviewHeightPercent, userDefaults: userDefaults)
         userMessagePreviewCharacterLimit = Self.integerValue(.userMessagePreviewCharacterLimit, userDefaults: userDefaults)
