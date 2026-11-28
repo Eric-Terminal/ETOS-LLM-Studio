@@ -38,6 +38,21 @@ public enum GuideShortcutPreferencesSupport {
             value: .array(tools),
             access: .readOnly
         )
+        fields["approval_mode"] = GuideSnapshotField(
+            label: NSLocalizedString("tool.approval.mode.label", value: "Approval Mode", comment: "Shortcut guide snapshot field"),
+            value: .string(permissionCenter.approvalMode.rawValue),
+            access: .readOnly
+        )
+        fields["smart_denial_policy"] = GuideSnapshotField(
+            label: NSLocalizedString("tool.approval.denialPolicy.label", value: "When Review Denies", comment: "Shortcut guide snapshot field"),
+            value: .string(permissionCenter.smartDenialPolicy.rawValue),
+            access: .readOnly
+        )
+        fields["reviewer_model_identifier"] = GuideSnapshotField(
+            label: NSLocalizedString("tool.approval.reviewerModel.label", value: "Review Model", comment: "Shortcut guide snapshot field"),
+            value: .string(permissionCenter.reviewerModelIdentifier),
+            access: .readOnly
+        )
         fields["auto_approve_enabled"] = GuideSnapshotField(
             label: NSLocalizedString("倒计时自动批准", comment: "快捷指令向导快照字段"),
             value: .bool(permissionCenter.autoApproveEnabled),

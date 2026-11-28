@@ -33,6 +33,16 @@ struct ToolPermissionInlineView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if let reviewSummary = request.autoReviewSummary {
+                Label {
+                    Text(reviewSummary)
+                } icon: {
+                    Image(systemName: request.autoReviewRiskLevel == .high ? "exclamationmark.shield.fill" : "shield.lefthalf.filled.badge.checkmark")
+                }
+                .etFont(.caption)
+                .foregroundStyle(request.autoReviewRiskLevel == .high ? .red : .orange)
+            }
+
             if let countdownText {
                 Label(countdownText, systemImage: "timer")
                     .etFont(.caption)
@@ -75,7 +85,7 @@ struct ToolPermissionInlineView: View {
                 decision: .allowAll
             )
 
-            if permissionCenter.autoApproveEnabled {
+            if permissionCenter.isAutomationActive && !request.forcePrompt {
                 Toggle(NSLocalizedString("允许该工具自动批准", comment: ""), isOn: autoApproveBinding)
 
                 if permissionCenter.isAutoApproveDisabled(for: request.toolName) {

@@ -276,12 +276,18 @@ extension TelegramMessageComposer {
                 }
 
                 if let selectedModel = viewModel.selectedModel {
-                    if appConfig.localLinuxEnabled,
-                       let sessionID = viewModel.currentSession?.id {
-                        LocalAgentModePicker(
+                    if let sessionID = viewModel.currentSession?.id {
+                        if appConfig.localLinuxEnabled {
+                            LocalAgentModePicker(
+                                sessionID: sessionID,
+                                isLocked: isSending,
+                                mode: $localAgentMode
+                            )
+                        }
+
+                        SessionToolApprovalModePicker(
                             sessionID: sessionID,
-                            isLocked: isSending,
-                            mode: $localAgentMode
+                            isLocked: isSending
                         )
                     }
 
@@ -312,8 +318,9 @@ extension TelegramMessageComposer {
     }
 
     private var adaptiveRequestControlsPanelHeight: CGFloat {
-        let agentModeHeight: CGFloat = appConfig.localLinuxEnabled && viewModel.currentSession != nil ? 150 : 0
-        let estimatedContentHeight = 82 + agentModeHeight + CGFloat(adaptiveRequestControls.count) * 68
+        let agentModeHeight: CGFloat = appConfig.localLinuxEnabled && viewModel.currentSession != nil ? 76 : 0
+        let approvalModeHeight: CGFloat = viewModel.currentSession != nil ? 64 : 0
+        let estimatedContentHeight = 82 + agentModeHeight + approvalModeHeight + CGFloat(adaptiveRequestControls.count) * 68
         return ComposerViewportSizing.requestControlsHeight(
             availableHeight: availableHeight,
             estimatedContentHeight: estimatedContentHeight,

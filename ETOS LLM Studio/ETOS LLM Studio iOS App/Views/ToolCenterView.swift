@@ -16,6 +16,7 @@ struct ToolCenterView: View {
     @StateObject var mcpManager = MCPManager.shared
     @StateObject var shortcutManager = ShortcutToolManager.shared
     @StateObject var skillManager = SkillManager.shared
+    @StateObject var toolPermissionCenter = ToolPermissionCenter.shared
 
     @ObservedObject var appConfig = AppConfigStore.shared
 
@@ -254,10 +255,26 @@ struct ToolCenterView: View {
     }
 
     var hasVisibleTools: Bool {
-        isBuiltInSectionVisible
+        isApprovalSectionVisible
+        || isBuiltInSectionVisible
         || isMCPSectionVisible
         || isSkillsSectionVisible
         || isShortcutSectionVisible
+    }
+
+    var isApprovalSectionVisible: Bool {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return !showEnabledOnly || toolPermissionCenter.isAutomationActive }
+        let matched = matchesSearch(
+            for: [
+                NSLocalizedString("审批自动化", comment: ""),
+                ToolApprovalAutomationMode.smartAuto.displayName,
+                ToolApprovalAutomationMode.countdown.displayName,
+                ToolApprovalAutomationMode.manual.displayName
+            ]
+        )
+        guard matched else { return false }
+        return !showEnabledOnly || toolPermissionCenter.isAutomationActive
     }
 
     var body: some View {
@@ -272,6 +289,9 @@ struct ToolCenterView: View {
             }
 
             filterSection
+            if isApprovalSectionVisible {
+                approvalAutomationOverviewSection
+            }
             if isBuiltInSectionVisible {
                 builtInSection
             }
@@ -315,6 +335,18 @@ struct ToolCenterView: View {
             .bool("mcp_tools_enabled", label: NSLocalizedString("向模型暴露 MCP 工具", comment: "向导设置字段"), get: { mcpManager.chatToolsEnabled }, set: { mcpManager.setChatToolsEnabled($0) }),
             .bool("shortcut_tools_enabled", label: NSLocalizedString("向模型暴露快捷指令工具", comment: "向导设置字段"), get: { shortcutManager.chatToolsEnabled }, set: { shortcutManager.setChatToolsEnabled($0) }),
             .bool("agent_skills_enabled", label: NSLocalizedString("向模型暴露 Agent Skills", comment: "向导设置字段"), get: { skillManager.chatToolsEnabled }, set: { skillManager.setChatToolsEnabled($0) }),
+            .string(
+                "approval_mode",
+                label: NSLocalizedString("tool.approval.mode.label", value: "Approval Mode", comment: "向导设置字段"),
+                allowedValues: ToolApprovalAutomationMode.allCases.map(\.rawValue),
+                allowsEmpty: false,
+                get: { toolPermissionCenter.approvalMode.rawValue },
+                set: {
+                    if let mode = ToolApprovalAutomationMode.normalized($0) {
+                        toolPermissionCenter.setApprovalMode(mode)
+                    }
+                }
+            ),
             .readOnly("session_tool_isolation", label: NSLocalizedString("当前会话工具隔离", comment: "向导设置字段"), value: { .bool(currentSessionIsolationActive) }),
             .readOnly("configured_builtin_count", label: NSLocalizedString("已启用内置工具数", comment: "向导设置字段"), value: { .int(configuredBuiltInCount) }),
             .readOnly("configured_mcp_count", label: NSLocalizedString("已启用 MCP 工具数", comment: "向导设置字段"), value: { .int(configuredMCPCount) }),

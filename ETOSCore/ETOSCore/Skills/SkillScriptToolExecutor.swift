@@ -146,7 +146,7 @@ public actor SkillScriptToolExecutor {
                 commandRuleMatch: commandRuleMatch,
                 workingDirectory: run.context.workingDirectory
             )
-            let decision = await ToolPermissionCenter.shared.requestPermission(
+            let outcome = await ToolPermissionCenter.shared.requestPermissionOutcome(
                 toolName: "use_skill.execute_script.\(toolCallID)",
                 displayName: String(
                     format: NSLocalizedString("执行 Skill 脚本：%@", comment: "Skill script permission title"),
@@ -155,11 +155,26 @@ public actor SkillScriptToolExecutor {
                 arguments: permissionDetail,
                 sourceSessionID: sessionID,
                 toolCallID: toolCallID,
-                forcePrompt: true
+                forcePrompt: true,
+                reviewMetadata: ToolApprovalReviewMetadata(
+                    categoryHint: "skill_script",
+                    toolDescription: "Execute script '\(relativePath)' from Agent Skill '\(skillName)'.",
+                    workingDirectory: run.context.workingDirectory,
+                    matchedCommandRuleName: needsRulePrompt ? commandRuleMatch?.ruleName : nil
+                )
             )
+            let decision = outcome.decision
             guard decision == .allowOnce || decision == .allowForTool || decision == .allowAll else {
+                let auditDecision: String
+                if decision == .supplement {
+                    auditDecision = "supplement"
+                } else if outcome.autoReviewRejectionReason != nil {
+                    auditDecision = "auto_review_denied"
+                } else {
+                    auditDecision = "user_denied"
+                }
                 Self.recordApproval(
-                    decision: decision == .supplement ? "supplement" : "user_denied",
+                    decision: auditDecision,
                     skillName: skillName,
                     snapshot: frozenSnapshot,
                     script: resolved.snapshot,
@@ -168,6 +183,9 @@ public actor SkillScriptToolExecutor {
                 )
                 if decision == .supplement {
                     throw SkillExecutionError.userSupplementRequested
+                }
+                if let autoReason = outcome.autoReviewRejectionReason {
+                    throw SkillExecutionError.autoReviewDenied(autoReason)
                 }
                 throw SkillExecutionError.userDenied
             }

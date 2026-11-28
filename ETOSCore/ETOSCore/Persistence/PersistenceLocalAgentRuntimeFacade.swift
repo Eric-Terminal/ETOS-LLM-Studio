@@ -36,6 +36,31 @@ public extension Persistence {
         }
     }
 
+    static func sessionToolApprovalMode(sessionID: UUID) -> SessionToolApprovalMode {
+        do {
+            if let store = activeGRDBStore(),
+               let storedMode = try store.sessionToolApprovalMode(sessionID: sessionID) {
+                return storedMode
+            }
+        } catch {
+            logger.error("读取会话工具审批模式失败：\(error.localizedDescription)")
+        }
+        return .followGlobal
+    }
+
+    @discardableResult
+    static func saveSessionToolApprovalMode(_ mode: SessionToolApprovalMode, sessionID: UUID) -> Bool {
+        do {
+            guard let store = activeGRDBStore() else { return false }
+            try store.saveSessionToolApprovalMode(mode, sessionID: sessionID, at: Date())
+            WatchDatabaseSyncService.markDatabaseChanged(.chat)
+            return true
+        } catch {
+            logger.error("保存会话工具审批模式失败：\(error.localizedDescription)")
+            return false
+        }
+    }
+
     static func browserAgentDataProfile(sessionID: UUID) -> BrowserAgentDataProfile {
         do {
             if let store = activeGRDBStore(),

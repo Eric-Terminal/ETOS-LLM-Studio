@@ -174,33 +174,7 @@ struct ShortcutIntegrationView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section(NSLocalizedString("审批自动化", comment: "")) {
-                Toggle(NSLocalizedString("启用倒计时自动批准", comment: ""),
-                    isOn: Binding(
-                        get: { toolPermissionCenter.autoApproveEnabled },
-                        set: { toolPermissionCenter.setAutoApproveEnabled($0) }
-                    )
-                )
-                Stepper(
-                    value: Binding(
-                        get: { toolPermissionCenter.autoApproveCountdownSeconds },
-                        set: { toolPermissionCenter.setAutoApproveCountdownSeconds($0) }
-                    ),
-                    in: 1...30
-                ) {
-                    Text(String(format: NSLocalizedString("倒计时：%ds", comment: ""), toolPermissionCenter.autoApproveCountdownSeconds))
-                }
-                .disabled(!toolPermissionCenter.autoApproveEnabled)
-                let disabledCount = toolPermissionCenter.disabledAutoApproveTools.count
-                Text(String(format: NSLocalizedString("已禁用自动批准工具：%d", comment: ""), disabledCount))
-                    .etFont(.caption)
-                    .foregroundStyle(.secondary)
-                if disabledCount > 0 {
-                    Button(NSLocalizedString("清空禁用列表", comment: ""), role: .destructive) {
-                        toolPermissionCenter.clearDisabledAutoApproveTools()
-                    }
-                }
-            }
+            ToolApprovalAutomationSection()
 
             if let summary = manager.lastImportSummary {
                 Section(NSLocalizedString("最近导入结果", comment: "")) {

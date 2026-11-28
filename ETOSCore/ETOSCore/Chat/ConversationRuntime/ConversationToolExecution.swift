@@ -291,6 +291,10 @@ extension ChatService {
             Persistence.localAgentMode(sessionID: sourceSession.id),
             sessionID: targetSession.id
         )
+        _ = Persistence.saveSessionToolApprovalMode(
+            Persistence.sessionToolApprovalMode(sessionID: sourceSession.id),
+            sessionID: targetSession.id
+        )
         if let groupingFolder {
             var folders = sessionFoldersSubject.value
             if !folders.contains(where: { $0.id == groupingFolder.id }) {

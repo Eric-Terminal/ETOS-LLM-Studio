@@ -48,6 +48,40 @@ extension PersistenceGRDBStore {
         )
     }
 
+    func sessionToolApprovalMode(sessionID: UUID) throws -> SessionToolApprovalMode? {
+        try dbPool.read { db in
+            guard let rawValue = try String.fetchOne(
+                db,
+                sql: "SELECT mode FROM session_tool_approval_modes WHERE session_id = ?",
+                arguments: [sessionID.uuidString]
+            ) else { return nil }
+            return SessionToolApprovalMode(rawValue: rawValue)
+        }
+    }
+
+    func saveSessionToolApprovalMode(_ mode: SessionToolApprovalMode, sessionID: UUID, at date: Date) throws {
+        try dbPool.write { db in
+            if mode == .followGlobal {
+                try db.execute(
+                    sql: "DELETE FROM session_tool_approval_modes WHERE session_id = ?",
+                    arguments: [sessionID.uuidString]
+                )
+                return
+            }
+            try ensureSessionExists(db, sessionID: sessionID)
+            try db.execute(
+                sql: """
+                INSERT INTO session_tool_approval_modes (session_id, mode, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    mode = excluded.mode,
+                    updated_at = excluded.updated_at
+                """,
+                arguments: [sessionID.uuidString, mode.rawValue, date.timeIntervalSince1970]
+            )
+        }
+    }
+
     func browserAgentDataProfile(sessionID: UUID) throws -> BrowserAgentDataProfile? {
         try dbPool.read { db in
             guard let rawValue = try String.fetchOne(

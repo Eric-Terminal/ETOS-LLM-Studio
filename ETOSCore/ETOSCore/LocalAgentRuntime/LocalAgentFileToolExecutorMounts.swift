@@ -157,17 +157,16 @@ extension LocalAgentFileToolExecutor {
                     guestPaths: guestPaths
                 )
             ])
-            let denied = await mountedWriteWasDenied(
+            let denialMessage = await mountedWriteDenialMessage(
                 operation: toolName,
                 mount: mount,
                 record: record,
                 details: details,
-                context: context
+                context: context,
+                fallbackDenialMessage: NSLocalizedString("用户未允许写入这个外部 Linux 挂载。", comment: "External Linux mount write denied")
             )
-            if denied {
-                throw LocalLinuxRuntimeError.runtimeUnavailable(
-                    NSLocalizedString("用户未允许写入这个外部 Linux 挂载。", comment: "External Linux mount write denied")
-                )
+            if let denialMessage {
+                throw LocalLinuxRuntimeError.runtimeUnavailable(denialMessage)
             }
         }
     }
@@ -197,44 +196,58 @@ extension LocalAgentFileToolExecutor {
                 "mount_name": record.displayName,
                 "guest_paths": mount.guestPaths
             ])
-            let denied = await mountedWriteWasDenied(
+            let denialMessage = await mountedWriteDenialMessage(
                 operation: AppToolKind.undoSandboxMutation.toolName,
                 mount: mount,
                 record: record,
                 details: details,
-                context: context
+                context: context,
+                fallbackDenialMessage: NSLocalizedString("用户未允许撤销操作写入这个外部 Linux 挂载。", comment: "External Linux mount undo denied")
             )
-            if denied {
-                throw LocalLinuxRuntimeError.runtimeUnavailable(
-                    NSLocalizedString("用户未允许撤销操作写入这个外部 Linux 挂载。", comment: "External Linux mount undo denied")
-                )
+            if let denialMessage {
+                throw LocalLinuxRuntimeError.runtimeUnavailable(denialMessage)
             }
         }
     }
 
-    private func mountedWriteWasDenied(
+    private func mountedWriteDenialMessage(
         operation: String,
         mount: MountedTarget,
         record: LocalLinuxMountRecord,
         details: String,
-        context: TrustedContext
-    ) async -> Bool {
-        let decision = await ToolPermissionCenter.shared.requestPermission(
+        context: TrustedContext,
+        fallbackDenialMessage: String
+    ) async -> String? {
+        let approvalTitle = String(
+            format: NSLocalizedString("写入外部挂载：%@", comment: "External Linux mount write approval title"),
+            record.displayName
+        )
+        let outcome = await ToolPermissionCenter.shared.requestPermissionOutcome(
             toolName: "local_linux.mount.write.\(mount.id.uuidString.lowercased())",
-            displayName: String(
-                format: NSLocalizedString("写入外部挂载：%@", comment: "External Linux mount write approval title"),
-                record.displayName
-            ),
+            displayName: approvalTitle,
             arguments: details,
             sourceSessionID: context.sessionID,
-            toolCallID: context.toolCallID
+            toolCallID: context.toolCallID,
+            forcePrompt: true,
+            reviewMetadata: ToolApprovalReviewMetadata(
+                categoryHint: "external_mount_write",
+                toolDescription: "Mutate files inside external mounted host directory '\(record.displayName)' (\(record.guestPath))."
+            )
         )
         let denied: Bool
-        switch decision {
+        switch outcome.decision {
         case .deny, .supplement:
             denied = true
         case .allowOnce, .allowForTool, .allowAll:
             denied = false
+        }
+        let auditDecision: String
+        if !denied {
+            auditDecision = "user_approved"
+        } else if outcome.autoReviewRejectionReason != nil {
+            auditDecision = "auto_review_denied"
+        } else {
+            auditDecision = "denied"
         }
         _ = Persistence.saveLocalLinuxAudit(
             LocalLinuxAuditRecord(
@@ -242,14 +255,18 @@ extension LocalAgentFileToolExecutor {
                 runID: context.runID,
                 jobID: nil,
                 action: operation,
-                decision: denied ? "denied" : "user_approved",
+                decision: auditDecision,
                 scope: "mount_write",
                 matchedRuleID: nil,
                 redactedSummary: "mount=\(mount.id.uuidString), paths=\(mount.guestPaths.joined(separator: ", "))",
                 executorDeviceID: UsageAnalyticsRuntimeContext.currentDeviceIdentifier()
             )
         )
-        return denied
+        guard denied else { return nil }
+        return outcome.formattedDenialMessage(
+            toolLabel: approvalTitle,
+            fallbackUserDeniedText: fallbackDenialMessage
+        )
     }
 
     private func appendMountedPath(

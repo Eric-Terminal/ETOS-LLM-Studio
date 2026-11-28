@@ -305,19 +305,27 @@ extension ChatService {
                     logger.error("  - MCP 工具调用失败: \(error.localizedDescription)")
                 }
             case .askEveryTime:
-                let permissionDecision = await ToolPermissionCenter.shared.requestPermission(
+                let activeWorkingDirectory = agentRunID.flatMap { Persistence.loadLocalAgentRun(id: $0)?.context.workingDirectory }
+                let permissionOutcome = await ToolPermissionCenter.shared.requestPermissionOutcome(
                     toolName: toolCall.toolName,
                     displayName: approvalDisplayName,
                     arguments: executableArguments,
                     sourceSessionID: sessionID,
-                    toolCallID: toolCall.id
+                    toolCallID: toolCall.id,
+                    reviewMetadata: ToolApprovalReviewMetadata(
+                        workingDirectory: activeWorkingDirectory,
+                        matchedCommandRuleName: needsCommandRuleConfirmation ? commandRuleMatch?.ruleName : nil
+                    )
                 )
-                switch permissionDecision {
+                switch permissionOutcome.decision {
                 case .deny:
-                    content = userDeniedText(toolLabel)
+                    content = permissionOutcome.formattedDenialMessage(
+                        toolLabel: toolLabel,
+                        fallbackUserDeniedText: userDeniedText(toolLabel)
+                    )
                     displayResult = content
                     resultDisposition = .rejected
-                    logger.info("  - MCP 工具调用被用户拒绝: \(toolCall.toolName)")
+                    logger.info("  - MCP 工具调用被拒绝: \(toolCall.toolName)")
                 case .supplement:
                     content = userDeniedText(toolLabel)
                     displayResult = content
@@ -363,19 +371,23 @@ extension ChatService {
                 logger.info("  - 快捷指令工具调用被总开关拒绝: \(toolCall.toolName)")
                 break
             }
-            let permissionDecision = await ToolPermissionCenter.shared.requestPermission(
+            let permissionOutcome = await ToolPermissionCenter.shared.requestPermissionOutcome(
                 toolName: toolCall.toolName,
                 displayName: toolLabel,
                 arguments: toolCall.arguments,
                 sourceSessionID: sessionID,
-                toolCallID: toolCall.id
+                toolCallID: toolCall.id,
+                reviewMetadata: ToolApprovalReviewMetadata(categoryHint: "apple_shortcut")
             )
-            switch permissionDecision {
+            switch permissionOutcome.decision {
             case .deny:
-                content = userDeniedText(toolLabel)
+                content = permissionOutcome.formattedDenialMessage(
+                    toolLabel: toolLabel,
+                    fallbackUserDeniedText: userDeniedText(toolLabel)
+                )
                 displayResult = content
                 resultDisposition = .rejected
-                logger.info("  - 快捷指令工具调用被用户拒绝: \(toolCall.toolName)")
+                logger.info("  - 快捷指令工具调用被拒绝: \(toolCall.toolName)")
             case .supplement:
                 content = userDeniedText(toolLabel)
                 displayResult = content
@@ -427,7 +439,7 @@ extension ChatService {
                 displayResult = content
                 if let skillError = error as? SkillExecutionError {
                     switch skillError {
-                    case .executionDenied, .userDenied:
+                    case .executionDenied, .userDenied, .autoReviewDenied:
                         resultDisposition = .rejected
                     case .userSupplementRequested:
                         resultDisposition = .rejected
@@ -480,19 +492,23 @@ extension ChatService {
                     logger.error("  - 拓展工具调用失败: \(error.localizedDescription)")
                 }
             case .askEveryTime:
-                let permissionDecision = await ToolPermissionCenter.shared.requestPermission(
+                let permissionOutcome = await ToolPermissionCenter.shared.requestPermissionOutcome(
                     toolName: toolCall.toolName,
                     displayName: toolLabel,
                     arguments: toolCall.arguments,
                     sourceSessionID: sessionID,
-                    toolCallID: toolCall.id
+                    toolCallID: toolCall.id,
+                    reviewMetadata: ToolApprovalReviewMetadata(categoryHint: "app_tool")
                 )
-                switch permissionDecision {
+                switch permissionOutcome.decision {
                 case .deny:
-                    content = userDeniedText(toolLabel)
+                    content = permissionOutcome.formattedDenialMessage(
+                        toolLabel: toolLabel,
+                        fallbackUserDeniedText: userDeniedText(toolLabel)
+                    )
                     displayResult = content
                     resultDisposition = .rejected
-                    logger.info("  - 拓展工具调用被用户拒绝: \(toolCall.toolName)")
+                    logger.info("  - 拓展工具调用被拒绝: \(toolCall.toolName)")
                 case .supplement:
                     content = userDeniedText(toolLabel)
                     displayResult = content

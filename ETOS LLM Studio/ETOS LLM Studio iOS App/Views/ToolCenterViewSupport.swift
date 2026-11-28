@@ -114,6 +114,33 @@ extension ToolCenterView {
         }
     }
 
+    var approvalAutomationOverviewSection: some View {
+        Section(
+            header: Text(NSLocalizedString("审批自动化", comment: "")),
+            footer: Text(toolPermissionCenter.approvalMode.summaryText)
+                .etFont(.footnote)
+                .foregroundStyle(.secondary)
+        ) {
+            NavigationLink {
+                ToolApprovalSettingsView()
+            } label: {
+                ToolCenterStatusRow(
+                    title: NSLocalizedString("审批自动化", comment: ""),
+                    subtitle: toolPermissionCenter.approvalMode.displayName,
+                    detail: toolPermissionCenter.approvalMode == .smartAuto
+                        ? ToolApprovalReviewerModelCatalog.shared.displayTitle(for: toolPermissionCenter.reviewerModelIdentifier)
+                        : toolPermissionCenter.approvalMode == .countdown
+                        ? String(format: NSLocalizedString("倒计时：%ds", comment: ""), toolPermissionCenter.autoApproveCountdownSeconds)
+                        : NSLocalizedString("tool.approval.mode.manual.shortDetail", value: "Ask before executing tools", comment: ""),
+                    auxiliary: toolPermissionCenter.disabledAutoApproveTools.isEmpty
+                        ? nil
+                        : String(format: NSLocalizedString("已禁用自动批准工具：%d", comment: ""), toolPermissionCenter.disabledAutoApproveTools.count),
+                    color: toolPermissionCenter.isAutomationActive ? .green : .secondary
+                )
+            }
+        }
+    }
+
     var builtInSection: some View {
         Section(
             header: Text(NSLocalizedString("内置工具", comment: "Built-in tools section title")),

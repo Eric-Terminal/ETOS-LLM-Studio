@@ -92,15 +92,27 @@ extension ChatService {
             case .alwaysAllow:
                 break
             case .askEveryTime:
-                let decision = await ToolPermissionCenter.shared.requestPermission(
+                let activeWorkingDirectory = Persistence.loadLocalAgentRun(id: runID)?.context.workingDirectory
+                let shellLabel = NSLocalizedString("Responses 本地 Shell", comment: "Responses local shell permission title")
+                let outcome = await ToolPermissionCenter.shared.requestPermissionOutcome(
                     toolName: OpenAIResponsesLocalShellProtocol.toolName,
-                    displayName: NSLocalizedString("Responses 本地 Shell", comment: "Responses local shell permission title"),
+                    displayName: shellLabel,
                     arguments: command,
                     sourceSessionID: sessionID,
-                    toolCallID: toolCall.id
+                    toolCallID: toolCall.id,
+                    reviewMetadata: ToolApprovalReviewMetadata(
+                        toolDescription: "Execute shell command via Responses local_shell.",
+                        workingDirectory: activeWorkingDirectory,
+                        matchedCommandRuleName: needsConfirmation ? ruleMatch?.ruleName : nil
+                    )
                 )
+                let decision = outcome.decision
                 guard decision == .allowOnce || decision == .allowForTool || decision == .allowAll else {
-                    outputs.append(responsesShellFailure(NSLocalizedString("Responses 本地 Shell 调用已被用户拒绝。", comment: "Responses local shell user denied")))
+                    let deniedMessage = outcome.formattedDenialMessage(
+                        toolLabel: shellLabel,
+                        fallbackUserDeniedText: NSLocalizedString("Responses 本地 Shell 调用已被用户拒绝。", comment: "Responses local shell user denied")
+                    )
+                    outputs.append(responsesShellFailure(deniedMessage))
                     resultDisposition = .rejected
                     shouldAwaitUserSupplement = decision == .supplement
                     if shouldAwaitUserSupplement { break commandLoop }

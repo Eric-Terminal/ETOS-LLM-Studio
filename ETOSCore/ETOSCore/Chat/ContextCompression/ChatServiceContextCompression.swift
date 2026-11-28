@@ -111,6 +111,10 @@ extension ChatService {
                 Persistence.localAgentMode(sessionID: sourceSession.id),
                 sessionID: childSession.id
             )
+            _ = Persistence.saveSessionToolApprovalMode(
+                Persistence.sessionToolApprovalMode(sessionID: sourceSession.id),
+                sessionID: childSession.id
+            )
         }.value
 
         storeRuntimeMessagesSnapshot([], for: childSession.id)

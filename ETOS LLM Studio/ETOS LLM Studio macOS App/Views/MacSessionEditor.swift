@@ -5,6 +5,8 @@ struct MacSessionEditor: View {
     @EnvironmentObject private var workspace: MacWorkspaceModel
     @Environment(\.dismiss) private var dismiss
     @State private var draft: ChatSession
+    @State private var toolApprovalMode: SessionToolApprovalMode = .followGlobal
+    @State private var loadedToolApprovalMode = false
     @State private var isSaving = false
     @State private var error: String?
     private let original: ChatSession
@@ -35,6 +37,15 @@ struct MacSessionEditor: View {
                             Text(NSLocalizedString("已选模型不可用", comment: "")).tag(id)
                         }
                     }
+                    Picker(
+                        NSLocalizedString("tool.approval.sessionOverride.label", value: "Session Tool Approval", comment: ""),
+                        selection: $toolApprovalMode
+                    ) {
+                        ForEach(SessionToolApprovalMode.allCases) { item in
+                            Text(item.displayName).tag(item)
+                        }
+                    }
+                    .disabled(!loadedToolApprovalMode)
                 }
                 Section {
                     Toggle(NSLocalizedString("隔离记忆上下文", comment: ""), isOn: $draft.memoryContextIsolationEnabled)
@@ -79,9 +90,31 @@ struct MacSessionEditor: View {
                     .readOnly("available_models", label: NSLocalizedString("模型", comment: ""), value: { workspace.sessionModelCatalog.guideValue }),
                     .bool("memory_isolation", label: NSLocalizedString("隔离记忆上下文", comment: ""), get: { draft.memoryContextIsolationEnabled }, set: { draft.memoryContextIsolationEnabled = $0 }),
                     .bool("tool_isolation", label: NSLocalizedString("隔离工具上下文", comment: ""), get: { draft.toolContextIsolationEnabled }, set: { draft.toolContextIsolationEnabled = $0 }),
-                    .bool("prompt_isolation", label: NSLocalizedString("隔离全局系统提示词", comment: ""), get: { draft.globalSystemPromptIsolationEnabled }, set: { draft.globalSystemPromptIsolationEnabled = $0 })
+                    .bool("prompt_isolation", label: NSLocalizedString("隔离全局系统提示词", comment: ""), get: { draft.globalSystemPromptIsolationEnabled }, set: { draft.globalSystemPromptIsolationEnabled = $0 }),
+                    .string(
+                        "tool_approval_mode",
+                        label: NSLocalizedString("tool.approval.sessionOverride.label", value: "Session Tool Approval", comment: ""),
+                        allowedValues: SessionToolApprovalMode.allCases.map(\.rawValue),
+                        allowsEmpty: false,
+                        get: { toolApprovalMode.rawValue },
+                        set: {
+                            if let parsed = SessionToolApprovalMode(rawValue: $0) {
+                                toolApprovalMode = parsed
+                            }
+                        }
+                    )
                 ]
             )
+        }
+        .task(id: original.id) {
+            let sid = original.id
+            let stored = await Task.detached(priority: .userInitiated) {
+                Persistence.sessionToolApprovalMode(sessionID: sid)
+            }.value
+            if !Task.isCancelled {
+                toolApprovalMode = stored
+                loadedToolApprovalMode = true
+            }
         }
         .modifier(MacGuideInspector())
         .interactiveDismissDisabled(isSaving)
@@ -95,9 +128,19 @@ struct MacSessionEditor: View {
     private func save() {
         guard !isSaving else { return }
         isSaving = true
+        let selectedApprovalMode = toolApprovalMode
+        let sid = draft.id
         Task {
             defer { isSaving = false }
-            do { try await workspace.saveSession(draft, replacing: original); dismiss() }
+            do {
+                try await workspace.saveSession(draft, replacing: original)
+                if loadedToolApprovalMode {
+                    await Task.detached(priority: .userInitiated) {
+                        _ = Persistence.saveSessionToolApprovalMode(selectedApprovalMode, sessionID: sid)
+                    }.value
+                }
+                dismiss()
+            }
             catch { self.error = error.localizedDescription }
         }
     }

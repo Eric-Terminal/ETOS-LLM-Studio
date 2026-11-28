@@ -17,13 +17,6 @@ struct ShortcutIntegrationView: View {
     @ObservedObject private var appConfig = AppConfigStore.shared
     @State private var isShowingIntroDetails = false
 
-    private var countdownNumberFormatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 0
-        return formatter
-    }
-
     var body: some View {
         List {
             Section {
@@ -142,34 +135,7 @@ struct ShortcutIntegrationView: View {
                 }
             }
 
-            Section(
-                header: Text(NSLocalizedString("审批自动化", comment: "")),
-                footer: Text(NSLocalizedString("倒计时范围 1-30 秒，超出会自动修正。", comment: ""))
-                    .etFont(.footnote)
-                    .foregroundStyle(.secondary)
-            ) {
-                Toggle(NSLocalizedString("自动批准", comment: ""),
-                    isOn: Binding(
-                        get: { toolPermissionCenter.autoApproveEnabled },
-                        set: { toolPermissionCenter.setAutoApproveEnabled($0) }
-                    )
-                )
-
-                HStack {
-                    Text(NSLocalizedString("倒计时秒数", comment: ""))
-                    Spacer()
-                    TextField(NSLocalizedString("数量", comment: ""),
-                        value: Binding(
-                            get: { toolPermissionCenter.autoApproveCountdownSeconds },
-                            set: { toolPermissionCenter.setAutoApproveCountdownSeconds($0) }
-                        ),
-                        formatter: countdownNumberFormatter
-                    )
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 52)
-                }
-                .disabled(!toolPermissionCenter.autoApproveEnabled)
-            }
+            WatchToolApprovalAutomationSection()
 
             if let summary = manager.lastImportSummary {
                 Section(NSLocalizedString("最近导入", comment: "")) {

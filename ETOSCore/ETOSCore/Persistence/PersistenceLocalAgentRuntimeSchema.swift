@@ -20,6 +20,14 @@ extension PersistenceGRDBStore {
         """)
 
         try db.execute(sql: """
+            CREATE TABLE IF NOT EXISTS session_tool_approval_modes (
+                session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                mode TEXT NOT NULL CHECK(mode IN ('follow_global', 'manual', 'smart_auto', 'countdown')),
+                updated_at REAL NOT NULL
+            )
+        """)
+
+        try db.execute(sql: """
             CREATE TABLE IF NOT EXISTS browser_agent_session_preferences (
                 session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                 data_profile TEXT NOT NULL CHECK(data_profile IN ('session_isolated', 'persistent_shared')),

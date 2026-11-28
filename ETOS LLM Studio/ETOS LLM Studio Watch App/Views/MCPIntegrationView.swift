@@ -17,30 +17,13 @@ import ETOSCore
 
 struct MCPIntegrationView: View {
     @StateObject private var manager = MCPManager.shared
-    @StateObject private var toolPermissionCenter = ToolPermissionCenter.shared
     @State private var isShowingIntroDetails = false
-
-    private var countdownNumberFormatter: NumberFormatter {
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.maximumFractionDigits = 0
-        return formatter
-    }
 
     private var serversBinding: Binding<[MCPServerConfiguration]> {
         Binding {
             manager.servers
         } set: { orderedServers in
             manager.setServerOrder(orderedServers.map(\.id))
-        }
-    }
-
-    @ViewBuilder
-    private var autoApproveFooter: some View {
-        if toolPermissionCenter.autoApproveEnabled {
-            Text(NSLocalizedString("倒计时范围 1-30 秒，超出会自动修正。", comment: ""))
-                .etFont(.footnote)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -114,33 +97,7 @@ struct MCPIntegrationView: View {
                 }
             }
 
-            Section(
-                header: Text(NSLocalizedString("审批自动化", comment: "")),
-                footer: autoApproveFooter
-            ) {
-                Toggle(NSLocalizedString("自动批准", comment: ""),
-                    isOn: Binding(
-                        get: { toolPermissionCenter.autoApproveEnabled },
-                        set: { toolPermissionCenter.setAutoApproveEnabled($0) }
-                    )
-                )
-
-                if toolPermissionCenter.autoApproveEnabled {
-                    HStack {
-                        Text(NSLocalizedString("倒计时秒数", comment: ""))
-                        Spacer()
-                        TextField(NSLocalizedString("数量", comment: ""),
-                            value: Binding(
-                                get: { toolPermissionCenter.autoApproveCountdownSeconds },
-                                set: { toolPermissionCenter.setAutoApproveCountdownSeconds($0) }
-                            ),
-                            formatter: countdownNumberFormatter
-                        )
-                        .multilineTextAlignment(.trailing)
-                        .frame(width: 52)
-                    }
-                }
-            }
+            WatchToolApprovalAutomationSection()
 
             Section(NSLocalizedString("治理日志", comment: "")) {
                 NavigationLink {

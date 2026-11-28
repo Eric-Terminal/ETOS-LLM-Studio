@@ -264,11 +264,17 @@ extension ChatBubble {
                             Text(status.title)
                                 .etFont(.caption2)
                                 .foregroundStyle(.secondary)
-                            if permissionRequest != nil {
+                            if let permissionRequest {
                                 Text(NSLocalizedString("等待你的审批后继续执行。", comment: ""))
                                     .etFont(.caption2)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
+                                if let reviewSummary = permissionRequest.autoReviewSummary {
+                                    Text(reviewSummary)
+                                        .etFont(.caption2)
+                                        .foregroundStyle(permissionRequest.autoReviewRiskLevel == .high ? .red : .orange)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
                         }
                     }
@@ -331,7 +337,7 @@ extension ChatBubble {
                         )
                     }
 
-                    if toolPermissionCenter.autoApproveEnabled {
+                    if toolPermissionCenter.isAutomationActive && !permissionRequest.forcePrompt {
                         Section(NSLocalizedString("自动批准", comment: "")) {
                             Toggle(
                                 NSLocalizedString("允许该工具自动批准", comment: ""),

@@ -471,6 +471,10 @@ struct MacChatView: View {
                         if let sessionID = workspace.currentSession?.id { linuxJobsTarget = MacLinuxJobsTarget(sessionID: sessionID) }
                     } label: { Label(NSLocalizedString("任务与终端", comment: ""), systemImage: "list.bullet.rectangle") }
                         .disabled(workspace.currentSession == nil || !workspace.canManageLocalModels || workspace.linux.isSuspended)
+                    if let sessionID = workspace.currentSession?.id {
+                        Divider()
+                        MacSessionToolApprovalMenu(sessionID: sessionID, isEnabled: workspace.canManageLocalModels)
+                    }
                 } label: {
                     Label(NSLocalizedString("聊天控制", comment: ""), systemImage: "slider.horizontal.3")
                 }
@@ -507,6 +511,51 @@ struct MacChatView: View {
 private struct MacLinuxJobsTarget: Identifiable {
     let id = UUID()
     let sessionID: UUID
+}
+
+private struct MacSessionToolApprovalMenu: View {
+    let sessionID: UUID
+    let isEnabled: Bool
+    @State private var mode: SessionToolApprovalMode = .followGlobal
+    @State private var revision: UInt = 0
+
+    var body: some View {
+        Menu {
+            Picker(
+                NSLocalizedString("tool.approval.sessionOverride.label", value: "Session Tool Approval", comment: ""),
+                selection: Binding(
+                    get: { mode },
+                    set: { updated in
+                        guard mode != updated else { return }
+                        revision &+= 1
+                        mode = updated
+                        Task.detached(priority: .userInitiated) {
+                            _ = Persistence.saveSessionToolApprovalMode(updated, sessionID: sessionID)
+                        }
+                    }
+                )
+            ) {
+                ForEach(SessionToolApprovalMode.allCases) { item in
+                    Text(item.displayName).tag(item)
+                }
+            }
+        } label: {
+            Label(
+                NSLocalizedString("tool.approval.sessionOverride.label", value: "Session Tool Approval", comment: ""),
+                systemImage: "checkmark.shield"
+            )
+        }
+        .disabled(!isEnabled)
+        .task(id: sessionID) {
+            let currentRevision = revision
+            let stored = await Task.detached(priority: .userInitiated) {
+                Persistence.sessionToolApprovalMode(sessionID: sessionID)
+            }.value
+            if !Task.isCancelled, revision == currentRevision {
+                mode = stored
+            }
+        }
+    }
 }
 
 private struct MacMessageRow: View {

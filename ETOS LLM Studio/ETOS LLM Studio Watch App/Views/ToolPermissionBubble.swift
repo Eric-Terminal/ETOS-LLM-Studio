@@ -133,7 +133,7 @@ struct ToolPermissionBubble: View {
                 }
 
                 // 自动批准开关行
-                if permissionCenter.autoApproveEnabled {
+                if permissionCenter.isAutomationActive && !request.forcePrompt {
                     Divider()
                     Button {
                         let shouldDisable = !permissionCenter.isAutoApproveDisabled(for: request.toolName)
@@ -186,6 +186,16 @@ struct ToolPermissionBubble: View {
                     .etFont(.caption2.monospaced())
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+            }
+
+            if let reviewSummary = request.autoReviewSummary {
+                Label {
+                    Text(reviewSummary)
+                } icon: {
+                    Image(systemName: request.autoReviewRiskLevel == .high ? "exclamationmark.shield.fill" : "shield.lefthalf.filled.badge.checkmark")
+                }
+                .etFont(.caption2)
+                .foregroundStyle(request.autoReviewRiskLevel == .high ? .red : .orange)
             }
 
             if let countdownText {

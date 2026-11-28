@@ -17,6 +17,7 @@ public enum UsageRequestSource: String, Codable, Hashable, CaseIterable, Sendabl
     case videoAnalysis
     case imageGeneration
     case modelTest
+    case toolApprovalReview
 
     public var displayName: String {
         switch self {
@@ -52,6 +53,8 @@ public enum UsageRequestSource: String, Codable, Hashable, CaseIterable, Sendabl
             return NSLocalizedString("图片生成", comment: "Usage analytics request source")
         case .modelTest:
             return NSLocalizedString("模型测试", comment: "Usage analytics request source")
+        case .toolApprovalReview:
+            return NSLocalizedString("tool.approval.usageSource", value: "Tool Safety Review", comment: "Usage analytics request source")
         }
     }
 }

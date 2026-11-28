@@ -143,6 +143,7 @@ public enum SkillExecutionError: LocalizedError, Sendable {
     case skillChanged
     case executionDenied
     case userDenied
+    case autoReviewDenied(String)
     case userSupplementRequested
     case invalidScriptPath
     case scriptNotFound
@@ -162,6 +163,15 @@ public enum SkillExecutionError: LocalizedError, Sendable {
             return NSLocalizedString("该 Skill 的脚本执行策略设为拒绝。", comment: "Skill execution policy denied")
         case .userDenied:
             return NSLocalizedString("用户拒绝执行 Skill 脚本。", comment: "Skill script permission denied")
+        case .autoReviewDenied(let reason):
+            return String(
+                format: NSLocalizedString(
+                    "tool.approval.skillScriptAutoRejected",
+                    value: "Skill script execution was blocked by automatic safety review: %@",
+                    comment: "Skill script unattended auto-review denied error"
+                ),
+                reason
+            )
         case .userSupplementRequested:
             return NSLocalizedString("用户希望先补充说明，Skill 脚本尚未执行。", comment: "Skill script permission awaits user supplement")
         case .invalidScriptPath:

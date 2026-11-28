@@ -12,8 +12,10 @@ struct LocalAgentModeWatchView: View {
 
     @ObservedObject private var appConfig = AppConfigStore.shared
     @State private var mode = LocalAgentMode.chat
+    @State private var approvalMode = SessionToolApprovalMode.followGlobal
     @State private var activeRun: ConversationRun?
     @State private var modeSelectionRevision: UInt = 0
+    @State private var approvalSelectionRevision: UInt = 0
     @State private var isModeReady = false
 
     var body: some View {
@@ -34,6 +36,36 @@ struct LocalAgentModeWatchView: View {
                 .disabled(activeRun != nil || !isModeReady)
                 .onChange(of: mode) { _, value in
                     _ = Persistence.saveLocalAgentMode(value, sessionID: sessionID)
+                }
+            }
+
+            Section(
+                NSLocalizedString(
+                    "tool.approval.sessionOverride.label",
+                    value: "Session Tool Approval",
+                    comment: ""
+                )
+            ) {
+                Picker(
+                    NSLocalizedString("tool.approval.mode.label", value: "Approval Mode", comment: ""),
+                    selection: Binding(
+                        get: { approvalMode },
+                        set: { value in
+                            guard approvalMode != value else { return }
+                            approvalSelectionRevision &+= 1
+                            approvalMode = value
+                        }
+                    )
+                ) {
+                    ForEach(SessionToolApprovalMode.allCases) { value in
+                        Text(value.displayName).tag(value)
+                    }
+                }
+                .disabled(!isModeReady)
+                .onChange(of: approvalMode) { _, value in
+                    Task.detached(priority: .userInitiated) {
+                        _ = Persistence.saveSessionToolApprovalMode(value, sessionID: sessionID)
+                    }
                 }
             }
 
@@ -63,12 +95,19 @@ struct LocalAgentModeWatchView: View {
         .task(id: sessionID) {
             isModeReady = false
             let selectionRevision = modeSelectionRevision
+            let currentApprovalRevision = approvalSelectionRevision
             await ChatService.shared.waitForInitialPersistenceStateIfNeeded()
-            let storedMode = await Task.detached(priority: .userInitiated) {
-                Persistence.localAgentMode(sessionID: sessionID)
+            let storedState = await Task.detached(priority: .userInitiated) {
+                (
+                    mode: Persistence.localAgentMode(sessionID: sessionID),
+                    approvalMode: Persistence.sessionToolApprovalMode(sessionID: sessionID)
+                )
             }.value
             if !Task.isCancelled, modeSelectionRevision == selectionRevision {
-                mode = storedMode
+                mode = storedState.mode
+            }
+            if !Task.isCancelled, approvalSelectionRevision == currentApprovalRevision {
+                approvalMode = storedState.approvalMode
             }
             await reloadRunState()
             isModeReady = !Task.isCancelled

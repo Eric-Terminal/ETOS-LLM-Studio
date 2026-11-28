@@ -69,6 +69,18 @@ struct ToolPermissionBubble: View {
                             .lineLimit(3)
                             .textSelection(.enabled)
                     }
+                    if let reviewSummary = request.autoReviewSummary {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: request.autoReviewRiskLevel == .high ? "exclamationmark.shield.fill" : "shield.lefthalf.filled.badge.checkmark")
+                                .foregroundStyle(request.autoReviewRiskLevel == .high ? .red : .orange)
+                                .etFont(.caption)
+                            Text(reviewSummary)
+                                .etFont(.caption)
+                                .foregroundStyle(request.autoReviewRiskLevel == .high ? .red : .orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.top, 2)
+                    }
                 }
                 .padding(.horizontal, 12)
                 .padding(.top, 10)
@@ -156,6 +168,11 @@ struct GlobalToolPermissionSheet: View {
                             Text(NSLocalizedString("等待你的审批后继续执行。", comment: ""))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                            if let reviewSummary = request.autoReviewSummary {
+                                Text(reviewSummary)
+                                    .font(.caption)
+                                    .foregroundStyle(request.autoReviewRiskLevel == .high ? .red : .orange)
+                            }
                             if let countdownText {
                                 Text(countdownText)
                                     .font(.caption)

@@ -897,6 +897,8 @@ public enum UsageCompactFormatter {
             return "photo.on.rectangle.angled"
         case .modelTest:
             return "checkmark.shield"
+        case .toolApprovalReview:
+            return "checkmark.shield.fill"
         case nil:
             return "square.stack.3d.up"
         }

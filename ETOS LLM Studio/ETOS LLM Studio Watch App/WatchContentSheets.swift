@@ -46,6 +46,11 @@ struct WatchGlobalToolPermissionView: View {
                             Text(NSLocalizedString("等待你的审批后继续执行。", comment: ""))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
+                            if let reviewSummary = request.autoReviewSummary {
+                                Text(reviewSummary)
+                                    .font(.caption2)
+                                    .foregroundStyle(request.autoReviewRiskLevel == .high ? .red : .orange)
+                            }
                             if let countdownText {
                                 Text(countdownText)
                                     .font(.caption2)
@@ -167,8 +172,11 @@ struct WatchQuickRequestControlsView: View {
     @State private var sliderDescriptors: [String: ModelRequestBodyControlSliderDescriptor] = [:]
     @State private var localAgentMode = LocalAgentMode.chat
     @State private var localAgentModeSelectionRevision: UInt = 0
+    @State private var sessionApprovalMode = SessionToolApprovalMode.followGlobal
+    @State private var sessionApprovalModeRevision: UInt = 0
     @State private var hasActiveRun = false
     @State private var isLocalAgentModeReady = false
+    @State private var isSessionApprovalModeReady = false
 
     var body: some View {
         let controls = runnableModel.model.requestBodyControls.filter(\.isEnabled)
@@ -195,6 +203,38 @@ struct WatchQuickRequestControlsView: View {
                         Text(NSLocalizedString("当前 Agent Run 尚未结束；请先在任务页停止它，再切换会话模式。", comment: "Active Agent run mode switch guidance"))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            if let sessionID {
+                Section(
+                    NSLocalizedString(
+                        "tool.approval.sessionOverride.label",
+                        value: "Session Tool Approval",
+                        comment: ""
+                    )
+                ) {
+                    Picker(
+                        NSLocalizedString("tool.approval.mode.label", value: "Approval Mode", comment: ""),
+                        selection: Binding(
+                            get: { sessionApprovalMode },
+                            set: { updated in
+                                guard sessionApprovalMode != updated else { return }
+                                sessionApprovalModeRevision &+= 1
+                                sessionApprovalMode = updated
+                            }
+                        )
+                    ) {
+                        ForEach(SessionToolApprovalMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .disabled(isLocked || !isSessionApprovalModeReady)
+                    .onChange(of: sessionApprovalMode) { _, updated in
+                        Task.detached(priority: .userInitiated) {
+                            _ = Persistence.saveSessionToolApprovalMode(updated, sessionID: sessionID)
+                        }
                     }
                 }
             }
@@ -258,10 +298,12 @@ struct WatchQuickRequestControlsView: View {
             await loadState()
             if let sessionID {
                 let selectionRevision = localAgentModeSelectionRevision
+                let approvalRevision = sessionApprovalModeRevision
                 let sessionState = await Task.detached(priority: .userInitiated) {
                     let run = Persistence.loadLatestConversationRun(sessionID: sessionID)
                     return (
                         mode: Persistence.localAgentMode(sessionID: sessionID),
+                        approvalMode: Persistence.sessionToolApprovalMode(sessionID: sessionID),
                         hasActiveRun: run.map { !$0.status.isTerminal } ?? false
                     )
                 }.value
@@ -269,8 +311,13 @@ struct WatchQuickRequestControlsView: View {
                    localAgentModeSelectionRevision == selectionRevision {
                     localAgentMode = sessionState.mode
                 }
+                if !Task.isCancelled,
+                   sessionApprovalModeRevision == approvalRevision {
+                    sessionApprovalMode = sessionState.approvalMode
+                }
                 hasActiveRun = sessionState.hasActiveRun
                 isLocalAgentModeReady = !Task.isCancelled
+                isSessionApprovalModeReady = !Task.isCancelled
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .cloudSyncLocalDataDidChange)) { _ in

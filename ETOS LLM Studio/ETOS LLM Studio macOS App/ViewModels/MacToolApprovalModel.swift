@@ -8,8 +8,11 @@ final class MacToolApprovalModel: ObservableObject {
     @Published private(set) var isWorking = false
     @Published private(set) var isSuspended = false
     @Published private(set) var epoch = UUID()
+    @Published private(set) var mode: ToolApprovalAutomationMode = .manual
     @Published private(set) var enabled = false
     @Published private(set) var countdown = 8
+    @Published private(set) var denialPolicy: ToolSmartApprovalDenialPolicy = .askUser
+    @Published private(set) var reviewerModelIdentifier = ""
     @Published private(set) var disabledTools: [String] = []
     @Published var error: String?
     private var center: ToolPermissionCenter?
@@ -22,14 +25,26 @@ final class MacToolApprovalModel: ObservableObject {
         let center = await ToolPermissionCenter.prepareSharedInBackground()
         guard self.center == nil else { return }
         self.center = center; isLoaded = true
-        subscription = Publishers.CombineLatest3(center.$autoApproveEnabled, center.$autoApproveCountdownSeconds, center.$disabledAutoApproveTools)
-            .receive(on: DispatchQueue.main).sink { [weak self] _ in self?.refresh() }
+        let primary = Publishers.CombineLatest4(
+            center.$approvalMode,
+            center.$autoApproveCountdownSeconds,
+            center.$smartDenialPolicy,
+            center.$reviewerModelIdentifier
+        )
+        subscription = Publishers.CombineLatest(primary, center.$disabledAutoApproveTools)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }
         refresh()
     }
 
     private func refresh() {
         guard let center else { return }
-        enabled = center.autoApproveEnabled; countdown = center.autoApproveCountdownSeconds; disabledTools = center.disabledAutoApproveTools
+        mode = center.approvalMode
+        enabled = center.autoApproveEnabled
+        countdown = center.autoApproveCountdownSeconds
+        denialPolicy = center.smartDenialPolicy
+        reviewerModelIdentifier = center.reviewerModelIdentifier
+        disabledTools = center.disabledAutoApproveTools
     }
 
     func update(_ change: ToolApprovalPreferenceChange, expectedEpoch: UUID, requestID: UUID? = nil) async throws {

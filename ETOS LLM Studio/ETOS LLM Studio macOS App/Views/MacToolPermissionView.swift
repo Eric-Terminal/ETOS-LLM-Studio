@@ -17,11 +17,20 @@ struct MacToolPermissionView: View {
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if let reviewSummary = request.autoReviewSummary {
+                Label {
+                    Text(reviewSummary)
+                } icon: {
+                    Image(systemName: request.autoReviewRiskLevel == .high ? "exclamationmark.shield.fill" : "shield.lefthalf.filled.badge.checkmark")
+                }
+                .font(.caption)
+                .foregroundStyle(request.autoReviewRiskLevel == .high ? .red : .orange)
+            }
             if let seconds = center.autoApproveRemainingSeconds(for: request) {
                 Text(String(format: NSLocalizedString("将在 %d 秒后自动允许", comment: ""), seconds))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if center.autoApproveEnabled && !request.forcePrompt {
+            if center.isAutomationActive && !request.forcePrompt {
                 MacToolAutoApprovalToggle(request: request, model: workspace.toolApproval)
             }
             HStack {
@@ -52,6 +61,8 @@ struct MacToolPermissionView: View {
                 "tool": GuideSnapshotField(label: NSLocalizedString("工具", comment: ""), value: .string(request.displayName ?? request.toolName), access: .readOnly),
                 "arguments": GuideSnapshotField(label: NSLocalizedString("参数", comment: ""), value: .string(GuideSnapshotField.hiddenValue), access: .writeOnly),
                 "force_prompt": GuideSnapshotField(label: NSLocalizedString("工具调用确认", comment: ""), value: .bool(request.forcePrompt), access: .readOnly),
+                "approval_mode": GuideSnapshotField(label: NSLocalizedString("tool.approval.mode.label", value: "Approval Mode", comment: ""), value: .string(center.approvalMode.rawValue), access: .readOnly),
+                "auto_review_reason": GuideSnapshotField(label: NSLocalizedString("tool.approval.denialPolicy.label", value: "When Review Denies", comment: ""), value: request.autoReviewSummary.map(JSONValue.string) ?? .null, access: .readOnly),
                 "auto_approve_enabled": GuideSnapshotField(label: NSLocalizedString("启用倒计时自动批准", comment: ""), value: .bool(center.autoApproveEnabled), access: .readOnly),
                 "remaining_seconds": GuideSnapshotField(label: NSLocalizedString("倒计时自动批准", comment: ""), value: center.autoApproveRemainingSeconds(for: request).map(JSONValue.int) ?? .null, access: .readOnly),
                 "auto_approve_disabled": GuideSnapshotField(label: NSLocalizedString("允许该工具自动批准", comment: ""), value: .bool(center.isAutoApproveDisabled(for: request.toolName)), access: .readOnly)

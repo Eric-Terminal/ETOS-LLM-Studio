@@ -673,17 +673,26 @@ public actor BrowserAgentToolExecutor {
             detailValues["destination"] = .string(destination)
         }
         let details = encode(detailValues)
-        let decision = await ToolPermissionCenter.shared.requestPermission(
+        let outcome = await ToolPermissionCenter.shared.requestPermissionOutcome(
             toolName: "browser_agent.\(kind).\(targetHost.lowercased())",
             displayName: displayName,
             arguments: details,
             sourceSessionID: sessionID,
-            toolCallID: toolCallID
+            toolCallID: toolCallID,
+            reviewMetadata: ToolApprovalReviewMetadata(
+                categoryHint: "browser_agent",
+                toolDescription: "Browser Agent \(kind) operation targeting host '\(targetHost)'."
+            )
         )
-        switch decision {
+        switch outcome.decision {
         case .allowOnce, .allowForTool, .allowAll:
             return
-        case .deny, .supplement:
+        case .deny:
+            if let autoReason = outcome.autoReviewRejectionReason {
+                throw BrowserAgentError.autoReviewDenied(autoReason)
+            }
+            throw BrowserAgentError.permissionDenied
+        case .supplement:
             throw BrowserAgentError.permissionDenied
         }
     }

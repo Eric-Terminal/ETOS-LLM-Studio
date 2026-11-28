@@ -363,6 +363,7 @@ public enum BrowserAgentError: LocalizedError, Sendable {
     case userTakeover
     case staleElement(expectedRevision: Int?, actualRevision: Int)
     case permissionDenied
+    case autoReviewDenied(String)
 
     public var errorDescription: String? {
         switch self {
@@ -409,6 +410,15 @@ public enum BrowserAgentError: LocalizedError, Sendable {
             )
         case .permissionDenied:
             return NSLocalizedString("用户未允许这项敏感浏览器操作。", comment: "Browser Agent elevated permission denied")
+        case .autoReviewDenied(let reason):
+            return String(
+                format: NSLocalizedString(
+                    "tool.approval.browserAutoRejected",
+                    value: "Browser operation was blocked by automatic safety review: %@",
+                    comment: "Browser Agent unattended auto-review denied"
+                ),
+                reason
+            )
         }
     }
 }

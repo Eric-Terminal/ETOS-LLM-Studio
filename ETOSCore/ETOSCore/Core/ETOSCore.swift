@@ -166,7 +166,7 @@ public enum ToolPermissionDecision: String {
     case supplement
 }
 
-public struct ToolPermissionRequest: Identifiable, Equatable {
+public struct ToolPermissionRequest: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let toolName: String
     public let displayName: String?
@@ -174,6 +174,9 @@ public struct ToolPermissionRequest: Identifiable, Equatable {
     public let sourceSessionID: UUID?
     public let toolCallID: String?
     public let forcePrompt: Bool
+    public let reviewMetadata: ToolApprovalReviewMetadata?
+    public let autoReviewSummary: String?
+    public let autoReviewRiskLevel: ToolSmartReviewRiskLevel?
     
     public init(
         id: UUID = UUID(),
@@ -182,7 +185,10 @@ public struct ToolPermissionRequest: Identifiable, Equatable {
         arguments: String,
         sourceSessionID: UUID? = nil,
         toolCallID: String? = nil,
-        forcePrompt: Bool = false
+        forcePrompt: Bool = false,
+        reviewMetadata: ToolApprovalReviewMetadata? = nil,
+        autoReviewSummary: String? = nil,
+        autoReviewRiskLevel: ToolSmartReviewRiskLevel? = nil
     ) {
         self.id = id
         self.toolName = toolName
@@ -191,6 +197,25 @@ public struct ToolPermissionRequest: Identifiable, Equatable {
         self.sourceSessionID = sourceSessionID
         self.toolCallID = toolCallID
         self.forcePrompt = forcePrompt
+        self.reviewMetadata = reviewMetadata
+        let trimmedSummary = autoReviewSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.autoReviewSummary = (trimmedSummary?.isEmpty == false) ? trimmedSummary : nil
+        self.autoReviewRiskLevel = autoReviewRiskLevel
+    }
+
+    func withAutoReviewFeedback(summary: String?, riskLevel: ToolSmartReviewRiskLevel?) -> ToolPermissionRequest {
+        ToolPermissionRequest(
+            id: id,
+            toolName: toolName,
+            displayName: displayName,
+            arguments: arguments,
+            sourceSessionID: sourceSessionID,
+            toolCallID: toolCallID,
+            forcePrompt: forcePrompt,
+            reviewMetadata: reviewMetadata,
+            autoReviewSummary: summary,
+            autoReviewRiskLevel: riskLevel
+        )
     }
 }
 
@@ -217,15 +242,26 @@ public final class ToolPermissionCenter: ObservableObject {
     // 否则聊天里的工具审批弹窗与倒计时不会稳定自动刷新。
     
     @Published public private(set) var activeRequest: ToolPermissionRequest?
+    @Published public private(set) var approvalMode: ToolApprovalAutomationMode
+    /// 保持倒计时自动批准开关语义兼容既有调用与测试
     @Published public private(set) var autoApproveEnabled: Bool
     @Published public private(set) var autoApproveCountdownSeconds: Int
     @Published public private(set) var autoApproveRemainingSeconds: Int?
+    @Published public private(set) var smartDenialPolicy: ToolSmartApprovalDenialPolicy
+    @Published public private(set) var reviewerModelIdentifier: String
     @Published public private(set) var disabledAutoApproveTools: [String]
+    @Published public private(set) var activeSmartReviewCount: Int = 0
     @Published public private(set) var autoPresentationBlockerIDs: Set<String> = []
+
+    /// 当前是否开启了任一自动审批模式（AI 智能自动审批或倒计时自动批准）
+    public var isAutomationActive: Bool {
+        approvalMode != .manual
+    }
     
     private var allowAll = false
     private var allowedTools: Set<String> = []
     private var disabledAutoApproveToolSet: Set<String>
+    private var activeSessionModeOverride: SessionToolApprovalMode = .followGlobal
     private var queuedRequests: [QueuedRequest] = []
     private var activeContinuation: CheckedContinuation<ToolPermissionDecision, Never>?
     private var autoApproveTask: Task<Void, Never>?
@@ -234,6 +270,8 @@ public final class ToolPermissionCenter: ObservableObject {
 
     private typealias DefaultsKey = ToolApprovalPreferences.Keys
     private let settingsWorker: ToolApprovalSettingsWorker
+    private let smartEvaluator: any ToolSmartReviewEvaluating
+    private let sessionApprovalModeResolver: @Sendable (UUID) -> SessionToolApprovalMode
     private var settingsRevision: UInt64 = 0
     private var settingsWritesInFlight = 0
 
@@ -244,24 +282,51 @@ public final class ToolPermissionCenter: ObservableObject {
         autoPresentationBlockerIDs.isEmpty
     }
 
-    convenience init(defaults: UserDefaults) {
-        self.init(defaults: defaults, preferences: Self.loadPreferences(defaults: defaults))
+    convenience init(
+        defaults: UserDefaults,
+        smartEvaluator: any ToolSmartReviewEvaluating = DefaultToolSmartApprovalEvaluator.shared,
+        sessionApprovalModeResolver: @escaping @Sendable (UUID) -> SessionToolApprovalMode = { Persistence.sessionToolApprovalMode(sessionID: $0) }
+    ) {
+        self.init(
+            defaults: defaults,
+            preferences: Self.loadPreferences(defaults: defaults),
+            smartEvaluator: smartEvaluator,
+            sessionApprovalModeResolver: sessionApprovalModeResolver
+        )
     }
 
-    init(defaults: UserDefaults, preferences: ToolApprovalPreferences, settingsWorker: ToolApprovalSettingsWorker = ToolApprovalSettingsWorker()) {
+    init(
+        defaults: UserDefaults,
+        preferences: ToolApprovalPreferences,
+        settingsWorker: ToolApprovalSettingsWorker = ToolApprovalSettingsWorker(),
+        smartEvaluator: any ToolSmartReviewEvaluating = DefaultToolSmartApprovalEvaluator.shared,
+        sessionApprovalModeResolver: @escaping @Sendable (UUID) -> SessionToolApprovalMode = { Persistence.sessionToolApprovalMode(sessionID: $0) }
+    ) {
         self.defaults = defaults
         self.settingsWorker = settingsWorker
+        self.smartEvaluator = smartEvaluator
+        self.sessionApprovalModeResolver = sessionApprovalModeResolver
+        approvalMode = preferences.mode
         autoApproveEnabled = preferences.enabled
         autoApproveCountdownSeconds = preferences.countdown
+        smartDenialPolicy = preferences.denialPolicy
+        reviewerModelIdentifier = preferences.reviewerModelIdentifier
         disabledAutoApproveToolSet = preferences.disabledSet
         disabledAutoApproveTools = preferences.disabledTools
     }
 
     nonisolated private static func loadPreferences(defaults: UserDefaults) -> ToolApprovalPreferences {
-        ToolApprovalPreferences(
-            enabled: boolValue(forKey: DefaultsKey.autoApproveEnabled, defaults: defaults, defaultValue: false),
+        let legacyEnabled = boolValue(forKey: DefaultsKey.autoApproveEnabled, defaults: defaults, defaultValue: false)
+        let explicitMode = ToolApprovalAutomationMode.normalized(textValue(forKey: DefaultsKey.approvalMode, defaults: defaults))
+        let rawDenialPolicy = textValue(forKey: DefaultsKey.smartDenialPolicy, defaults: defaults)
+        let reviewerModelID = textValue(forKey: DefaultsKey.reviewerModelIdentifier, defaults: defaults) ?? ""
+        return ToolApprovalPreferences(
+            mode: explicitMode ?? (legacyEnabled ? .countdown : .manual),
             countdown: integerValue(forKey: DefaultsKey.autoApproveCountdownSeconds, defaults: defaults, defaultValue: 8),
-            disabledTools: stringArrayValue(forKey: DefaultsKey.disabledAutoApproveTools, defaults: defaults))
+            disabledTools: stringArrayValue(forKey: DefaultsKey.disabledAutoApproveTools, defaults: defaults),
+            denialPolicy: ToolSmartApprovalDenialPolicy.normalized(rawDenialPolicy),
+            reviewerModelIdentifier: reviewerModelID
+        )
     }
 
     public static func prepareSharedInBackground() async -> ToolPermissionCenter {
@@ -288,6 +353,7 @@ public final class ToolPermissionCenter: ObservableObject {
 
     public func reloadPreferencesInBackground() async throws {
         // 数据库已被替换时先停止旧授权计时，读取失败也不能沿用旧库的自动批准。
+        approvalMode = .manual
         autoApproveEnabled = false
         cancelAutoApproveCountdown()
         allowAll = false
@@ -300,35 +366,134 @@ public final class ToolPermissionCenter: ObservableObject {
     private func applyPreferences(_ result: ToolApprovalSettingsResult) {
         guard result.revision > settingsRevision else { return }
         settingsRevision = result.revision
+        approvalMode = result.preferences.mode
         autoApproveEnabled = result.preferences.enabled
         autoApproveCountdownSeconds = result.preferences.countdown
+        smartDenialPolicy = result.preferences.denialPolicy
+        reviewerModelIdentifier = result.preferences.reviewerModelIdentifier
         disabledAutoApproveToolSet = result.preferences.disabledSet
         disabledAutoApproveTools = result.preferences.disabledTools
         if let activeRequest { scheduleAutoApproveIfNeeded(for: activeRequest) }
         else { cancelAutoApproveCountdown() }
     }
-    
+
+    public func effectiveApprovalMode(for sessionID: UUID?) -> ToolApprovalAutomationMode {
+        guard let sessionID else { return approvalMode }
+        return sessionApprovalModeResolver(sessionID).resolvedMode(globalMode: approvalMode)
+    }
+
+    public func isAutomationActive(for sessionID: UUID?) -> Bool {
+        effectiveApprovalMode(for: sessionID) != .manual
+    }
+
+    public func requestPermissionOutcome(
+        toolName: String,
+        displayName: String?,
+        arguments: String,
+        sourceSessionID: UUID? = nil,
+        toolCallID: String? = nil,
+        forcePrompt: Bool = false,
+        reviewMetadata: ToolApprovalReviewMetadata? = nil
+    ) async -> ToolPermissionOutcome {
+        guard !Task.isCancelled else { return ToolPermissionOutcome(decision: .deny) }
+        if !forcePrompt, allowAll || allowedTools.contains(toolName) {
+            return ToolPermissionOutcome(decision: .allowOnce)
+        }
+
+        var request = ToolPermissionRequest(
+            toolName: toolName,
+            displayName: displayName,
+            arguments: arguments,
+            sourceSessionID: sourceSessionID,
+            toolCallID: toolCallID,
+            forcePrompt: forcePrompt,
+            reviewMetadata: reviewMetadata
+        )
+
+        let sessionMode: SessionToolApprovalMode
+        if let sourceSessionID {
+            let resolver = sessionApprovalModeResolver
+            sessionMode = await Task.detached(priority: .userInitiated) {
+                resolver(sourceSessionID)
+            }.value
+        } else {
+            sessionMode = .followGlobal
+        }
+
+        let resolvedMode: ToolApprovalAutomationMode
+        if settingsWritesInFlight > 0 || isAutoApproveDisabled(for: toolName) {
+            resolvedMode = .manual
+        } else {
+            resolvedMode = sessionMode.resolvedMode(globalMode: approvalMode)
+        }
+
+        guard !Task.isCancelled else { return ToolPermissionOutcome(decision: .deny) }
+
+        if resolvedMode == .smartAuto {
+            activeSmartReviewCount += 1
+            let configuredModelID = reviewerModelIdentifier
+            let evaluator = smartEvaluator
+            let assessment = await evaluator.evaluate(
+                request: request,
+                reviewerModelIdentifier: configuredModelID
+            )
+            activeSmartReviewCount = max(0, activeSmartReviewCount - 1)
+
+            guard !Task.isCancelled else { return ToolPermissionOutcome(decision: .deny) }
+
+            // 审查返回后再次核对工具未在等待期间被排除、且后台无未决设置写入
+            if assessment.decision == .allow,
+               settingsWritesInFlight == 0,
+               !isAutoApproveDisabled(for: toolName) {
+                return ToolPermissionOutcome(decision: .allowOnce)
+            }
+
+            let fallbackReason = assessment.reason ?? NSLocalizedString(
+                "tool.approval.reason.defaultDenied",
+                value: "This operation could not be verified as safe for automatic execution.",
+                comment: "Default fallback reason when smart auto-review denies"
+            )
+            if smartDenialPolicy == .rejectToModel {
+                return ToolPermissionOutcome(
+                    decision: .deny,
+                    autoReviewRejectionReason: fallbackReason
+                )
+            }
+
+            request = request.withAutoReviewFeedback(
+                summary: fallbackReason,
+                riskLevel: assessment.riskLevel
+            )
+        }
+
+        let decision = await enqueueManualPermissionRequest(request, sessionModeOverride: sessionMode)
+        return ToolPermissionOutcome(decision: decision)
+    }
+
     public func requestPermission(
         toolName: String,
         displayName: String?,
         arguments: String,
         sourceSessionID: UUID? = nil,
         toolCallID: String? = nil,
-        forcePrompt: Bool = false
+        forcePrompt: Bool = false,
+        reviewMetadata: ToolApprovalReviewMetadata? = nil
     ) async -> ToolPermissionDecision {
-        guard !Task.isCancelled else { return .deny }
-        if !forcePrompt, allowAll || allowedTools.contains(toolName) {
-            return .allowOnce
-        }
-
-        let request = ToolPermissionRequest(
+        await requestPermissionOutcome(
             toolName: toolName,
             displayName: displayName,
             arguments: arguments,
             sourceSessionID: sourceSessionID,
             toolCallID: toolCallID,
-            forcePrompt: forcePrompt
-        )
+            forcePrompt: forcePrompt,
+            reviewMetadata: reviewMetadata
+        ).decision
+    }
+
+    private func enqueueManualPermissionRequest(
+        _ request: ToolPermissionRequest,
+        sessionModeOverride: SessionToolApprovalMode
+    ) async -> ToolPermissionDecision {
         let decision: ToolPermissionDecision = await withTaskCancellationHandler {
             guard !Task.isCancelled else { return .deny }
             return await withCheckedContinuation { continuation in
@@ -338,10 +503,15 @@ public final class ToolPermissionCenter: ObservableObject {
                 }
                 if activeRequest == nil {
                     activeRequest = request
+                    activeSessionModeOverride = sessionModeOverride
                     activeContinuation = continuation
                     scheduleAutoApproveIfNeeded(for: request)
                 } else {
-                    queuedRequests.append(QueuedRequest(request: request, continuation: continuation))
+                    queuedRequests.append(QueuedRequest(
+                        request: request,
+                        sessionModeOverride: sessionModeOverride,
+                        continuation: continuation
+                    ))
                 }
             }
         } onCancel: { [weak self] in
@@ -377,14 +547,31 @@ public final class ToolPermissionCenter: ObservableObject {
         return true
     }
 
-    public func setAutoApproveEnabled(_ enabled: Bool) {
-        autoApproveEnabled = enabled
-        Self.save(enabled, forKey: DefaultsKey.autoApproveEnabled, defaults: defaults)
+    public func setApprovalMode(_ mode: ToolApprovalAutomationMode) {
+        approvalMode = mode
+        autoApproveEnabled = (mode == .countdown)
+        Self.save(mode.rawValue, forKey: DefaultsKey.approvalMode, defaults: defaults)
+        Self.save(mode == .countdown, forKey: DefaultsKey.autoApproveEnabled, defaults: defaults)
         if let activeRequest {
             scheduleAutoApproveIfNeeded(for: activeRequest)
         } else {
             cancelAutoApproveCountdown()
         }
+    }
+
+    public func setAutoApproveEnabled(_ enabled: Bool) {
+        setApprovalMode(enabled ? .countdown : .manual)
+    }
+
+    public func setSmartDenialPolicy(_ policy: ToolSmartApprovalDenialPolicy) {
+        smartDenialPolicy = policy
+        Self.save(policy.rawValue, forKey: DefaultsKey.smartDenialPolicy, defaults: defaults)
+    }
+
+    public func setReviewerModelIdentifier(_ identifier: String) {
+        let normalized = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        reviewerModelIdentifier = normalized
+        Self.save(normalized, forKey: DefaultsKey.reviewerModelIdentifier, defaults: defaults)
     }
 
     public func setAutoApproveCountdownSeconds(_ seconds: Int) {
@@ -463,20 +650,23 @@ public final class ToolPermissionCenter: ObservableObject {
                 continue
             }
             self.activeRequest = next.request
+            self.activeSessionModeOverride = next.sessionModeOverride
             activeContinuation = next.continuation
             scheduleAutoApproveIfNeeded(for: next.request)
             break
         }
         if self.activeRequest == nil {
+            activeSessionModeOverride = .followGlobal
             cancelAutoApproveCountdown()
         }
     }
 
     private func scheduleAutoApproveIfNeeded(for request: ToolPermissionRequest) {
         cancelAutoApproveCountdown()
+        let effectiveMode = activeSessionModeOverride.resolvedMode(globalMode: approvalMode)
         guard !request.forcePrompt,
               settingsWritesInFlight == 0,
-              autoApproveEnabled,
+              effectiveMode == .countdown,
               !isAutoApproveDisabled(for: request.toolName),
               autoApproveCountdownSeconds > 0 else {
             return
@@ -518,6 +708,7 @@ public final class ToolPermissionCenter: ObservableObject {
             activeContinuation?.resume(returning: .deny)
             activeContinuation = nil
             activeRequest = nil
+            activeSessionModeOverride = .followGlobal
             advanceQueueIfNeeded()
             return
         }
@@ -543,6 +734,14 @@ public final class ToolPermissionCenter: ObservableObject {
 
     nonisolated private static func usesDatabase(defaults: UserDefaults) -> Bool {
         defaults === UserDefaults.standard
+    }
+
+    nonisolated private static func textValue(forKey key: String, defaults: UserDefaults) -> String? {
+        guard usesDatabase(defaults: defaults) else {
+            return defaults.string(forKey: key)
+        }
+        AppConfigLegacyUserDefaultsMigration.migrateStandardUserDefaults()
+        return Persistence.readAppConfigText(key: key)
     }
 
     nonisolated private static func boolValue(forKey key: String, defaults: UserDefaults, defaultValue: Bool) -> Bool {
@@ -577,6 +776,14 @@ public final class ToolPermissionCenter: ObservableObject {
             return decoded
         }
         return []
+    }
+
+    private static func save(_ value: String, forKey key: String, defaults: UserDefaults) {
+        guard usesDatabase(defaults: defaults) else {
+            defaults.set(value, forKey: key)
+            return
+        }
+        Persistence.writeAppConfig(key: key, text: value, typeHint: "text")
     }
 
     private static func save(_ value: Bool, forKey key: String, defaults: UserDefaults) {
@@ -620,5 +827,6 @@ public final class ToolPermissionCenter: ObservableObject {
 
 private struct QueuedRequest {
     let request: ToolPermissionRequest
+    let sessionModeOverride: SessionToolApprovalMode
     let continuation: CheckedContinuation<ToolPermissionDecision, Never>
 }

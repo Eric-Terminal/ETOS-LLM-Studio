@@ -302,6 +302,9 @@ extension ChatService {
         let currentModeBeforeDeletion = currentSessionSubject.value.map {
             Persistence.localAgentMode(sessionID: $0.id)
         }
+        let currentApprovalModeBeforeDeletion = currentSessionSubject.value.map {
+            Persistence.sessionToolApprovalMode(sessionID: $0.id)
+        }
         let existingPermanentSessionIDs = Set(currentSessions.filter { !$0.isTemporary }.map(\.id))
         let containedSessionIDs = Set(sessionsToDelete.flatMap { session in
             Persistence.loadEmbeddedSubagentSessionIDs(containerSessionID: session.id)
@@ -356,6 +359,12 @@ extension ChatService {
                 if let currentModeBeforeDeletion {
                     _ = Persistence.saveLocalAgentMode(
                         currentModeBeforeDeletion,
+                        sessionID: newSession.id
+                    )
+                }
+                if let currentApprovalModeBeforeDeletion {
+                    _ = Persistence.saveSessionToolApprovalMode(
+                        currentApprovalModeBeforeDeletion,
                         sessionID: newSession.id
                     )
                 }
@@ -525,6 +534,10 @@ extension ChatService {
         guard let sourceSessionID, sourceSessionID != targetSessionID else { return }
         _ = Persistence.saveLocalAgentMode(
             Persistence.localAgentMode(sessionID: sourceSessionID),
+            sessionID: targetSessionID
+        )
+        _ = Persistence.saveSessionToolApprovalMode(
+            Persistence.sessionToolApprovalMode(sessionID: sourceSessionID),
             sessionID: targetSessionID
         )
     }
