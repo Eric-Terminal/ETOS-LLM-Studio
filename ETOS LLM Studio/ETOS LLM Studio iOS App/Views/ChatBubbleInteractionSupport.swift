@@ -120,7 +120,6 @@ extension ChatBubble {
         }
     }
 
-    @ViewBuilder
     private func mergedProcessGroupView(_ group: ChatMergedProcessGroup) -> some View {
         var reasoningMap = preparedReasoningByMessageID
         if let localPayload = preparedReasoningMarkdownPayload {
@@ -137,7 +136,7 @@ extension ChatBubble {
             reasoningThinkingTitlesByMessageID: titleMap,
             isExpanded: Binding(
                 get: { mergedProcessExpandedState(group.id) },
-                set: { setMergedProcessExpanded($0, group.id) }
+                set: { newValue in setMergedProcessExpanded(newValue, group.id) }
             ),
             isPreviewing: isMergedProcessAutoPreview(group.id),
             isOutgoing: isOutgoing,

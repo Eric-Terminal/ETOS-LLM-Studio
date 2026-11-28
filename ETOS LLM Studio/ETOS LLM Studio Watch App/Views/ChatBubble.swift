@@ -32,7 +32,7 @@ struct ChatBubble: View {
     @Binding var isReasoningExpanded: Bool
     let isReasoningAutoPreview: Bool
     let mergedProcessExpandedState: (String) -> Bool
-    let setMergedProcessExpanded: (String, Bool) -> Void
+    let setMergedProcessExpanded: (Bool, String) -> Void
     let isMergedProcessAutoPreview: (String) -> Bool
     @Binding var isToolCallsExpanded: Bool
 
@@ -97,7 +97,7 @@ struct ChatBubble: View {
         isReasoningExpanded: Binding<Bool>,
         isReasoningAutoPreview: Bool = false,
         mergedProcessExpandedState: @escaping (String) -> Bool = { _ in false },
-        setMergedProcessExpanded: @escaping (String, Bool) -> Void = { _, _ in },
+        setMergedProcessExpanded: @escaping (Bool, String) -> Void = { _, _ in },
         isMergedProcessAutoPreview: @escaping (String) -> Bool = { _ in false },
         isToolCallsExpanded: Binding<Bool>,
         enableMarkdown: Bool,
@@ -767,7 +767,6 @@ struct ChatBubble: View {
         }
     }
 
-    @ViewBuilder
     private func watchMergedProcessGroupView(_ group: ChatMergedProcessGroup) -> some View {
         var reasoningMap = preparedReasoningByMessageID
         if let localPayload = preparedReasoningMarkdownPayload {
@@ -784,7 +783,7 @@ struct ChatBubble: View {
             reasoningThinkingTitlesByMessageID: titleMap,
             isExpanded: Binding(
                 get: { mergedProcessExpandedState(group.id) },
-                set: { setMergedProcessExpanded($0, group.id) }
+                set: { newValue in setMergedProcessExpanded(newValue, group.id) }
             ),
             isPreviewing: isMergedProcessAutoPreview(group.id),
             customTextColor: customTextColorOverride,

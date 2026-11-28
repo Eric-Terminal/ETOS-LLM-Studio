@@ -30,7 +30,7 @@ struct ChatBubble: View {
     @Binding var isReasoningExpanded: Bool
     let isReasoningAutoPreview: Bool
     let mergedProcessExpandedState: (String) -> Bool
-    let setMergedProcessExpanded: (String, Bool) -> Void
+    let setMergedProcessExpanded: (Bool, String) -> Void
     let isMergedProcessAutoPreview: (String) -> Bool
     @Binding var isToolCallsExpanded: Bool
     let enableMarkdown: Bool
@@ -99,7 +99,7 @@ struct ChatBubble: View {
         isReasoningExpanded: Binding<Bool>,
         isReasoningAutoPreview: Bool = false,
         mergedProcessExpandedState: @escaping (String) -> Bool = { _ in false },
-        setMergedProcessExpanded: @escaping (String, Bool) -> Void = { _, _ in },
+        setMergedProcessExpanded: @escaping (Bool, String) -> Void = { _, _ in },
         isMergedProcessAutoPreview: @escaping (String) -> Bool = { _ in false },
         isToolCallsExpanded: Binding<Bool>,
         enableMarkdown: Bool,
