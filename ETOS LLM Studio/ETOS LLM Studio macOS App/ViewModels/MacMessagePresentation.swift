@@ -19,10 +19,49 @@ struct MacMessagePresentation: Identifiable {
         let isImage: Bool
     }
 
-    struct PresentedToolCall: Identifiable, Sendable {
+    struct PresentedToolCall: Identifiable, Equatable, Sendable {
         let id: String
         let title: String
         let arguments: String
+        let result: String?
+        let isRunning: Bool
+        let isFailed: Bool
+
+        init(
+            id: String,
+            title: String,
+            arguments: String,
+            result: String? = nil,
+            isRunning: Bool = false,
+            isFailed: Bool = false
+        ) {
+            self.id = id
+            self.title = title
+            self.arguments = arguments
+            self.result = result
+            self.isRunning = isRunning
+            self.isFailed = isFailed
+        }
+    }
+
+    struct MergedProcessStep: Identifiable, Sendable {
+        enum Kind: Sendable {
+            case reasoning(text: MacPreparedMessageText, isStreaming: Bool)
+            case tool(PresentedToolCall)
+        }
+
+        let id: String
+        let sourceMessage: ChatMessage
+        let kind: Kind
+    }
+
+    struct MergedProcessGroup: Identifiable, Sendable {
+        let group: ChatMergedProcessGroup
+        let steps: [MergedProcessStep]
+        let activeToolTitle: String?
+        let usesRainbow: Bool
+
+        var id: String { group.id }
     }
 
     let message: ChatMessage
@@ -31,6 +70,10 @@ struct MacMessagePresentation: Identifiable {
     let palette: MacChatPalette
     let roleTitle: String
     let reasoning: MacPreparedMessageText?
+    let leadingMergedProcess: MergedProcessGroup?
+    let trailingMergedProcess: MergedProcessGroup?
+    let turnChoices: [ChatProcessSourceTurn]
+    let suppressesInlineProcess: Bool
     let toolCalls: [InternalToolCall]
     let presentedToolCalls: [PresentedToolCall]
     let attachments: [Attachment]
@@ -54,6 +97,10 @@ struct MacMessagePresentation: Identifiable {
                         preparedReasoning: MacPreparedMessageText? = nil,
                         preparedPreview: MacPreparedMessageText? = nil,
                         presentedToolCalls: [PresentedToolCall]? = nil,
+                        leadingMergedProcess: MergedProcessGroup? = nil,
+                        trailingMergedProcess: MergedProcessGroup? = nil,
+                        turnChoices: [ChatProcessSourceTurn] = [],
+                        suppressesInlineProcess: Bool = false,
                         palette: MacChatPalette = MacChatPalette(.defaultProfile),
                         actionBar: MessageActionBarConfiguration = .defaultConfiguration,
                         providers: [Provider] = []) -> MacMessagePresentation {
@@ -89,6 +136,10 @@ struct MacMessagePresentation: Identifiable {
             reasoning: preparedReasoning ?? message.reasoningContent.map {
                 MacPreparedMessageText($0, markdown: markdown && !activity.suppressesReasoningContent)
             },
+            leadingMergedProcess: leadingMergedProcess,
+            trailingMergedProcess: trailingMergedProcess,
+            turnChoices: turnChoices,
+            suppressesInlineProcess: suppressesInlineProcess,
             toolCalls: message.toolCalls ?? [],
             presentedToolCalls: presentedToolCalls ?? (message.toolCalls ?? []).map {
                 PresentedToolCall(id: $0.id, title: $0.toolName, arguments: $0.arguments)
@@ -127,6 +178,7 @@ actor MacMessagePresentationStore {
     private var actionBar = MessageActionBarConfiguration.defaultConfiguration
     private var providers: [Provider] = []
     private var toolCallTitleEnabled = false
+    private var mergeReasoningAndToolCalls = false
     private let versionIndex = ChatResponseAttemptIndexWorker()
     private let streaming = MacStreamingMarkdownStore()
 
@@ -137,7 +189,8 @@ actor MacMessagePresentationStore {
                  appearance: ChatAppearanceProfile = .defaultProfile,
                  lineSpacing: Double = FontLibrary.defaultIOSLineSpacingEm,
                  advanced: Bool = false, actionBar: MessageActionBarConfiguration = .defaultConfiguration,
-                 providers: [Provider] = []) async throws -> [MacMessagePresentation] {
+                 providers: [Provider] = [],
+                 mergeReasoningAndToolCalls: Bool = false) async throws -> [MacMessagePresentation] {
         let revision = UUID(); preparationID = revision
         let versions = await versionIndex.prepare(messages: messages, sessionID: sessionID).entries
         let titlesEnabled = await MainActor.run { MCPManager.shared.toolCallTitleEnabled }
@@ -150,7 +203,8 @@ actor MacMessagePresentationStore {
             || usesCustomPresentation || usedCustomPresentation || self.appearance != appearance
             || self.fontRevision != fontRevision || self.lineSpacing != lineSpacing
             || self.actionBar != actionBar || self.providers != providers
-            || self.toolCallTitleEnabled != titlesEnabled {
+            || self.toolCallTitleEnabled != titlesEnabled
+            || self.mergeReasoningAndToolCalls != mergeReasoningAndToolCalls {
             cache.removeAll()
             usesMarkdown = markdown
             usesAdvancedRenderer = advanced
@@ -160,16 +214,41 @@ actor MacMessagePresentationStore {
             self.fontRevision = fontRevision; self.lineSpacing = lineSpacing
             self.actionBar = actionBar; self.providers = providers
             self.toolCallTitleEnabled = titlesEnabled
+            self.mergeReasoningAndToolCalls = mergeReasoningAndToolCalls
         }
         usedCustomPresentation = usesCustomPresentation
         var updated: [UUID: MacMessagePresentation] = [:]
         var result: [MacMessagePresentation] = []
         var textIDs = Set<UUID>()
-        let visibleMessages = ChatResponseAttemptSupport.visibleMessages(from: messages)
+        let allVisibleMessages = ChatResponseAttemptSupport.visibleMessages(from: messages)
+        var hiddenToolCallResultIDs = Set<String>()
+        if mergeReasoningAndToolCalls {
+            for item in allVisibleMessages where item.role != .tool {
+                for call in item.toolCalls ?? [] where !(call.result ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    hiddenToolCallResultIDs.insert(call.id)
+                }
+            }
+        }
+        let mergedSnapshot = ChatMergedProcessSupport.resolve(
+            in: allVisibleMessages,
+            hiddenToolCallResultIDs: hiddenToolCallResultIDs,
+            isEnabled: mergeReasoningAndToolCalls
+        )
+        let visibleMessages = mergeReasoningAndToolCalls
+            ? allVisibleMessages.filter {
+                ChatJumpTargetSupport.isRenderedAsBubble(
+                    $0,
+                    hiddenToolCallResultIDs: hiddenToolCallResultIDs,
+                    absorbedMessageIDs: mergedSnapshot.absorbedMessageIDs
+                )
+            }
+            : allVisibleMessages
         for (index, message) in visibleMessages.enumerated() {
             try Task.checkCancellation()
+            let hostMerged = mergedSnapshot.hostPresentations[message.id]
             var row: MacMessagePresentation
-            if let previous = cache[message.id], previous.message == message, previous.versionInfo == versions[message.id],
+            if hostMerged == nil,
+               let previous = cache[message.id], previous.message == message, previous.versionInfo == versions[message.id],
                previous.activity.isCurrentResponse == (message.id == activeResponseID) {
                 row = previous
             } else {
@@ -203,11 +282,39 @@ actor MacMessagePresentationStore {
                     }
                 }
                 let presentedToolCalls = try await prepareToolCalls(message.toolCalls ?? [], titlesEnabled: titlesEnabled)
+                let leadingMerged = try await prepareMergedGroup(
+                    hostMerged?.leadingGroup,
+                    markdown: markdown,
+                    advanced: advanced,
+                    appearance: appearance,
+                    fontRevision: fontRevision,
+                    lineSpacing: lineSpacing,
+                    activeResponseID: activeResponseID,
+                    titlesEnabled: titlesEnabled,
+                    textIDs: &textIDs
+                )
+                let trailingMerged = try await prepareMergedGroup(
+                    hostMerged?.trailingGroup,
+                    markdown: markdown,
+                    advanced: advanced,
+                    appearance: appearance,
+                    fontRevision: fontRevision,
+                    lineSpacing: lineSpacing,
+                    activeResponseID: activeResponseID,
+                    titlesEnabled: titlesEnabled,
+                    textIDs: &textIDs
+                )
+                let turnChoices = hostMerged?.turnChoices(including: message) ?? []
                 row = MacMessagePresentation.prepare(message, markdown: markdown, versionInfo: versions[message.id],
                                                      renderedContent: extraction?.remainingText ?? visual, roleplayDocuments: documents,
                                                      activeResponseID: activeResponseID, userPreviewLimit: userPreviewLimit,
                                                      preparedText: text, preparedReasoning: reasoning, preparedPreview: preview,
-                                                     presentedToolCalls: presentedToolCalls, palette: palette,
+                                                     presentedToolCalls: presentedToolCalls,
+                                                     leadingMergedProcess: leadingMerged,
+                                                     trailingMergedProcess: trailingMerged,
+                                                     turnChoices: turnChoices.count > 1 ? turnChoices : [],
+                                                     suppressesInlineProcess: hostMerged != nil,
+                                                     palette: palette,
                                                      actionBar: actionBar, providers: providers)
             }
             // 分组取决于相邻消息；正文缓存命中时也必须更新，覆盖续写追加、删除及版本切换。
@@ -225,7 +332,11 @@ actor MacMessagePresentationStore {
         }
         try Task.checkCancellation()
         cache = updated
-        textCache.retain(Set(updated.keys))
+        var retainedTextCacheKeys = Set(updated.keys)
+        for (_, presentation) in mergedSnapshot.hostPresentations {
+            retainedTextCacheKeys.formUnion(presentation.absorbedMessages.map(\.id))
+        }
+        textCache.retain(retainedTextCacheKeys)
         coloredTexts = coloredTexts.filter { textIDs.contains($0.key) }
         await streaming.retain(activeResponseID.map { Set([$0]) } ?? [])
         try Task.checkCancellation()
@@ -239,14 +350,16 @@ actor MacMessagePresentationStore {
                           appearance: ChatAppearanceProfile = .defaultProfile,
                           lineSpacing: Double = FontLibrary.defaultIOSLineSpacingEm,
                           advanced: Bool = false, actionBar: MessageActionBarConfiguration = .defaultConfiguration,
-                          providers: [Provider] = []) async throws -> MacRoleplayPresentation {
+                          providers: [Provider] = [],
+                          mergeReasoningAndToolCalls: Bool = false) async throws -> MacRoleplayPresentation {
         let worldbooks = service.loadWorldbooks()
         let context = sessionID.map { RoleplayPresentationSnapshot(sessionID: $0, messages: messages, worldbooks: worldbooks) }
         let rows = try await prepare(messages, markdown: markdown, language: language, sessionID: sessionID,
                                      roleplay: context, rules: MessageRegexRuleStore.currentRules(),
                                      activeResponseID: sessionID.flatMap { service.activeResponseMessageID(for: $0) },
                                      userPreviewLimit: userPreviewLimit, appearance: appearance, lineSpacing: lineSpacing, advanced: advanced,
-                                     actionBar: actionBar, providers: providers)
+                                     actionBar: actionBar, providers: providers,
+                                     mergeReasoningAndToolCalls: mergeReasoningAndToolCalls)
         var scripts: [RoleplayPreparedDocument] = []
         for id in scriptSessionIDs {
             try Task.checkCancellation()
@@ -297,9 +410,106 @@ actor MacMessagePresentationStore {
         for call in calls {
             try Task.checkCancellation()
             let title = await resolveToolCallTitle(call, titlesEnabled: titlesEnabled)
-            result.append(MacMessagePresentation.PresentedToolCall(id: call.id, title: title, arguments: call.arguments))
+            let trimmedResult = (call.result ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            result.append(
+                MacMessagePresentation.PresentedToolCall(
+                    id: call.id,
+                    title: title,
+                    arguments: call.arguments,
+                    result: trimmedResult.isEmpty ? nil : trimmedResult,
+                    isRunning: trimmedResult.isEmpty,
+                    isFailed: call.executionFailed || call.wasRejected
+                )
+            )
         }
         return result
+    }
+
+    private func prepareMergedGroup(
+        _ group: ChatMergedProcessGroup?,
+        markdown: Bool,
+        advanced: Bool,
+        appearance: ChatAppearanceProfile,
+        fontRevision: String,
+        lineSpacing: Double,
+        activeResponseID: UUID?,
+        titlesEnabled: Bool,
+        textIDs: inout Set<UUID>
+    ) async throws -> MacMessagePresentation.MergedProcessGroup? {
+        guard let group else { return nil }
+        var steps: [MacMessagePresentation.MergedProcessStep] = []
+        steps.reserveCapacity(group.steps.count)
+        var usesRainbow = false
+
+        for step in group.steps {
+            try Task.checkCancellation()
+            if step.sourceMessage.usesRainbowThinkingSweep {
+                usesRainbow = true
+            }
+            switch step.kind {
+            case .reasoning(let text, _, let completedAt, _, _, let isStreaming):
+                let activeStream = isStreaming && step.sourceMessage.id == activeResponseID && completedAt == nil
+                let suppress = ChatReasoningRenderPolicy.shouldSuppressReasoningContentRender(
+                    message: step.sourceMessage,
+                    isStreaming: activeStream
+                )
+                let base = textCache.prepare(
+                    text,
+                    messageID: step.sourceMessage.id,
+                    reasoning: true,
+                    markdown: markdown && !suppress,
+                    advanced: advanced
+                )
+                let colored = try await prepareColors(
+                    base,
+                    outgoing: false,
+                    appearance: appearance,
+                    fontRevision: fontRevision,
+                    lineSpacing: lineSpacing,
+                    appliesRules: !suppress
+                )
+                textIDs.insert(colored.id)
+                steps.append(
+                    MacMessagePresentation.MergedProcessStep(
+                        id: step.id,
+                        sourceMessage: step.sourceMessage,
+                        kind: .reasoning(text: colored, isStreaming: activeStream)
+                    )
+                )
+
+            case .toolCall(let call):
+                let title = await resolveToolCallTitle(call, titlesEnabled: titlesEnabled)
+                let trimmedResult = (call.result ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let presented = MacMessagePresentation.PresentedToolCall(
+                    id: call.id,
+                    title: title,
+                    arguments: call.arguments,
+                    result: trimmedResult.isEmpty ? nil : trimmedResult,
+                    isRunning: trimmedResult.isEmpty,
+                    isFailed: call.executionFailed || call.wasRejected
+                )
+                steps.append(
+                    MacMessagePresentation.MergedProcessStep(
+                        id: step.id,
+                        sourceMessage: step.sourceMessage,
+                        kind: .tool(presented)
+                    )
+                )
+            }
+        }
+
+        let activeToolTitle: String? = if let activeCall = group.activeRunningToolCall {
+            await resolveToolCallTitle(activeCall, titlesEnabled: titlesEnabled)
+        } else {
+            nil
+        }
+
+        return MacMessagePresentation.MergedProcessGroup(
+            group: group,
+            steps: steps,
+            activeToolTitle: activeToolTitle,
+            usesRainbow: usesRainbow
+        )
     }
 
     private func resolveToolCallTitle(_ call: InternalToolCall, titlesEnabled: Bool) async -> String {

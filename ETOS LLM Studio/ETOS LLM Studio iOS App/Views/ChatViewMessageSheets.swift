@@ -21,8 +21,10 @@ struct MessageActionSheet: View {
     let displayVersionCount: Int
     let displayCurrentVersionIndex: Int
     let canRetry: Bool
+    let canRetryMessage: (ChatMessage) -> Bool
     let canPrefill: Bool
     let canRewrite: Bool
+    let canRewriteMessage: (ChatMessage) -> Bool
     let allMessages: [ChatMessage]
     let providers: [Provider]
     @ObservedObject var ttsManager: TTSManager
@@ -37,6 +39,7 @@ struct MessageActionSheet: View {
     let onSwitchVersion: (Int, ChatMessage) -> Void
     let onDeleteVersion: (ChatMessage, Int) -> Void
     let onDelete: (ChatMessage) -> Void
+    let onDeleteTurnSteps: (Set<UUID>) -> Void
     let onDownloadImages: (ChatMessage) -> Void
     let onConvertMarkdownImages: (ChatMessage) -> Void
     let onRetryVideoAnalysis: (ChatMessage, String) async throws -> VideoAnalysisResult
@@ -55,9 +58,38 @@ struct MessageActionSheet: View {
     @State private var videoAnalysisErrorMessage: String?
     @State private var hasInlineMarkdownImages = false
     @State private var inlineContents: [InlineHTMLContent] = []
+    @State private var selectedTurnMessageID: UUID?
+    @State private var didInitializeTurnSelection = false
+
+    private var hasMultiTurnChoices: Bool {
+        payload.turnChoices.count > 1
+    }
+
+    private var isTargetingAllTurnSteps: Bool {
+        hasMultiTurnChoices && selectedTurnMessageID == nil
+    }
+
+    private var isTargetingSpecificTurnStep: Bool {
+        hasMultiTurnChoices && selectedTurnMessageID != nil
+    }
 
     private var message: ChatMessage {
-        payload.message
+        if let selectedID = selectedTurnMessageID,
+           let matched = payload.turnChoices.first(where: { $0.id == selectedID })?.message {
+            return matched
+        }
+        if isTargetingAllTurnSteps, let last = payload.turnChoices.last?.message {
+            return last
+        }
+        return payload.message
+    }
+
+    private var effectiveCanRetry: Bool {
+        hasMultiTurnChoices ? canRetryMessage(message) : canRetry
+    }
+
+    private var effectiveCanRewrite: Bool {
+        (!isTargetingAllTurnSteps) && (hasMultiTurnChoices ? canRewriteMessage(message) : canRewrite)
     }
 
     private var hasAttachments: Bool {
@@ -111,6 +143,10 @@ struct MessageActionSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if hasMultiTurnChoices {
+                    turnSelectionSection
+                }
+
                 Section {
                     InlineHTMLMessageActionsLink(message: message, contents: inlineContents)
 
@@ -122,7 +158,7 @@ struct MessageActionSheet: View {
                         }
                     }
 
-                    if !hasAttachments {
+                    if !hasAttachments && !isTargetingAllTurnSteps {
                         Button {
                             onEdit(message)
                         } label: {
@@ -130,7 +166,7 @@ struct MessageActionSheet: View {
                         }
                     }
 
-                    if canRewrite {
+                    if effectiveCanRewrite {
                         Button {
                             onRewrite(message)
                         } label: {
@@ -138,13 +174,13 @@ struct MessageActionSheet: View {
                         }
                     }
 
-                    if canRetry {
+                    if effectiveCanRetry {
                         Button {
                             onRetry(message)
                         } label: {
                             Label(NSLocalizedString("重试", comment: ""), systemImage: "arrow.clockwise")
                         }
-                        if canPrefill && message.canPrefill {
+                        if canPrefill && message.canPrefill && !isTargetingAllTurnSteps {
                             Button {
                                 onPrefill(message)
                             } label: {
@@ -178,20 +214,22 @@ struct MessageActionSheet: View {
                         }
                     }
 
-                    NavigationLink {
-                        MessageTextSelectionView(
-                            message: message,
-                            onRewriteSelection: canRewrite ? { target in
-                                onRewriteSelection(target, message)
-                            } : nil
-                        ) { selectedText in
-                            onAskAI(selectedText, message)
+                    if !isTargetingAllTurnSteps {
+                        NavigationLink {
+                            MessageTextSelectionView(
+                                message: message,
+                                onRewriteSelection: effectiveCanRewrite ? { target in
+                                    onRewriteSelection(target, message)
+                                } : nil
+                            ) { selectedText in
+                                onAskAI(selectedText, message)
+                            }
+                        } label: {
+                            Label(
+                                NSLocalizedString("选定文字", comment: "Open message text selection"),
+                                systemImage: "character.cursor.ibeam"
+                            )
                         }
-                    } label: {
-                        Label(
-                            NSLocalizedString("选定文字", comment: "Open message text selection"),
-                            systemImage: "character.cursor.ibeam"
-                        )
                     }
 
                     Button {
@@ -223,7 +261,47 @@ struct MessageActionSheet: View {
                     }
                 }
 
-                if !hasImageAttachments || hasTextBubblePayload {
+                if isTargetingSpecificTurnStep {
+                    Section {
+                        Button(role: .destructive) {
+                            onDeleteTurnSteps([message.id])
+                        } label: {
+                            Label(
+                                NSLocalizedString("删除此轮步骤", comment: "Delete only the selected assistant turn step"),
+                                systemImage: "trash"
+                            )
+                        }
+                    } footer: {
+                        Text(NSLocalizedString("仅移除当前选中的单个轮次及其配对的工具返回结果，保留同一回复中的其余轮次。", comment: "Single turn step deletion explanation"))
+                            .etFont(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if isTargetingAllTurnSteps {
+                    Section {
+                        Button(role: .destructive) {
+                            onDeleteTurnSteps(Set(payload.turnChoices.map(\.id)))
+                        } label: {
+                            Label(
+                                String(
+                                    format: NSLocalizedString("删除这 %d 个轮次", comment: "Delete all turn steps in merged process"),
+                                    payload.turnChoices.count
+                                ),
+                                systemImage: "trash"
+                            )
+                        }
+
+                        Button(role: .destructive) {
+                            onDelete(message)
+                        } label: {
+                            Label(
+                                hasDisplayVersions
+                                    ? NSLocalizedString("删除所有版本", comment: "")
+                                    : NSLocalizedString("删除整轮回复", comment: "Delete entire assistant turn response"),
+                                systemImage: "trash.fill"
+                            )
+                        }
+                    }
+                } else if !hasImageAttachments || hasTextBubblePayload {
                     Section {
                         Button(role: .destructive) {
                             onDelete(message)
@@ -292,7 +370,16 @@ struct MessageActionSheet: View {
         } message: {
             Text(videoAnalysisErrorMessage ?? "")
         }
-        .task(id: message.content) {
+        .onAppear {
+            guard !didInitializeTurnSelection else { return }
+            didInitializeTurnSelection = true
+            if hasMultiTurnChoices && payload.prefersAllTurnsScopeInitially {
+                selectedTurnMessageID = nil
+            } else {
+                selectedTurnMessageID = payload.message.id
+            }
+        }
+        .task(id: message.id.uuidString + "|" + message.content) {
             inlineContents = InlineHTMLContentRegistry.shared.contents(messageID: message.id, versionIndex: message.getCurrentVersionIndex())
             let content = message.content
             let containsImage = await Task.detached(priority: .utility) {
@@ -300,6 +387,56 @@ struct MessageActionSheet: View {
             }.value
             guard !Task.isCancelled else { return }
             hasInlineMarkdownImages = containsImage
+        }
+    }
+
+    @ViewBuilder
+    private var turnSelectionSection: some View {
+        Section {
+            Button {
+                selectedTurnMessageID = nil
+            } label: {
+                HStack {
+                    Label(
+                        String(
+                            format: NSLocalizedString("全部关联轮次（共 %d 轮）", comment: "Select all merged turn steps"),
+                            payload.turnChoices.count
+                        ),
+                        systemImage: "square.stack.3d.up"
+                    )
+                    Spacer()
+                    if selectedTurnMessageID == nil {
+                        Image(systemName: "checkmark")
+                            .foregroundStyle(Color.accentColor)
+                            .fontWeight(.semibold)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+
+            ForEach(payload.turnChoices) { choice in
+                Button {
+                    selectedTurnMessageID = choice.id
+                } label: {
+                    HStack {
+                        Text(choice.summaryTitle)
+                            .lineLimit(1)
+                        Spacer()
+                        if selectedTurnMessageID == choice.id {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(Color.accentColor)
+                                .fontWeight(.semibold)
+                        }
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+        } header: {
+            Text(NSLocalizedString("操作轮次", comment: "Turn step selection section header"))
+        } footer: {
+            Text(NSLocalizedString("合并框包含多个工具与思考轮次。点选具体轮次即可单独编辑、创建分支或仅删除该轮。", comment: "Turn step selection section footer"))
+                .etFont(.footnote)
+                .foregroundStyle(.secondary)
         }
     }
 

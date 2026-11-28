@@ -43,8 +43,18 @@ extension ContentView {
         showSelectedMessagesDeleteConfirm = false
     }
 
+    func expandedWatchSelectionIDs(from rawSelectedIDs: Set<UUID>) -> Set<UUID> {
+        var result = rawSelectedIDs
+        for state in viewModel.displayMessages where rawSelectedIDs.contains(state.id) {
+            if let absorbed = state.mergedProcess?.absorbedMessages {
+                result.formUnion(absorbed.map(\.id))
+            }
+        }
+        return result
+    }
+
     func deleteSelectedMessages() {
-        viewModel.deleteMessages(withIDs: selectedMessageIDs)
+        viewModel.deleteMessages(withIDs: expandedWatchSelectionIDs(from: selectedMessageIDs))
         exitMessageSelection()
     }
 }

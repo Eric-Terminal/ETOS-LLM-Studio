@@ -43,12 +43,22 @@ extension ChatView {
         showSelectedMessagesDeleteConfirm = false
     }
 
+    private func expandedSelectionIDs(from rawSelectedIDs: Set<UUID>) -> Set<UUID> {
+        var result = rawSelectedIDs
+        for state in viewModel.displayMessages where rawSelectedIDs.contains(state.id) {
+            if let absorbed = state.mergedProcess?.absorbedMessages {
+                result.formUnion(absorbed.map(\.id))
+            }
+        }
+        return result
+    }
+
     func exportSelectedMessages(
         format: ChatTranscriptExportFormat,
         includeReasoning: Bool,
         includeSystemPrompt: Bool
     ) {
-        let selectedIDs = selectedMessageIDs
+        let selectedIDs = expandedSelectionIDs(from: selectedMessageIDs)
         beginTranscriptExport(
             session: viewModel.currentSession,
             messages: viewModel.allMessagesForSession,
@@ -60,7 +70,7 @@ extension ChatView {
     }
 
     func deleteSelectedMessages() {
-        viewModel.deleteMessages(withIDs: selectedMessageIDs)
+        viewModel.deleteMessages(withIDs: expandedSelectionIDs(from: selectedMessageIDs))
         exitMessageSelection()
     }
 }

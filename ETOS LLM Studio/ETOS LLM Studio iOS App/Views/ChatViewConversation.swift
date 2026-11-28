@@ -251,7 +251,9 @@ extension ChatView {
                                     reasoningPreviewMaxHeight: reasoningPreviewMaxHeight,
                                     preparedMarkdownPayload: preparedMarkdownPayload,
                                     preparedReasoningMarkdownPayload: preparedReasoningMarkdownPayload,
+                                    preparedReasoningByMessageID: viewModel.preparedReasoningMarkdownByMessageID,
                                     reasoningThinkingTitle: viewModel.reasoningThinkingTitleByMessageID[message.id],
+                                    reasoningThinkingTitlesByMessageID: viewModel.reasoningThinkingTitleByMessageID,
                                     isReasoningExpanded: Binding(
                                         get: { viewModel.reasoningExpandedState[message.id, default: false] },
                                         set: { isExpanded in
@@ -262,6 +264,18 @@ extension ChatView {
                                         }
                                     ),
                                     isReasoningAutoPreview: viewModel.isAutoReasoningPreview(for: message.id),
+                                    mergedProcessExpandedState: { groupID in
+                                        viewModel.mergedProcessExpandedState[groupID, default: false]
+                                    },
+                                    setMergedProcessExpanded: { isExpanded, groupID in
+                                        viewModel.setMergedProcessExpanded(isExpanded, for: groupID)
+                                        if isExpanded {
+                                            scrollCoordinator.shouldKeepBottomPinned = false
+                                        }
+                                    },
+                                    isMergedProcessAutoPreview: { groupID in
+                                        viewModel.isAutoMergedProcessPreview(for: groupID)
+                                    },
                                     isToolCallsExpanded: Binding(
                                         get: { viewModel.toolCallsExpandedState[message.id, default: false] },
                                         set: { isExpanded in
@@ -312,6 +326,13 @@ extension ChatView {
                                     },
                                     onOpenMore: { latestMessage in
                                         messageActionSheetPayload = MessageActionSheetPayload(message: latestMessage)
+                                    },
+                                    onOpenTurnSelectionMore: { turnChoices, initialMessage, prefersAllTurns in
+                                        messageActionSheetPayload = MessageActionSheetPayload(
+                                            message: initialMessage,
+                                            turnChoices: turnChoices,
+                                            prefersAllTurnsScopeInitially: prefersAllTurns
+                                        )
                                     },
                                     onOpenFullContent: { latestMessage in
                                         fullMessageContentTarget = latestMessage

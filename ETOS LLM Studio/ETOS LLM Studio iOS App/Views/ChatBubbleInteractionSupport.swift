@@ -41,6 +41,157 @@ extension ChatBubble {
 
     @ViewBuilder
     func textContentStack(includeToolCalls: Bool) -> some View {
+        if includeToolCalls, let merged = messageState.mergedProcess {
+            mergedTextContentStack(merged)
+        } else {
+            legacyTextContentStack(includeToolCalls: includeToolCalls)
+        }
+    }
+
+    @ViewBuilder
+    private func mergedTextContentStack(_ merged: ChatHostMergedProcessPresentation) -> some View {
+        if let leadingGroup = merged.leadingGroup {
+            mergedProcessGroupView(leadingGroup)
+        }
+
+        let inlineWidgets = (message.toolCalls ?? []).compactMap(showWidgetPayload(for:))
+        ForEach(Array(inlineWidgets.enumerated()), id: \.offset) { _, payload in
+            ToolWidgetRendererCard(payload: payload)
+        }
+
+        if let standaloneShowWidgetPayload {
+            ToolWidgetRendererCard(payload: standaloneShowWidgetPayload)
+        } else if !message.content.isEmpty, message.role != .tool || (message.toolCalls?.isEmpty ?? true) {
+            Group {
+                if let audioFileName = message.audioFileName {
+                    audioPlayerView(fileName: audioFileName)
+                } else {
+                    renderContent(message.content)
+                        .etFont(.body, sampleText: message.content)
+                        .foregroundStyle(textForegroundColor)
+                        .textSelection(.enabled)
+                }
+            }
+            .modifier(
+                ChatBubbleOpenMoreGestureModifier(
+                    isSelectionMode: false,
+                    onToggleSelection: {},
+                    onOpenMore: isSelectionMode ? nil : openMoreAction
+                )
+            )
+        } else if message.role == .assistant,
+                  merged.allGroups.isEmpty,
+                  inlineWidgets.isEmpty {
+            Group {
+                if shouldShimmerThinkingPlaceholder {
+                    ShimmeringText(
+                        text: message.requestRetryStatus?.thinkingText ?? NSLocalizedString("正在思考...", comment: ""),
+                        font: .subheadline,
+                        baseColor: resolvedSecondaryTextColor(default: Color.secondary, customOpacity: 0.75),
+                        highlightColor: resolvedTextColor(default: Color.primary.opacity(0.85))
+                    )
+                    .monospacedDigit()
+                } else {
+                    Text(message.requestRetryStatus?.thinkingText ?? NSLocalizedString("正在思考...", comment: ""))
+                        .etFont(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(resolvedSecondaryTextColor(default: Color.secondary, customOpacity: 0.75))
+                }
+            }
+            .modifier(
+                ChatBubbleOpenMoreGestureModifier(
+                    isSelectionMode: false,
+                    onToggleSelection: {},
+                    onOpenMore: isSelectionMode ? nil : openMoreAction
+                )
+            )
+        }
+
+        if let retryStatus = message.requestRetryStatus,
+           !message.content.isEmpty || !merged.allGroups.isEmpty {
+            Text(retryStatus.thinkingText)
+                .font(.caption)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+
+        if let trailingGroup = merged.trailingGroup {
+            mergedProcessGroupView(trailingGroup)
+        }
+    }
+
+    @ViewBuilder
+    private func mergedProcessGroupView(_ group: ChatMergedProcessGroup) -> some View {
+        var reasoningMap = preparedReasoningByMessageID
+        if let localPayload = preparedReasoningMarkdownPayload {
+            reasoningMap[message.id] = localPayload
+        }
+        var titleMap = reasoningThinkingTitlesByMessageID
+        if let localTitle = reasoningThinkingTitle {
+            titleMap[message.id] = localTitle
+        }
+        return MergedProcessDisclosureView(
+            group: group,
+            hostMessageID: message.id,
+            preparedReasoningByMessageID: reasoningMap,
+            reasoningThinkingTitlesByMessageID: titleMap,
+            isExpanded: Binding(
+                get: { mergedProcessExpandedState(group.id) },
+                set: { setMergedProcessExpanded($0, group.id) }
+            ),
+            isPreviewing: isMergedProcessAutoPreview(group.id),
+            isOutgoing: isOutgoing,
+            usesNoBubbleStyle: usesNoBubbleStyle,
+            customTextColor: customTextColorOverride,
+            customTextStyleColors: customTextStyleColors,
+            previewMaxHeight: reasoningPreviewMaxHeight,
+            enableMarkdown: enableMarkdown,
+            enableAdvancedRenderer: enableAdvancedRenderer,
+            enableMathRendering: enableMathRendering,
+            streamingMarkdownState: messageState.streamingMarkdownState,
+            isHostActivelyStreaming: showsStreamingIndicators,
+            isSelectionMode: isSelectionMode,
+            resolveToolDisplayTitle: { call in
+                messageState.toolCallDisplayTitle(for: call.id, isEnabled: mcpManager.toolCallTitleEnabled)
+            },
+            resolveToolLabel: { call in
+                toolDisplayLabel(for: messageState.effectiveToolName(for: call))
+            },
+            resolveToolStatus: { call in
+                toolCallStatus(for: call)
+            },
+            hasPendingApprovalForCall: { call in
+                shouldShowPendingGuidance(for: call)
+            },
+            onSelectToolCall: { step, call in
+                showRawToolResultInDetailSheet = false
+                selectedToolCallDetailSheetItem = ToolCallDetailSheetItem(
+                    messageID: step.sourceMessage.id,
+                    toolCallID: call.id,
+                    fallbackToolCall: call
+                )
+            },
+            onOpenConversation: onOpenConversation,
+            onLongPressCollapsedGroup: {
+                if let onOpenTurnSelectionMore {
+                    let initial = group.sourceTurns.last?.message ?? messageState.message
+                    onOpenTurnSelectionMore(group.sourceTurns, initial, group.sourceTurns.count > 1)
+                } else {
+                    onOpenMore?(group.sourceTurns.last?.message ?? messageState.message)
+                }
+            },
+            onLongPressStep: { stepMessage in
+                if let onOpenTurnSelectionMore {
+                    onOpenTurnSelectionMore(group.sourceTurns, stepMessage, false)
+                } else {
+                    onOpenMore?(stepMessage)
+                }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func legacyTextContentStack(includeToolCalls: Bool) -> some View {
         let toolCalls = message.toolCalls ?? []
         let reasoning = message.reasoningContent?.trimmingCharacters(in: .whitespacesAndNewlines)
         let canUseTimeline = shouldRenderReasoningToolTimeline && includeToolCalls
@@ -393,7 +544,8 @@ extension ChatBubble {
     }
 
     var toolCallAutoPresentationSignature: String {
-        let callIDs = (message.toolCalls ?? []).map(\.id).joined(separator: "|")
+        let allCalls = (message.toolCalls ?? []) + (messageState.mergedProcess?.allMergedToolCalls ?? [])
+        let callIDs = allCalls.map(\.id).joined(separator: "|")
         let activeRequestID = toolPermissionCenter.activeRequest?.id.uuidString ?? ""
         return "\(message.id.uuidString)#\(callIDs)#\(activeRequestID)"
     }
@@ -428,7 +580,11 @@ extension ChatBubble {
     }
 
     func resolvedToolCall(for item: ToolCallDetailSheetItem) -> InternalToolCall {
-        message.toolCalls?.first(where: { $0.id == item.toolCallID }) ?? item.fallbackToolCall
+        messageState.resolvedToolCall(
+            id: item.toolCallID,
+            messageID: item.messageID,
+            fallback: item.fallbackToolCall
+        )
     }
 
     func toolDisplayLabel(for toolName: String) -> String {

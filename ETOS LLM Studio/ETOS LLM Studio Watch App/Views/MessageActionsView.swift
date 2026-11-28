@@ -15,26 +15,36 @@ struct MessageActionsView: View {
     
     // MARK: - 属性与操作
     
-    let message: ChatMessage
+    let initialMessage: ChatMessage
+    let turnChoices: [ChatProcessSourceTurn]
+    let prefersAllTurnsScopeInitially: Bool
     let isUserContentTruncated: Bool
     let responseAttemptVersionInfo: ChatResponseAttemptVersionInfo?
     let canRetry: Bool
+    let canRetryMessage: ((ChatMessage) -> Bool)?
     let canPrefill: Bool
     let canRewrite: Bool
+    let canRewriteMessage: ((ChatMessage) -> Bool)?
     let onInsertText: (String) -> Void
     let onEdit: () -> Void
+    let onEditMessage: ((ChatMessage) -> Void)?
     let onRewrite: () -> Void
+    let onRewriteMessage: ((ChatMessage) -> Void)?
     let onRewriteSelection: (MessageRewriteSelectionTarget) -> Void
+    let onRewriteMessageSelection: ((ChatMessage, MessageRewriteSelectionTarget) -> Void)?
     let onRetry: (ChatMessage) -> Void
     let onPrefill: (ChatMessage) -> Void
     let onRetryVideoAnalysis: (ChatMessage, String) async throws -> VideoAnalysisResult
     let onSpeak: (ChatMessage) -> Void
     let onStopSpeaking: () -> Void
     let onSelectMultiple: () -> Void
+    let onSelectMultipleMessage: ((ChatMessage) -> Void)?
     let onDelete: () -> Void
+    let onDeleteTurnSteps: ((Set<UUID>) -> Void)?
     let onDeleteVersion: (Int) -> Void
     let onSwitchVersion: (Int) -> Void
     let onBranch: (Bool) -> Void
+    let onBranchFromMessage: ((ChatMessage, Bool) -> Void)?
     let onShowFullError: ((String) -> Void)?
     let supportsMathRenderToggle: Bool
     let isMathRenderingEnabled: Bool
@@ -45,30 +55,40 @@ struct MessageActionsView: View {
     let allMessages: [ChatMessage]
     let providers: [Provider]
     
-    let messageIndex: Int?
+    let initialMessageIndex: Int?
     let totalMessages: Int
 
     init(
         message: ChatMessage,
+        turnChoices: [ChatProcessSourceTurn] = [],
+        prefersAllTurnsScopeInitially: Bool = false,
         isUserContentTruncated: Bool,
         responseAttemptVersionInfo: ChatResponseAttemptVersionInfo?,
         canRetry: Bool,
+        canRetryMessage: ((ChatMessage) -> Bool)? = nil,
         canPrefill: Bool,
         canRewrite: Bool,
+        canRewriteMessage: ((ChatMessage) -> Bool)? = nil,
         onInsertText: @escaping (String) -> Void,
         onEdit: @escaping () -> Void,
+        onEditMessage: ((ChatMessage) -> Void)? = nil,
         onRewrite: @escaping () -> Void,
+        onRewriteMessage: ((ChatMessage) -> Void)? = nil,
         onRewriteSelection: @escaping (MessageRewriteSelectionTarget) -> Void,
+        onRewriteMessageSelection: ((ChatMessage, MessageRewriteSelectionTarget) -> Void)? = nil,
         onRetry: @escaping (ChatMessage) -> Void,
         onPrefill: @escaping (ChatMessage) -> Void,
         onRetryVideoAnalysis: @escaping (ChatMessage, String) async throws -> VideoAnalysisResult,
         onSpeak: @escaping (ChatMessage) -> Void,
         onStopSpeaking: @escaping () -> Void,
         onSelectMultiple: @escaping () -> Void,
+        onSelectMultipleMessage: ((ChatMessage) -> Void)? = nil,
         onDelete: @escaping () -> Void,
+        onDeleteTurnSteps: ((Set<UUID>) -> Void)? = nil,
         onDeleteVersion: @escaping (Int) -> Void,
         onSwitchVersion: @escaping (Int) -> Void,
         onBranch: @escaping (Bool) -> Void,
+        onBranchFromMessage: ((ChatMessage, Bool) -> Void)? = nil,
         onShowFullError: ((String) -> Void)?,
         supportsMathRenderToggle: Bool = false,
         isMathRenderingEnabled: Bool = false,
@@ -81,26 +101,36 @@ struct MessageActionsView: View {
         messageIndex: Int?,
         totalMessages: Int
     ) {
-        self.message = message
+        self.initialMessage = message
+        self.turnChoices = turnChoices
+        self.prefersAllTurnsScopeInitially = prefersAllTurnsScopeInitially
         self.isUserContentTruncated = isUserContentTruncated
         self.responseAttemptVersionInfo = responseAttemptVersionInfo
         self.canRetry = canRetry
+        self.canRetryMessage = canRetryMessage
         self.canPrefill = canPrefill
         self.canRewrite = canRewrite
+        self.canRewriteMessage = canRewriteMessage
         self.onInsertText = onInsertText
         self.onEdit = onEdit
+        self.onEditMessage = onEditMessage
         self.onRewrite = onRewrite
+        self.onRewriteMessage = onRewriteMessage
         self.onRewriteSelection = onRewriteSelection
+        self.onRewriteMessageSelection = onRewriteMessageSelection
         self.onRetry = onRetry
         self.onPrefill = onPrefill
         self.onRetryVideoAnalysis = onRetryVideoAnalysis
         self.onSpeak = onSpeak
         self.onStopSpeaking = onStopSpeaking
         self.onSelectMultiple = onSelectMultiple
+        self.onSelectMultipleMessage = onSelectMultipleMessage
         self.onDelete = onDelete
+        self.onDeleteTurnSteps = onDeleteTurnSteps
         self.onDeleteVersion = onDeleteVersion
         self.onSwitchVersion = onSwitchVersion
         self.onBranch = onBranch
+        self.onBranchFromMessage = onBranchFromMessage
         self.onShowFullError = onShowFullError
         self.supportsMathRenderToggle = supportsMathRenderToggle
         self.isMathRenderingEnabled = isMathRenderingEnabled
@@ -110,7 +140,7 @@ struct MessageActionsView: View {
         self.session = session
         self.allMessages = allMessages
         self.providers = providers
-        self.messageIndex = messageIndex
+        self.initialMessageIndex = messageIndex
         self.totalMessages = totalMessages
     }
     
@@ -118,6 +148,9 @@ struct MessageActionsView: View {
     
     @Environment(\.dismiss) var dismiss
     @State private var showDeleteConfirm = false
+    @State private var turnStepsToDelete: Set<UUID>?
+    @State private var selectedTurnMessageID: UUID?
+    @State private var didInitializeTurnSelection = false
     @State private var showBranchOptions = false
     @State private var versionIndexToDelete: Int?
     @State private var pendingRetryMessage: ChatMessage?
@@ -132,6 +165,44 @@ struct MessageActionsView: View {
     @ObservedObject private var appConfig = AppConfigStore.shared
     @ObservedObject private var ttsManager = TTSManager.shared
     @Environment(\.colorScheme) private var colorScheme
+
+    private var hasMultiTurnChoices: Bool {
+        turnChoices.count > 1
+    }
+
+    private var isTargetingAllTurnSteps: Bool {
+        hasMultiTurnChoices && selectedTurnMessageID == nil
+    }
+
+    private var isTargetingSpecificTurnStep: Bool {
+        hasMultiTurnChoices && selectedTurnMessageID != nil
+    }
+
+    private var message: ChatMessage {
+        if let selectedID = selectedTurnMessageID,
+           let matched = turnChoices.first(where: { $0.id == selectedID })?.message {
+            return matched
+        }
+        if isTargetingAllTurnSteps, let last = turnChoices.last?.message {
+            return last
+        }
+        return initialMessage
+    }
+
+    private var messageIndex: Int? {
+        if hasMultiTurnChoices {
+            return allMessages.firstIndex { $0.id == message.id }
+        }
+        return initialMessageIndex
+    }
+
+    private var effectiveCanRetry: Bool {
+        hasMultiTurnChoices ? (canRetryMessage?(message) ?? canRetry) : canRetry
+    }
+
+    private var effectiveCanRewrite: Bool {
+        (!isTargetingAllTurnSteps) && (hasMultiTurnChoices ? (canRewriteMessage?(message) ?? canRewrite) : canRewrite)
+    }
 
     private var hasDisplayVersions: Bool {
         responseAttemptVersionInfo != nil || message.hasMultipleVersions
@@ -164,6 +235,49 @@ struct MessageActionsView: View {
             || (message.fileFileNames?.isEmpty == false)
         
         Form {
+            if hasMultiTurnChoices {
+                Section(
+                    header: Text(NSLocalizedString("操作轮次", comment: "Turn step selection section header")),
+                    footer: Text(NSLocalizedString("合并框包含多个工具与思考轮次。点选具体轮次即可单独编辑、创建分支或仅删除该轮。", comment: "Turn step selection section footer"))
+                ) {
+                    Button {
+                        selectedTurnMessageID = nil
+                    } label: {
+                        HStack {
+                            Text(
+                                String(
+                                    format: NSLocalizedString("全部关联轮次（共 %d 轮）", comment: "Select all merged turn steps"),
+                                    turnChoices.count
+                                )
+                            )
+                            Spacer()
+                            if selectedTurnMessageID == nil {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    ForEach(turnChoices) { choice in
+                        Button {
+                            selectedTurnMessageID = choice.id
+                        } label: {
+                            HStack {
+                                Text(choice.summaryTitle)
+                                    .lineLimit(1)
+                                Spacer()
+                                if selectedTurnMessageID == choice.id {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
             Section {
                 if !inlineContents.isEmpty {
                     NavigationLink {
@@ -196,23 +310,27 @@ struct MessageActionsView: View {
                     }
                 }
 
-                if !hasAttachments {
+                if !hasAttachments && !isTargetingAllTurnSteps {
                     Button {
-                        onEdit()
+                        if let onEditMessage {
+                            onEditMessage(message)
+                        } else {
+                            onEdit()
+                        }
                         dismiss()
                     } label: {
                         Label(NSLocalizedString("编辑消息", comment: ""), systemImage: "pencil")
                     }
                 }
 
-                if canRetry {
+                if effectiveCanRetry {
                     Button {
                         pendingRetryMessage = message
                         dismiss()
                     } label: {
                         Label(NSLocalizedString("重试", comment: ""), systemImage: "arrow.clockwise")
                     }
-                    if canPrefill && message.canPrefill {
+                    if canPrefill && message.canPrefill && !isTargetingAllTurnSteps {
                         Button {
                             pendingPrefill = true
                             pendingRetryMessage = message
@@ -272,35 +390,49 @@ struct MessageActionsView: View {
                     }
                 }
 
-                if canRewrite {
+                if effectiveCanRewrite {
                     Button {
-                        onRewrite()
+                        if let onRewriteMessage {
+                            onRewriteMessage(message)
+                        } else {
+                            onRewrite()
+                        }
                         dismiss()
                     } label: {
                         Label(NSLocalizedString("重写", comment: "Rewrite message action"), systemImage: "wand.and.stars")
                     }
                 }
 
-                NavigationLink {
-                    WatchMessageTextSelectionView(
-                        message: message,
-                        onRewriteSelection: canRewrite ? { target in
-                            onRewriteSelection(target)
+                if !isTargetingAllTurnSteps {
+                    NavigationLink {
+                        WatchMessageTextSelectionView(
+                            message: message,
+                            onRewriteSelection: effectiveCanRewrite ? { target in
+                                if let onRewriteMessageSelection {
+                                    onRewriteMessageSelection(message, target)
+                                } else {
+                                    onRewriteSelection(target)
+                                }
+                                dismiss()
+                            } : nil
+                        ) { text in
+                            onInsertText(text)
                             dismiss()
-                        } : nil
-                    ) { text in
-                        onInsertText(text)
-                        dismiss()
+                        }
+                    } label: {
+                        Label(
+                            NSLocalizedString("选定文字", comment: "Open message text selection"),
+                            systemImage: "character.cursor.ibeam"
+                        )
                     }
-                } label: {
-                    Label(
-                        NSLocalizedString("选定文字", comment: "Open message text selection"),
-                        systemImage: "character.cursor.ibeam"
-                    )
                 }
 
                 Button {
-                    onSelectMultiple()
+                    if let onSelectMultipleMessage {
+                        onSelectMultipleMessage(message)
+                    } else {
+                        onSelectMultiple()
+                    }
                     dismiss()
                 } label: {
                     Label(NSLocalizedString("多选", comment: "Enter message selection mode"), systemImage: "checkmark.circle")
@@ -335,11 +467,40 @@ struct MessageActionsView: View {
                 }
             }
             
-            Section {
-                Button(role: .destructive) {
-                    showDeleteConfirm = true
-                } label: {
-                    Label(hasDisplayVersions ? NSLocalizedString("删除所有版本", comment: "") : NSLocalizedString("删除消息", comment: ""), systemImage: "trash.fill")
+            if isTargetingSpecificTurnStep {
+                Section(footer: Text(NSLocalizedString("仅移除当前选中的单个轮次及其配对的工具返回结果，保留同一回复中的其余轮次。", comment: "Single turn step deletion explanation"))) {
+                    Button(role: .destructive) {
+                        turnStepsToDelete = [message.id]
+                    } label: {
+                        Label(NSLocalizedString("删除此轮步骤", comment: "Delete only the selected assistant turn step"), systemImage: "trash")
+                    }
+                }
+            } else if isTargetingAllTurnSteps {
+                Section {
+                    Button(role: .destructive) {
+                        turnStepsToDelete = Set(turnChoices.map(\.id))
+                    } label: {
+                        Label(
+                            String(
+                                format: NSLocalizedString("删除这 %d 个轮次", comment: "Delete all turn steps in merged process"),
+                                turnChoices.count
+                            ),
+                            systemImage: "trash"
+                        )
+                    }
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Label(hasDisplayVersions ? NSLocalizedString("删除所有版本", comment: "") : NSLocalizedString("删除整轮回复", comment: "Delete entire assistant turn response"), systemImage: "trash.fill")
+                    }
+                }
+            } else {
+                Section {
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Label(hasDisplayVersions ? NSLocalizedString("删除所有版本", comment: "") : NSLocalizedString("删除消息", comment: ""), systemImage: "trash.fill")
+                    }
                 }
             }
 
@@ -519,10 +680,47 @@ struct MessageActionsView: View {
             }
         }
         .navigationTitle(NSLocalizedString("操作", comment: ""))
+        .onAppear {
+            guard !didInitializeTurnSelection else { return }
+            didInitializeTurnSelection = true
+            if hasMultiTurnChoices && prefersAllTurnsScopeInitially {
+                selectedTurnMessageID = nil
+            } else {
+                selectedTurnMessageID = initialMessage.id
+            }
+        }
         .task(id: message.id) {
             inlineContents = InlineHTMLContentRegistry.shared.contents(messageID: message.id, versionIndex: message.getCurrentVersionIndex())
         }
         .navigationBarTitleDisplayMode(.inline)
+        .alert(
+            NSLocalizedString("确认删除所选轮次", comment: "Confirm deleting selected turn steps"),
+            isPresented: Binding(
+                get: { turnStepsToDelete != nil },
+                set: { if !$0 { turnStepsToDelete = nil } }
+            )
+        ) {
+            Button(NSLocalizedString("删除", comment: ""), role: .destructive) {
+                if let targetIDs = turnStepsToDelete {
+                    onDeleteTurnSteps?(targetIDs)
+                }
+                turnStepsToDelete = nil
+                dismiss()
+            }
+            Button(NSLocalizedString("取消", comment: ""), role: .cancel) {
+                turnStepsToDelete = nil
+            }
+        } message: {
+            let count = turnStepsToDelete?.count ?? 1
+            Text(
+                count > 1
+                    ? String(
+                        format: NSLocalizedString("将删除选中的 %d 个轮次及其工具返回结果，操作无法恢复。", comment: "Confirm deleting multiple turn steps message"),
+                        count
+                    )
+                    : NSLocalizedString("将删除该轮次及其配对的工具返回结果，同一回复中的其他轮次不受影响。", comment: "Confirm deleting single turn step message")
+            )
+        }
         .alert(NSLocalizedString("确认删除消息", comment: ""), isPresented: $showDeleteConfirm) {
             Button(NSLocalizedString("删除", comment: ""), role: .destructive) {
                 onDelete()
@@ -553,11 +751,19 @@ struct MessageActionsView: View {
         }
         .confirmationDialog(NSLocalizedString("创建分支选项", comment: ""), isPresented: $showBranchOptions, titleVisibility: .visible) {
             Button(NSLocalizedString("仅复制消息历史", comment: "")) {
-                onBranch(false)
+                if let onBranchFromMessage {
+                    onBranchFromMessage(message, false)
+                } else {
+                    onBranch(false)
+                }
                 dismiss()
             }
             Button(NSLocalizedString("复制消息历史和提示词", comment: "")) {
-                onBranch(true)
+                if let onBranchFromMessage {
+                    onBranchFromMessage(message, true)
+                } else {
+                    onBranch(true)
+                }
                 dismiss()
             }
             Button(NSLocalizedString("取消", comment: ""), role: .cancel) { }

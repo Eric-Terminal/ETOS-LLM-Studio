@@ -65,8 +65,10 @@ extension ChatView {
                     displayVersionCount: viewModel.displayVersionCount(for: payload.message),
                     displayCurrentVersionIndex: viewModel.displayCurrentVersionIndex(for: payload.message),
                     canRetry: viewModel.canRetry(message: payload.message),
+                    canRetryMessage: { target in viewModel.canRetry(message: target) },
                     canPrefill: viewModel.selectedModel?.canRequestAssistantPrefill == true,
                     canRewrite: viewModel.canRewrite(message: payload.message),
+                    canRewriteMessage: { target in viewModel.canRewrite(message: target) },
                     allMessages: viewModel.allMessagesForSession,
                     providers: viewModel.providers,
                     ttsManager: ttsManager,
@@ -125,6 +127,11 @@ extension ChatView {
                     onDelete: { message in
                         dismissMessageActionSheet {
                             messageToDelete = message
+                        }
+                    },
+                    onDeleteTurnSteps: { targetIDs in
+                        dismissMessageActionSheet {
+                            turnStepsToDelete = targetIDs
                         }
                     },
                     onDownloadImages: { message in
@@ -296,6 +303,30 @@ extension ChatView {
                          ? NSLocalizedString("删除后将无法恢复这条消息的所有版本。", comment: "")
                          : NSLocalizedString("删除后无法恢复这条消息。", comment: ""))
                 }
+            }
+            .alert(
+                NSLocalizedString("确认删除所选轮次", comment: "Confirm deleting selected turn steps"),
+                isPresented: turnStepsDeleteAlertPresented
+            ) {
+                Button(NSLocalizedString("删除", comment: ""), role: .destructive) {
+                    if let targetIDs = turnStepsToDelete {
+                        viewModel.deleteTurnSteps(withIDs: targetIDs)
+                    }
+                    turnStepsToDelete = nil
+                }
+                Button(NSLocalizedString("取消", comment: ""), role: .cancel) {
+                    turnStepsToDelete = nil
+                }
+            } message: {
+                let count = turnStepsToDelete?.count ?? 1
+                Text(
+                    count > 1
+                        ? String(
+                            format: NSLocalizedString("将删除选中的 %d 个轮次及其工具返回结果，操作无法恢复。", comment: "Confirm deleting multiple turn steps message"),
+                            count
+                        )
+                        : NSLocalizedString("将删除该轮次及其配对的工具返回结果，同一回复中的其他轮次不受影响。", comment: "Confirm deleting single turn step message")
+                )
             }
             .alert(NSLocalizedString("确认删除所选消息", comment: "Selected messages delete confirmation title"), isPresented: $showSelectedMessagesDeleteConfirm) {
                 Button(NSLocalizedString("删除", comment: ""), role: .destructive) {

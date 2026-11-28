@@ -27,6 +27,7 @@ struct WatchMessageRowView: View {
     let isSelected: Bool
     let onToggleSelection: () -> Void
     let onOpenMore: () -> Void
+    let onOpenTurnSelectionMore: (([ChatProcessSourceTurn], ChatMessage, Bool) -> Void)?
     let onOpenFullContent: (ChatMessage) -> Void
 
     private var message: ChatMessage {
@@ -49,9 +50,11 @@ struct WatchMessageRowView: View {
 
     private var hasActivePermission: Bool {
         guard let request = toolPermissionCenter.activeRequest,
-              request.sourceSessionID == nil || request.sourceSessionID == viewModel.currentSession?.id,
-              let toolCalls = message.toolCalls,
-              !toolCalls.isEmpty else {
+              request.sourceSessionID == nil || request.sourceSessionID == viewModel.currentSession?.id else {
+            return false
+        }
+        let toolCalls = (message.toolCalls ?? []) + (state.mergedProcess?.allMergedToolCalls ?? [])
+        guard !toolCalls.isEmpty else {
             return false
         }
         if let toolCallID = request.toolCallID {
@@ -82,10 +85,21 @@ struct WatchMessageRowView: View {
             roleplayMessages: viewModel.allMessagesForSession,
             preparedMarkdownPayload: viewModel.preparedMarkdownByMessageID[message.id],
             preparedReasoningMarkdownPayload: viewModel.preparedReasoningMarkdownByMessageID[message.id],
+            preparedReasoningByMessageID: viewModel.preparedReasoningMarkdownByMessageID,
             reasoningThinkingTitle: viewModel.reasoningThinkingTitleByMessageID[message.id],
+            reasoningThinkingTitlesByMessageID: viewModel.reasoningThinkingTitleByMessageID,
             reasoningPreviewMaxHeight: responsiveReasoningPreviewMaxHeight,
             isReasoningExpanded: isReasoningExpandedBinding,
             isReasoningAutoPreview: viewModel.isAutoReasoningPreview(for: message.id),
+            mergedProcessExpandedState: { groupID in
+                viewModel.mergedProcessExpandedState[groupID, default: false]
+            },
+            setMergedProcessExpanded: { isExpanded, groupID in
+                viewModel.setMergedProcessExpanded(isExpanded, for: groupID)
+            },
+            isMergedProcessAutoPreview: { groupID in
+                viewModel.isAutoMergedProcessPreview(for: groupID)
+            },
             isToolCallsExpanded: isToolCallsExpandedBinding,
             enableMarkdown: viewModel.enableMarkdown,
             enableBackground: viewModel.enableBackground,
@@ -130,6 +144,7 @@ struct WatchMessageRowView: View {
             isSelected: isSelected,
             onToggleSelection: onToggleSelection,
             onOpenMore: hasActivePermission ? nil : onOpenMore,
+            onOpenTurnSelectionMore: hasActivePermission ? nil : onOpenTurnSelectionMore,
             onOpenFullContent: hasActivePermission ? nil : onOpenFullContent,
             sourceConversationName: message.sourceSessionID.flatMap { sourceSessionID in
                 viewModel.chatSessions.first(where: { $0.id == sourceSessionID })?.name

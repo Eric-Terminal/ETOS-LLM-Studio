@@ -253,6 +253,8 @@ final class MacWorkspaceModel: ObservableObject {
         }.store(in: &subscriptions)
         AppConfigStore.shared.$messageActionBarSettings.dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshMessagePresentation() }.store(in: &subscriptions)
+        AppConfigStore.shared.$mergeReasoningAndToolCalls.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refreshMessagePresentation() }.store(in: &subscriptions)
         service.selectedModelSubject.receive(on: DispatchQueue.main).sink { [weak self] model in
             self?.selectedModelID = model?.id
             self?.refreshEffectiveModel()
@@ -342,6 +344,7 @@ final class MacWorkspaceModel: ObservableObject {
         let sessionID = currentSession?.id
         let markdown = AppConfigStore.shared.enableMarkdown
         let advanced = AppConfigStore.shared.enableAdvancedRenderer
+        let mergeProcess = AppConfigStore.shared.mergeReasoningAndToolCalls
         let language = AppConfigStore.shared.appLanguage
         let userPreviewLimit = AppConfigStore.shared.userMessagePreviewCharacterLimit
         let appearance = appearance.activeProfile
@@ -357,7 +360,8 @@ final class MacWorkspaceModel: ObservableObject {
             guard let prepared = try? await store.prepareWorkspace(snapshot, markdown: markdown, language: language, sessionID: sessionID,
                                                                  scriptSessionIDs: scriptSessionIDs, service: service, userPreviewLimit: userPreviewLimit,
                                                                  appearance: appearance, lineSpacing: lineSpacing, advanced: advanced,
-                                                                 actionBar: actionBar, providers: providers) else { return }
+                                                                 actionBar: actionBar, providers: providers,
+                                                                 mergeReasoningAndToolCalls: mergeProcess) else { return }
             guard let self, !Task.isCancelled, presentationRevision == revision else { return }
             roleplayRuntime.apply(prepared, workspace: self)
             messages = prepared.rows
@@ -794,7 +798,10 @@ final class MacWorkspaceModel: ObservableObject {
         Task {
             defer { isMutatingHistory = false; flushToolSupplements() }
             let deleted = await Task.detached(priority: .userInitiated) {
-                service.deleteHistoryMessage(target.message, sessionID: target.sessionID, kind: target.kind)
+                if let stepIDs = target.stepMessageIDs, !stepIDs.isEmpty {
+                    return service.deleteTurnStepMessages(withIDs: stepIDs, targetSessionID: target.sessionID)
+                }
+                return service.deleteHistoryMessage(target.message, sessionID: target.sessionID, kind: target.kind)
             }.value
             if !deleted { errorMessage = MessageToolCallEditingError.messageChanged.localizedDescription }
         }

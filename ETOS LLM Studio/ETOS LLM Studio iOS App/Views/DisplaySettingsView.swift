@@ -213,6 +213,7 @@ struct DisplaySettingsView: View {
                 }
 
                 Section {
+                    Toggle(NSLocalizedString("合并连续思考与工具过程", value: "Merge reasoning and tool calls", comment: ""), isOn: $appConfig.mergeReasoningAndToolCalls)
                     Toggle(NSLocalizedString("自动预览思考过程", comment: ""), isOn: $enableAutoReasoningPreview)
                     Toggle(NSLocalizedString("响应式思考预览高度", comment: ""), isOn: $appConfig.enableResponsiveReasoningPreviewHeight)
 
@@ -235,7 +236,7 @@ struct DisplaySettingsView: View {
                 } header: {
                     Text(NSLocalizedString("思考过程展现", comment: ""))
                 } footer: {
-                    Text(NSLocalizedString("自动预览会在 AI 回复仅有思考内容时展开，一旦出现正文会收起。关闭响应式高度后，预览框会按你填写的聊天区高度百分比直接计算。", comment: ""))
+                    Text(NSLocalizedString("开启合并后，同一轮回复中未被正文隔开的连续思考与工具调用会折叠进同一个思考框，长按可按轮次单独操作。自动预览会在尚无正文时展开定高预览框，出现正文后收起。", value: "When merged, consecutive reasoning and tool calls without body text in between fold into a single box—long-press to act on individual turns. Auto-preview expands a fixed-height preview until reply text arrives.", comment: ""))
                         .etFont(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -354,6 +355,7 @@ struct DisplaySettingsView: View {
                 .bool("chat_top_blur_fade", label: NSLocalizedString("顶部毛玻璃渐隐", comment: "向导设置字段"), get: { enableChatTopBlurFade }, set: { enableChatTopBlurFade = $0 }),
                 .bool("timeline_navigation", label: NSLocalizedString("四键消息导航", comment: "向导设置字段"), get: { appConfig.chatTimelineNavigationEnabled }, set: { appConfig.chatTimelineNavigationEnabled = $0 }),
                 .string("streaming_display_mode", label: NSLocalizedString("流式显示模式", comment: "向导设置字段"), allowedValues: ChatStreamingDisplayMode.allCases.map(\.rawValue), get: { appConfig.chatStreamingDisplayMode }, set: { appConfig.chatStreamingDisplayMode = $0 }),
+                .bool("merge_reasoning_and_tool_calls", label: NSLocalizedString("合并连续思考与工具过程", value: "Merge reasoning and tool calls", comment: "向导设置字段"), get: { appConfig.mergeReasoningAndToolCalls }, set: { appConfig.mergeReasoningAndToolCalls = $0 }),
                 .bool("auto_reasoning_preview", label: NSLocalizedString("自动预览思考过程", comment: "向导设置字段"), get: { enableAutoReasoningPreview }, set: { enableAutoReasoningPreview = $0 }),
                 .bool("responsive_reasoning_preview_height", label: NSLocalizedString("响应式思考预览高度", comment: "向导设置字段"), get: { appConfig.enableResponsiveReasoningPreviewHeight }, set: { appConfig.enableResponsiveReasoningPreviewHeight = $0 }),
                 .double("reasoning_preview_height_percent", label: NSLocalizedString("思考预览高度百分比", comment: "向导设置字段"), range: 1...100, get: { appConfig.reasoningPreviewHeightPercent }, set: { appConfig.reasoningPreviewHeightPercent = $0 })

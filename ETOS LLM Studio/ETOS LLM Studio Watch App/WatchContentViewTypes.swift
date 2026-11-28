@@ -72,7 +72,22 @@ enum WatchChatInputSubmission {
 }
 
 struct WatchMessageActionsNavigationTarget: Identifiable, Hashable {
-    let id: UUID
+    let navigationID = UUID()
+    let messageID: UUID
+    let turnChoices: [ChatProcessSourceTurn]
+    let prefersAllTurnsScopeInitially: Bool
+
+    var id: UUID { navigationID }
+
+    init(
+        id: UUID,
+        turnChoices: [ChatProcessSourceTurn] = [],
+        prefersAllTurnsScopeInitially: Bool = false
+    ) {
+        self.messageID = id
+        self.turnChoices = turnChoices
+        self.prefersAllTurnsScopeInitially = prefersAllTurnsScopeInitially
+    }
 }
 
 struct WatchMessageRewriteNavigationTarget: Identifiable, Hashable {

@@ -199,11 +199,16 @@ extension ChatBubble {
     }
 
     func resolvedToolCall(for item: ToolCallDetailSheetItem) -> InternalToolCall {
-        message.toolCalls?.first(where: { $0.id == item.toolCallID }) ?? item.fallbackToolCall
+        messageState.resolvedToolCall(
+            id: item.toolCallID,
+            messageID: item.messageID,
+            fallback: item.fallbackToolCall
+        )
     }
 
     var toolCallAutoPresentationSignature: String {
-        let callIDs = (message.toolCalls ?? []).map(\.id).joined(separator: "|")
+        let allCalls = (message.toolCalls ?? []) + (messageState.mergedProcess?.allMergedToolCalls ?? [])
+        let callIDs = allCalls.map(\.id).joined(separator: "|")
         let activeRequestID = toolPermissionCenter.activeRequest?.id.uuidString ?? ""
         return "\(message.id.uuidString)#\(callIDs)#\(activeRequestID)"
     }

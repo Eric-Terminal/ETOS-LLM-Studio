@@ -154,7 +154,7 @@ extension ContentView {
             .appLockOverlayLayer()
         }
         .navigationDestination(item: $messageActionsTarget) { target in
-            messageActionsView(for: target.id)
+            messageActionsView(for: target)
         }
         // 根页面持有导航，避开 List 行手势；布尔绑定也避免导航框架对长正文做哈希。
         .navigationDestination(isPresented: Binding(
@@ -804,15 +804,19 @@ extension ContentView {
     }
 
     @ViewBuilder
-    func messageActionsView(for messageID: UUID) -> some View {
-        if let message = viewModel.allMessagesForSession.first(where: { $0.id == messageID }) {
+    func messageActionsView(for target: WatchMessageActionsNavigationTarget) -> some View {
+        if let message = viewModel.allMessagesForSession.first(where: { $0.id == target.messageID }) {
             MessageActionsView(
                 message: message,
+                turnChoices: target.turnChoices,
+                prefersAllTurnsScopeInitially: target.prefersAllTurnsScopeInitially,
                 isUserContentTruncated: viewModel.messageStateByID[message.id]?.isUserContentTruncated == true,
                 responseAttemptVersionInfo: viewModel.responseAttemptVersionInfo(for: message),
                 canRetry: viewModel.canRetry(message: message),
+                canRetryMessage: { selected in viewModel.canRetry(message: selected) },
                 canPrefill: viewModel.selectedModel?.canRequestAssistantPrefill == true,
                 canRewrite: viewModel.canRewrite(message: message),
+                canRewriteMessage: { selected in viewModel.canRewrite(message: selected) },
                 onInsertText: { text in
                     viewModel.applyToolInputDraftRequest(
                         AppToolInputDraftRequest(text: text, mode: .append)
@@ -822,13 +826,26 @@ extension ContentView {
                     viewModel.messageToEdit = message
                     viewModel.activeSheet = .editMessage
                 },
+                onEditMessage: { selected in
+                    viewModel.messageToEdit = selected
+                    viewModel.activeSheet = .editMessage
+                },
                 onRewrite: {
                     messageRewriteTarget = WatchMessageRewriteNavigationTarget(id: message.id)
                 },
-                onRewriteSelection: { target in
+                onRewriteMessage: { selected in
+                    messageRewriteTarget = WatchMessageRewriteNavigationTarget(id: selected.id)
+                },
+                onRewriteSelection: { selectionTarget in
                     messageRewriteTarget = WatchMessageRewriteNavigationTarget(
                         id: message.id,
-                        selectionTarget: target
+                        selectionTarget: selectionTarget
+                    )
+                },
+                onRewriteMessageSelection: { selected, selectionTarget in
+                    messageRewriteTarget = WatchMessageRewriteNavigationTarget(
+                        id: selected.id,
+                        selectionTarget: selectionTarget
                     )
                 },
                 onRetry: { message in
@@ -849,8 +866,14 @@ extension ContentView {
                 onSelectMultiple: {
                     beginMessageSelection(with: message)
                 },
+                onSelectMultipleMessage: { selected in
+                    beginMessageSelection(with: selected)
+                },
                 onDelete: {
                     viewModel.deleteAllVersions(of: message)
+                },
+                onDeleteTurnSteps: { targetIDs in
+                    viewModel.deleteTurnSteps(withIDs: targetIDs)
                 },
                 onDeleteVersion: { index in
                     viewModel.deleteVersion(at: index, of: message)
@@ -860,6 +883,9 @@ extension ContentView {
                 },
                 onBranch: { copyPrompts in
                     _ = viewModel.branchSessionFromMessage(upToMessage: message, copyPrompts: copyPrompts)
+                },
+                onBranchFromMessage: { selected, copyPrompts in
+                    _ = viewModel.branchSessionFromMessage(upToMessage: selected, copyPrompts: copyPrompts)
                 },
                 onShowFullError: { content in
                     fullErrorContent = content

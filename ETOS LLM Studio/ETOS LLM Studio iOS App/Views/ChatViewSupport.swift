@@ -71,6 +71,18 @@ enum ChatPickerSheet: String, Identifiable {
 struct MessageActionSheetPayload: Identifiable {
     let id = UUID()
     let message: ChatMessage
+    let turnChoices: [ChatProcessSourceTurn]
+    let prefersAllTurnsScopeInitially: Bool
+
+    init(
+        message: ChatMessage,
+        turnChoices: [ChatProcessSourceTurn] = [],
+        prefersAllTurnsScopeInitially: Bool = false
+    ) {
+        self.message = message
+        self.turnChoices = turnChoices
+        self.prefersAllTurnsScopeInitially = prefersAllTurnsScopeInitially
+    }
 }
 
 struct MessageVersionDeletePayload: Identifiable {

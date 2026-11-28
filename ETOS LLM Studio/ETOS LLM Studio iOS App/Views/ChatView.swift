@@ -47,6 +47,7 @@ struct ChatView: View {
     @State var showBranchOptions = false
     @State var messageToBranch: ChatMessage?
     @State var messageToDelete: ChatMessage?
+    @State var turnStepsToDelete: Set<UUID>?
     @State var messageVersionToDelete: MessageVersionDeletePayload?
     @State var messageActionSheetPayload: MessageActionSheetPayload?
     @State var pendingMessageActionJumpIndex: Int?
@@ -208,6 +209,12 @@ struct ChatView: View {
         Binding(
             get: { messageToDelete != nil },
             set: { if !$0 { messageToDelete = nil } }
+        )
+    }
+    var turnStepsDeleteAlertPresented: Binding<Bool> {
+        Binding(
+            get: { turnStepsToDelete != nil },
+            set: { if !$0 { turnStepsToDelete = nil } }
         )
     }
     var messageVersionDeleteAlertPresented: Binding<Bool> {
@@ -372,6 +379,7 @@ struct ChatView: View {
             || activeChatPickerSheet != nil
             || showBranchOptions
             || messageToDelete != nil
+            || turnStepsToDelete != nil
             || messageVersionToDelete != nil
             || sessionToDelete != nil
             || showGhostSessionAlert

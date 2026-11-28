@@ -33,6 +33,16 @@ extension ChatViewModel {
         autoReasoningPreviewMessageIDs.remove(messageID)
     }
 
+    func isAutoMergedProcessPreview(for groupID: String) -> Bool {
+        autoMergedProcessPreviewIDs.contains(groupID)
+    }
+
+    func setMergedProcessExpanded(_ isExpanded: Bool, for groupID: String) {
+        mergedProcessExpandedState[groupID] = isExpanded
+        userControlledMergedProcessPreviewIDs.insert(groupID)
+        autoMergedProcessPreviewIDs.remove(groupID)
+    }
+
     func markPendingToolCallAutoOpened(_ toolCallID: String) {
         guard !toolCallID.isEmpty else { return }
         autoOpenedPendingToolCallIDs.insert(toolCallID)
@@ -48,6 +58,11 @@ extension ChatViewModel {
         responseAttemptVersionIndex = [:]
         responseAttemptIndexPublishedRevision = -1
         visibleMessagesCache = []
+        absorbedMessageIDs = []
+        hostMessageIDByAbsorbedID = [:]
+        mergedProcessExpandedState.removeAll()
+        autoMergedProcessPreviewIDs.removeAll()
+        userControlledMergedProcessPreviewIDs.removeAll()
         retainedRenderMessageIDs.removeAll(keepingCapacity: true)
         messageStateByID.removeAll(keepingCapacity: true)
         cleanupPreparedMarkdownCache(validIDs: [])
@@ -107,9 +122,16 @@ extension ChatViewModel {
             allMessageIdentityVersion &+= 1
         }
         autoOpenedPendingToolCallIDs.formIntersection(update.existingToolCallIDs)
+        let nextAbsorbedIDs = update.mergedProcessSnapshot.absorbedMessageIDs
+        let absorbedChanged = absorbedMessageIDs != nextAbsorbedIDs
+        if absorbedChanged {
+            absorbedMessageIDs = nextAbsorbedIDs
+        }
+        hostMessageIDByAbsorbedID = update.mergedProcessSnapshot.hostMessageIDByAbsorbedID
         updateAutoReasoningPreviewState()
-        let needsDisplayRefilter = toolCallResultIDs != update.toolCallResultIDs
-        if needsDisplayRefilter {
+        updateAutoMergedProcessPreviewState()
+        let needsDisplayRefilter = toolCallResultIDs != update.toolCallResultIDs || absorbedChanged
+        if toolCallResultIDs != update.toolCallResultIDs {
             toolCallResultIDs = update.toolCallResultIDs
         }
         if latestAssistantMessageID != update.latestAssistantMessage?.id {
@@ -118,8 +140,9 @@ extension ChatViewModel {
         if latestAgentToolExecutionPreview != update.agentToolPreview {
             latestAgentToolExecutionPreview = update.agentToolPreview
         }
-        if hasSameMessageIdentity, !update.historyStructureChanged, !messages.isEmpty, !update.forceRendering {
+        if hasSameMessageIdentity, !update.historyStructureChanged, !absorbedChanged, !messages.isEmpty, !update.forceRendering {
             applyIncrementalMessageUpdates(update.changes)
+            syncMergedProcessOnVisibleStates(allowsSilentTextUpdate: true)
             if needsDisplayRefilter { updateDisplayMessagesIfNeeded() }
         } else {
             updateDisplayedMessages(forcePreparation: update.forceRendering)
@@ -135,17 +158,22 @@ extension ChatViewModel {
         } else {
             updateRetainedRenderMessageIDs(visibleIDs: visibleIDSet)
         }
-        let retainedIDSet = visibleIDSet.union(retainedRenderMessageIDs)
+        let retainedIDSet = visibleIDSet
+            .union(retainedRenderMessageIDs)
+            .union(absorbedMessageIDs)
+        let mergedPresentations = preparedMessageSnapshot?.mergedProcessSnapshot.hostPresentations ?? [:]
 
         var newStates: [ChatMessageRenderState] = []
         newStates.reserveCapacity(newMessages.count)
 
         for message in newMessages {
+            let mergedPresentation = mergedPresentations[message.id]
             let state: ChatMessageRenderState
             if let existing = messageStateByID[message.id] {
                 state = existing
                 if !forcePreparation, !messageRenderConfiguration.hasRoleplay,
-                   !messageRenderConfiguration.rendersHTML, existing.message == message {
+                   !messageRenderConfiguration.rendersHTML, existing.message == message,
+                   existing.mergedProcess == mergedPresentation {
                     newStates.append(existing)
                     continue
                 }
@@ -157,6 +185,12 @@ extension ChatViewModel {
                 state = created
             }
             state.update(with: message)
+            state.updateMergedProcess(mergedPresentation)
+            if let absorbed = mergedPresentation?.absorbedMessages {
+                for absorbedMessage in absorbed {
+                    scheduleReasoningMarkdownPreparationIfNeeded(for: absorbedMessage)
+                }
+            }
             if canUseStreamingMarkdownFastPath(for: message) {
                 state.updateVisualMessage(message)
                 state.updateRoleplayHTML(nil)
@@ -360,7 +394,9 @@ extension ChatViewModel {
             let prepared = await ETMarkdownPrecomputeWorker.shared.prepare(source: sourceText)
             guard !Task.isCancelled, let self else { return }
             guard self.reasoningMarkdownPrepareGenerations[messageID] == generation else { return }
-            guard self.messageStateByID[messageID]?.message.reasoningContent == sourceText else { return }
+            let latestReasoning = self.messageStateByID[messageID]?.message.reasoningContent
+                ?? self.visibleMessagesCache.first(where: { $0.id == messageID })?.reasoningContent
+            guard latestReasoning == sourceText else { return }
             self.finishPreparedMarkdownHandoff(
                 prepared,
                 for: messageID,
@@ -561,6 +597,62 @@ extension ChatViewModel {
         }
     }
 
+    func syncMergedProcessOnVisibleStates(allowsSilentTextUpdate: Bool) {
+        let mergedPresentations = preparedMessageSnapshot?.mergedProcessSnapshot.hostPresentations ?? [:]
+        for state in messages {
+            let presentation = mergedPresentations[state.id]
+            state.updateMergedProcess(presentation, allowsSilentTextUpdate: allowsSilentTextUpdate)
+            if let absorbed = presentation?.absorbedMessages {
+                for absorbedMessage in absorbed {
+                    scheduleReasoningMarkdownPreparationIfNeeded(for: absorbedMessage)
+                }
+            }
+        }
+    }
+
+    func updateAutoMergedProcessPreviewState() {
+        guard let snapshot = preparedMessageSnapshot,
+              !snapshot.mergedProcessSnapshot.hostPresentations.isEmpty else {
+            autoMergedProcessPreviewIDs.removeAll()
+            userControlledMergedProcessPreviewIDs.removeAll()
+            return
+        }
+
+        let validGroupIDs = Set(
+            snapshot.mergedProcessSnapshot.hostPresentations.values
+                .flatMap(\.allGroups)
+                .map(\.id)
+        )
+        autoMergedProcessPreviewIDs.formIntersection(validGroupIDs)
+        userControlledMergedProcessPreviewIDs.formIntersection(validGroupIDs)
+
+        guard enableAutoReasoningPreview else { return }
+
+        // 自动预览只跟随会话末尾最新的合并工作流框；一旦后续正文出现或请求结束自动收起。
+        var latestGroup: ChatMergedProcessGroup?
+        for message in snapshot.visibleMessages.reversed() {
+            if let host = snapshot.mergedProcessSnapshot.hostPresentations[message.id],
+               let candidate = host.trailingGroup ?? host.leadingGroup {
+                latestGroup = candidate
+                break
+            }
+        }
+        guard let group = latestGroup else { return }
+        guard !userControlledMergedProcessPreviewIDs.contains(group.id) else { return }
+
+        let shouldExpandForPreview = isSendingMessage
+            && group.isActivelyRunning
+            && !group.hasFollowingVisibleContent
+            && (group.hasReasoningSteps || group.hasToolCallSteps)
+        if shouldExpandForPreview {
+            mergedProcessExpandedState[group.id] = true
+            autoMergedProcessPreviewIDs.insert(group.id)
+        } else if autoMergedProcessPreviewIDs.contains(group.id) {
+            mergedProcessExpandedState[group.id] = false
+            autoMergedProcessPreviewIDs.remove(group.id)
+        }
+    }
+
     func refreshCurrentSessionSendingState() {
         let wasSendingMessage = isSendingMessage
         guard let currentSessionID = currentSession?.id else {
@@ -645,21 +737,23 @@ extension ChatViewModel {
     }
 
     func filterDisplayMessages(_ source: [ChatMessageRenderState]) -> [ChatMessageRenderState] {
-        guard !toolCallResultIDs.isEmpty else { return source }
+        guard !toolCallResultIDs.isEmpty || !absorbedMessageIDs.isEmpty else { return source }
         return source.filter {
             ChatJumpTargetSupport.isRenderedAsBubble(
                 $0.message,
-                hiddenToolCallResultIDs: toolCallResultIDs
+                hiddenToolCallResultIDs: toolCallResultIDs,
+                absorbedMessageIDs: absorbedMessageIDs
             )
         }
     }
 
-    /// 导航索引与真实消息栈使用同一套过滤规则，避免跳到已折叠进工具卡片的隐藏消息。
+    /// 导航索引与真实消息栈使用同一套过滤规则，避免跳到已折叠进工具卡片或合并框的隐藏消息。
     func messageNavigationIDs() -> [UUID] {
         ensureVisibleMessagesCachePrepared()
         return ChatJumpTargetSupport.renderedMessageIDs(
             in: visibleMessagesCache,
-            hiddenToolCallResultIDs: toolCallResultIDs
+            hiddenToolCallResultIDs: toolCallResultIDs,
+            absorbedMessageIDs: absorbedMessageIDs
         )
     }
 

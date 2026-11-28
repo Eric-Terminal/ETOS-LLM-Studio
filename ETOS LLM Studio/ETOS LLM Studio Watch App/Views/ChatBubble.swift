@@ -25,10 +25,15 @@ struct ChatBubble: View {
     let roleplayMessages: [ChatMessage]
     let preparedMarkdownPayload: ETPreparedMarkdownRenderPayload?
     let preparedReasoningMarkdownPayload: ETPreparedMarkdownRenderPayload?
+    let preparedReasoningByMessageID: [UUID: ETPreparedMarkdownRenderPayload]
     let reasoningThinkingTitle: String?
+    let reasoningThinkingTitlesByMessageID: [UUID: String]
     let reasoningPreviewMaxHeight: CGFloat
     @Binding var isReasoningExpanded: Bool
     let isReasoningAutoPreview: Bool
+    let mergedProcessExpandedState: (String) -> Bool
+    let setMergedProcessExpanded: (String, Bool) -> Void
+    let isMergedProcessAutoPreview: (String) -> Bool
     @Binding var isToolCallsExpanded: Bool
 
     let enableMarkdown: Bool
@@ -57,6 +62,7 @@ struct ChatBubble: View {
     let isSelected: Bool
     let onToggleSelection: () -> Void
     let onOpenMore: (() -> Void)?
+    let onOpenTurnSelectionMore: (([ChatProcessSourceTurn], ChatMessage, Bool) -> Void)?
     let onOpenFullContent: ((ChatMessage) -> Void)?
     let sourceConversationName: String?
     let onOpenSourceConversation: (() -> Void)?
@@ -84,10 +90,15 @@ struct ChatBubble: View {
         roleplayMessages: [ChatMessage] = [],
         preparedMarkdownPayload: ETPreparedMarkdownRenderPayload? = nil,
         preparedReasoningMarkdownPayload: ETPreparedMarkdownRenderPayload? = nil,
+        preparedReasoningByMessageID: [UUID: ETPreparedMarkdownRenderPayload] = [:],
         reasoningThinkingTitle: String? = nil,
+        reasoningThinkingTitlesByMessageID: [UUID: String] = [:],
         reasoningPreviewMaxHeight: CGFloat = 64.5,
         isReasoningExpanded: Binding<Bool>,
         isReasoningAutoPreview: Bool = false,
+        mergedProcessExpandedState: @escaping (String) -> Bool = { _ in false },
+        setMergedProcessExpanded: @escaping (String, Bool) -> Void = { _, _ in },
+        isMergedProcessAutoPreview: @escaping (String) -> Bool = { _ in false },
         isToolCallsExpanded: Binding<Bool>,
         enableMarkdown: Bool,
         enableBackground: Bool,
@@ -115,6 +126,7 @@ struct ChatBubble: View {
         isSelected: Bool = false,
         onToggleSelection: @escaping () -> Void = {},
         onOpenMore: (() -> Void)? = nil,
+        onOpenTurnSelectionMore: (([ChatProcessSourceTurn], ChatMessage, Bool) -> Void)? = nil,
         onOpenFullContent: ((ChatMessage) -> Void)? = nil,
         sourceConversationName: String? = nil,
         onOpenSourceConversation: (() -> Void)? = nil,
@@ -126,10 +138,15 @@ struct ChatBubble: View {
         self.roleplayMessages = roleplayMessages
         self.preparedMarkdownPayload = preparedMarkdownPayload
         self.preparedReasoningMarkdownPayload = preparedReasoningMarkdownPayload
+        self.preparedReasoningByMessageID = preparedReasoningByMessageID
         self.reasoningThinkingTitle = reasoningThinkingTitle
+        self.reasoningThinkingTitlesByMessageID = reasoningThinkingTitlesByMessageID
         self.reasoningPreviewMaxHeight = reasoningPreviewMaxHeight
         self._isReasoningExpanded = isReasoningExpanded
         self.isReasoningAutoPreview = isReasoningAutoPreview
+        self.mergedProcessExpandedState = mergedProcessExpandedState
+        self.setMergedProcessExpanded = setMergedProcessExpanded
+        self.isMergedProcessAutoPreview = isMergedProcessAutoPreview
         self._isToolCallsExpanded = isToolCallsExpanded
         self.enableMarkdown = enableMarkdown
         self.enableBackground = enableBackground
@@ -157,6 +174,7 @@ struct ChatBubble: View {
         self.isSelected = isSelected
         self.onToggleSelection = onToggleSelection
         self.onOpenMore = onOpenMore
+        self.onOpenTurnSelectionMore = onOpenTurnSelectionMore
         self.onOpenFullContent = onOpenFullContent
         self.sourceConversationName = sourceConversationName
         self.onOpenSourceConversation = onOpenSourceConversation
@@ -233,6 +251,25 @@ struct ChatBubble: View {
     static let filePlaceholders: Set<String> = ["[文件]", "[檔案]", "[ファイル]", "[File]", "[Archivo]", "[Fichier]", "[ملف]", "[Файл]"]
 
     // MARK: - 视图主体
+
+    var usesSegmentedMergedProcessGestures: Bool {
+        !(messageState.mergedProcess?.allGroups.isEmpty ?? true)
+    }
+
+    var hostSegmentOpenMoreAction: (() -> Void)? {
+        if let merged = messageState.mergedProcess,
+           !merged.absorbedMessages.isEmpty,
+           let onOpenTurnSelectionMore {
+            return {
+                onOpenTurnSelectionMore(
+                    merged.turnChoices(including: messageState.message),
+                    messageState.message,
+                    false
+                )
+            }
+        }
+        return onOpenMore
+    }
 
     var avatarPresentation: ChatAvatarTurnPresentation {
         ChatAvatarTurnPresentation(role: message.role, mergesWithPrevious: mergeWithPrevious, mergesWithNext: mergeWithNext)
@@ -312,7 +349,7 @@ struct ChatBubble: View {
             ChatBubbleOpenMoreGestureModifier(
                 isSelectionMode: isSelectionMode,
                 onToggleSelection: onToggleSelection,
-                onOpenMore: onOpenMore
+                onOpenMore: usesSegmentedMergedProcessGestures ? nil : onOpenMore
             )
         )
         .sheet(item: $imagePreview, onDismiss: {
@@ -592,6 +629,72 @@ struct ChatBubble: View {
 
             assistantBubbleContainer(content, isError: false)
             .contentShape(Rectangle())
+        } else if let merged = messageState.mergedProcess {
+            let isErrorVersion = message.role == .error
+            let inlineWidgets = (message.toolCalls ?? []).compactMap(showWidgetPayload(for:))
+            let content = VStack(alignment: .leading, spacing: 8) {
+                if let leadingGroup = merged.leadingGroup {
+                    watchMergedProcessGroupView(leadingGroup)
+                }
+
+                if merged.leadingGroup != nil && (hasNonPlaceholderText || !inlineWidgets.isEmpty) {
+                    Divider().background(Color.gray)
+                }
+
+                ForEach(Array(inlineWidgets.enumerated()), id: \.offset) { _, payload in
+                    widgetInlineSummaryView(payload: payload)
+                }
+
+                if hasNonPlaceholderText {
+                    renderContent(message.content)
+                        .foregroundColor(
+                            isErrorVersion
+                                ? resolvedTextColor(default: usesNoBubbleStyle ? .red : .white)
+                                : resolvedTextColor(default: isOutgoing ? .white : .primary)
+                        )
+                        .modifier(
+                            ChatBubbleOpenMoreGestureModifier(
+                                isSelectionMode: false,
+                                onToggleSelection: {},
+                                onOpenMore: isSelectionMode ? nil : hostSegmentOpenMoreAction
+                            )
+                        )
+                }
+
+                if let trailingGroup = merged.trailingGroup {
+                    watchMergedProcessGroupView(trailingGroup)
+                }
+
+                if merged.allGroups.isEmpty && !hasNonPlaceholderText && inlineWidgets.isEmpty && shouldShowThinkingIndicator {
+                    Group {
+                        if shouldShimmerThinkingPlaceholder {
+                            ShimmeringText(
+                                text: currentThinkingText,
+                                font: .caption,
+                                baseColor: resolvedSecondaryTextColor(default: .secondary, customOpacity: 0.75),
+                                highlightColor: resolvedTextColor(default: .primary.opacity(0.85))
+                            )
+                            .monospacedDigit()
+                        } else {
+                            Text(currentThinkingText)
+                                .etFont(.caption)
+                                .monospacedDigit()
+                                .foregroundColor(resolvedSecondaryTextColor(default: .secondary, customOpacity: 0.75))
+                        }
+                    }
+                    .modifier(
+                        ChatBubbleOpenMoreGestureModifier(
+                            isSelectionMode: false,
+                            onToggleSelection: {},
+                            onOpenMore: isSelectionMode ? nil : hostSegmentOpenMoreAction
+                        )
+                    )
+                }
+            }
+            .padding(assistantContentInsets)
+
+            assistantBubbleContainer(content, isError: isErrorVersion)
+            .contentShape(Rectangle())
         } else {
             let hasReasoning = message.reasoningContent != nil && !message.reasoningContent!.isEmpty
             let isErrorVersion = message.role == .error
@@ -662,5 +765,74 @@ struct ChatBubble: View {
             assistantBubbleContainer(content, isError: isErrorVersion)
             .contentShape(Rectangle())
         }
+    }
+
+    @ViewBuilder
+    private func watchMergedProcessGroupView(_ group: ChatMergedProcessGroup) -> some View {
+        var reasoningMap = preparedReasoningByMessageID
+        if let localPayload = preparedReasoningMarkdownPayload {
+            reasoningMap[message.id] = localPayload
+        }
+        var titleMap = reasoningThinkingTitlesByMessageID
+        if let localTitle = reasoningThinkingTitle {
+            titleMap[message.id] = localTitle
+        }
+        return WatchMergedProcessDisclosureView(
+            group: group,
+            hostMessageID: message.id,
+            preparedReasoningByMessageID: reasoningMap,
+            reasoningThinkingTitlesByMessageID: titleMap,
+            isExpanded: Binding(
+                get: { mergedProcessExpandedState(group.id) },
+                set: { setMergedProcessExpanded($0, group.id) }
+            ),
+            isPreviewing: isMergedProcessAutoPreview(group.id),
+            customTextColor: customTextColorOverride,
+            customTextStyleColors: customTextStyleColors,
+            previewMaxHeight: reasoningPreviewMaxHeight,
+            enableMarkdown: enableMarkdown,
+            enableAdvancedRenderer: enableAdvancedRenderer,
+            enableMathRendering: enableMathRendering,
+            onCodeBlockHeaderTap: onCodeBlockHeaderTap,
+            streamingMarkdownState: messageState.streamingMarkdownState,
+            isHostActivelyStreaming: showsStreamingIndicators,
+            isSelectionMode: isSelectionMode,
+            resolveToolDisplayTitle: { call in
+                messageState.toolCallDisplayTitle(for: call.id, isEnabled: mcpManager.toolCallTitleEnabled)
+            },
+            resolveToolLabel: { call in
+                toolDisplayLabel(for: messageState.effectiveToolName(for: call))
+            },
+            resolveToolStatus: { call in
+                toolCallStatus(for: call)
+            },
+            hasPendingApprovalForCall: { call in
+                shouldShowPendingGuidance(for: call)
+            },
+            onSelectToolCall: { step, call in
+                showRawToolResultInDetailSheet = false
+                selectedToolCallDetailSheetItem = ToolCallDetailSheetItem(
+                    messageID: step.sourceMessage.id,
+                    toolCallID: call.id,
+                    fallbackToolCall: call
+                )
+            },
+            onOpenConversation: onOpenConversation,
+            onLongPressCollapsedGroup: {
+                if let onOpenTurnSelectionMore {
+                    let initial = group.sourceTurns.last?.message ?? messageState.message
+                    onOpenTurnSelectionMore(group.sourceTurns, initial, group.sourceTurns.count > 1)
+                } else {
+                    onOpenMore?()
+                }
+            },
+            onLongPressStep: { stepMessage in
+                if let onOpenTurnSelectionMore {
+                    onOpenTurnSelectionMore(group.sourceTurns, stepMessage, false)
+                } else {
+                    onOpenMore?()
+                }
+            }
+        )
     }
 }

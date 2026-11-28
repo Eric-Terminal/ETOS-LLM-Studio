@@ -18,6 +18,9 @@ extension ChatBubble {
     }
 
     var shouldShowAssistantBubble: Bool {
+        if !(messageState.mergedProcess?.allGroups.isEmpty ?? true) {
+            return true
+        }
         let hasReasoning = message.reasoningContent != nil && !(message.reasoningContent ?? "").isEmpty
         if message.role == .tool {
             return hasToolCalls || hasNonPlaceholderText

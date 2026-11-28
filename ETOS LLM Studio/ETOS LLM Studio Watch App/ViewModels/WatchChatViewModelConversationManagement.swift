@@ -25,6 +25,22 @@ extension ChatViewModel {
         chatService.deleteMessages(withIDs: messageIDs)
     }
 
+    func deleteTurnSteps(withIDs messageIDs: Set<UUID>) {
+        guard !messageIDs.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let sessionID = currentSession?.id {
+                for messageID in messageIDs {
+                    await chatService.cancelRequestIfGenerating(
+                        messageID: messageID,
+                        in: sessionID
+                    )
+                }
+            }
+            _ = chatService.deleteTurnStepMessages(withIDs: messageIDs, targetSessionID: currentSession?.id)
+        }
+    }
+
     func responseAttemptVersionInfo(for message: ChatMessage) -> ChatResponseAttemptVersionInfo? {
         responseAttemptVersionIndex[message.id]
     }

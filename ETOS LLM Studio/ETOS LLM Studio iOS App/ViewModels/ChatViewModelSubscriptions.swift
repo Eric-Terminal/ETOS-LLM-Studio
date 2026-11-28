@@ -22,6 +22,7 @@ extension ChatViewModel {
         enableAdvancedRenderer = appConfig.enableAdvancedRenderer
         enableExperimentalToolResultDisplay = appConfig.enableExperimentalToolResultDisplay
         enableAutoReasoningPreview = appConfig.enableAutoReasoningPreview
+        mergeReasoningAndToolCalls = appConfig.mergeReasoningAndToolCalls
         enableBackground = appConfig.enableBackground
         backgroundBlur = appConfig.backgroundBlur
         backgroundOpacity = appConfig.backgroundOpacity
@@ -370,7 +371,8 @@ extension ChatViewModel {
                     messages: update.messages, sessionID: update.sessionID, previous: previous,
                     renderConfiguration: .load(sessionID: update.sessionID), forceRendering: update.forceRendering,
                     previewCharacterLimit: ChatUserMessagePreview.configuredCharacterLimit,
-                    visualRules: MessageRegexRuleStore.currentRules()
+                    visualRules: MessageRegexRuleStore.currentRules(),
+                    mergeReasoningAndToolCalls: ChatMergedProcessSupport.isConfiguredEnabled
                 )
             }
             .compactMap { @Sendable snapshot in snapshot }
@@ -399,6 +401,16 @@ extension ChatViewModel {
                 self.syncConversationSummaryModelSelection()
                 self.syncReasoningSummaryModelSelection()
                 self.syncOCRModelSelection()
+            }
+            .store(in: &cancellables)
+
+        AppConfigStore.shared.$mergeReasoningAndToolCalls
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] value in
+                guard let self, self.mergeReasoningAndToolCalls != value else { return }
+                self.mergeReasoningAndToolCalls = value
             }
             .store(in: &cancellables)
 

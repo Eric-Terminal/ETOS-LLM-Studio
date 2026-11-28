@@ -114,6 +114,11 @@ final class ChatViewModel: ObservableObject {
     @Published var selectedReasoningSummaryModel: RunnableModel?
     @Published var selectedOCRModel: RunnableModel?
     @Published var reasoningExpandedState: [UUID: Bool] = [:]
+    @Published var mergedProcessExpandedState: [String: Bool] = [:]
+    var autoMergedProcessPreviewIDs: Set<String> = []
+    var userControlledMergedProcessPreviewIDs: Set<String> = []
+    @Published var absorbedMessageIDs: Set<UUID> = []
+    var hostMessageIDByAbsorbedID: [UUID: UUID] = [:]
     @Published var toolCallsExpandedState: [UUID: Bool] = [:]
     @Published var autoOpenedPendingToolCallIDs: Set<String> = []
     @Published var isSendingMessage: Bool = false
@@ -175,7 +180,16 @@ final class ChatViewModel: ObservableObject {
             if !enableAutoReasoningPreview {
                 autoReasoningPreviewMessageIDs.removeAll()
                 userControlledReasoningPreviewMessageIDs.removeAll()
+                autoMergedProcessPreviewIDs.removeAll()
+                userControlledMergedProcessPreviewIDs.removeAll()
             }
+        }
+    }
+    @Published var mergeReasoningAndToolCalls: Bool = AppConfigStore.shared.mergeReasoningAndToolCalls {
+        didSet {
+            guard AppConfigStore.shared.mergeReasoningAndToolCalls != mergeReasoningAndToolCalls else { return }
+            AppConfigStore.shared.mergeReasoningAndToolCalls = mergeReasoningAndToolCalls
+            messageRenderingRefreshSubject.send(())
         }
     }
     @Published var enableBackground: Bool = AppConfigStore.shared.enableBackground {

@@ -137,6 +137,13 @@ extension ContentView {
                     onOpenMore: {
                         messageActionsTarget = WatchMessageActionsNavigationTarget(id: message.id)
                     },
+                    onOpenTurnSelectionMore: { turnChoices, initialMessage, prefersAllTurns in
+                        messageActionsTarget = WatchMessageActionsNavigationTarget(
+                            id: initialMessage.id,
+                            turnChoices: turnChoices,
+                            prefersAllTurnsScopeInitially: prefersAllTurns
+                        )
+                    },
                     onOpenFullContent: { latestMessage in
                         fullMessageContentTarget = latestMessage
                     }
@@ -386,7 +393,7 @@ extension ContentView {
             if !selectedMessageIDs.isEmpty {
                 Button(NSLocalizedString("导出所选", comment: "Export selected messages")) {
                     selectedMessagesExportTarget = WatchSelectedMessagesExportNavigationTarget(
-                        messageIDs: selectedMessageIDs
+                        messageIDs: expandedWatchSelectionIDs(from: selectedMessageIDs)
                     )
                 }
 
@@ -550,6 +557,7 @@ extension ContentView {
     }
 
     func shouldConnectTimeline(_ message: ChatMessage?, with nextMessage: ChatMessage?) -> Bool {
+        guard !viewModel.mergeReasoningAndToolCalls else { return false }
         guard shouldMergeTurnMessages(message, with: nextMessage) else { return false }
         return hasTimelineLineContent(message) && hasTimelineLineContent(nextMessage)
     }
@@ -761,7 +769,9 @@ extension ContentView {
         guard let targetMessageID = ChatJumpTargetSupport.messageID(
             at: targetZeroBasedIndex,
             in: viewModel.allMessagesForSession,
-            hiddenToolCallResultIDs: viewModel.toolCallResultIDs
+            hiddenToolCallResultIDs: viewModel.toolCallResultIDs,
+            absorbedMessageIDs: viewModel.absorbedMessageIDs,
+            hostMessageIDByAbsorbedID: viewModel.hostMessageIDByAbsorbedID
         ) else {
             return false
         }

@@ -64,10 +64,73 @@ struct MacChatView: View {
                             .padding(.horizontal)
                         }
                         ForEach(workspace.messages) { row in
-                            MacMessageRow(row: row, viewportHeight: viewportHeight)
+                            MacMessageRow(
+                                row: row,
+                                viewportHeight: viewportHeight,
+                                onEditMessage: { target in
+                                    if let sessionID = workspace.currentSession?.id {
+                                        editingMessage = MacMessageEditTarget(message: target, sessionID: sessionID)
+                                    }
+                                },
+                                onDeleteSingleStep: { target in
+                                    prepareDeletion(target, kind: .singleTurnStep)
+                                },
+                                onDeleteTurnSteps: { turns in
+                                    if let last = turns.last?.message {
+                                        prepareDeletion(last, kind: .singleTurnStep, stepIDs: Set(turns.map(\.id)))
+                                    }
+                                }
+                            )
                                 .modifier(MacMessageEntryMotion(model: sendMotion, messageID: row.id, sessionID: workspace.currentSession?.id,
                                     viewport: viewportBounds, isActive: isVisible && workspace.canManageLocalModels))
                                 .contextMenu {
+                                    if row.turnChoices.count > 1 {
+                                        Menu(NSLocalizedString("操作轮次", comment: "")) {
+                                            ForEach(row.turnChoices) { choice in
+                                                Menu(choice.summaryTitle) {
+                                                    Button(NSLocalizedString("编辑", comment: "")) {
+                                                        if let sessionID = workspace.currentSession?.id {
+                                                            editingMessage = MacMessageEditTarget(message: choice.message, sessionID: sessionID)
+                                                        }
+                                                    }
+                                                    .disabled(!workspace.canModifyCurrentHistory)
+
+                                                    Button(NSLocalizedString("重新生成", comment: "")) {
+                                                        workspace.retryMessage(choice.message)
+                                                    }
+                                                    .disabled(!workspace.canModifyCurrentHistory || workspace.effectiveModelName == nil)
+
+                                                    Menu(NSLocalizedString("从此处创建分支", comment: "")) {
+                                                        Button(NSLocalizedString("仅复制消息历史", comment: "")) {
+                                                            workspace.branchSession(at: choice.message, copyPrompts: false)
+                                                        }
+                                                        Button(NSLocalizedString("复制消息历史和提示词", comment: "")) {
+                                                            workspace.branchSession(at: choice.message)
+                                                        }
+                                                    }
+                                                    .disabled(!workspace.canModifyCurrentHistory)
+
+                                                    Divider()
+
+                                                    Button(NSLocalizedString("删除此轮步骤", comment: ""), role: .destructive) {
+                                                        prepareDeletion(choice.message, kind: .singleTurnStep)
+                                                    }
+                                                    .disabled(!workspace.canModifyCurrentHistory)
+                                                }
+                                            }
+                                            Divider()
+                                            Button(
+                                                String(format: NSLocalizedString("删除这 %d 个轮次", comment: ""), row.turnChoices.count),
+                                                role: .destructive
+                                            ) {
+                                                if let last = row.turnChoices.last?.message {
+                                                    prepareDeletion(last, kind: .singleTurnStep, stepIDs: Set(row.turnChoices.map(\.id)))
+                                                }
+                                            }
+                                            .disabled(!workspace.canModifyCurrentHistory)
+                                        }
+                                        Divider()
+                                    }
                                     Button(NSLocalizedString("复制", comment: "")) {
                                         NSPasteboard.general.clearContents()
                                         NSPasteboard.general.setString(row.message.content, forType: .string)
@@ -246,10 +309,15 @@ struct MacChatView: View {
                 deletingMessage = nil
             }
         } message: {
-            switch deletingMessage?.kind {
-            case .allVersions: Text(NSLocalizedString("删除后将无法恢复这条消息的所有版本。", comment: ""))
-            case .currentVersion: Text(NSLocalizedString("删除后将无法恢复此版本的内容。", comment: ""))
-            default: EmptyView()
+            if let stepIDs = deletingMessage?.stepMessageIDs, stepIDs.count > 1 {
+                Text(String(format: NSLocalizedString("将删除选中的 %d 个轮次及其工具返回结果，操作无法恢复。", comment: ""), stepIDs.count))
+            } else {
+                switch deletingMessage?.kind {
+                case .allVersions: Text(NSLocalizedString("删除后将无法恢复这条消息的所有版本。", comment: ""))
+                case .currentVersion: Text(NSLocalizedString("删除后将无法恢复此版本的内容。", comment: ""))
+                case .singleTurnStep: Text(NSLocalizedString("将删除该轮次及其配对的工具返回结果，同一回复中的其他轮次不受影响。", comment: ""))
+                default: EmptyView()
+                }
             }
         }
         .guideSettingsPageContext(
@@ -288,9 +356,9 @@ struct MacChatView: View {
             format: AudioRecordingFormat(rawValue: configuration.audioRecordingFormat) ?? .aac, model: model)
     }
 
-    private func prepareDeletion(_ message: ChatMessage, kind: MessageHistoryDeletionKind) {
+    private func prepareDeletion(_ message: ChatMessage, kind: MessageHistoryDeletionKind, stepIDs: Set<UUID>? = nil) {
         guard let sessionID = workspace.currentSession?.id else { return }
-        deletingMessage = MacMessageDeletionTarget(message: message, sessionID: sessionID, kind: kind)
+        deletingMessage = MacMessageDeletionTarget(message: message, sessionID: sessionID, kind: kind, stepMessageIDs: stepIDs)
     }
 
     private func sendMessage() {
@@ -564,6 +632,9 @@ private struct MacMessageRow: View {
     @ObservedObject private var avatarModel = ChatAvatarModel.shared
     let row: MacMessagePresentation
     let viewportHeight: CGFloat
+    var onEditMessage: (ChatMessage) -> Void = { _ in }
+    var onDeleteSingleStep: (ChatMessage) -> Void = { _ in }
+    var onDeleteTurnSteps: ([ChatProcessSourceTurn]) -> Void = { _ in }
     @State private var showsFullContent = false
     @Environment(\.colorScheme) private var colorScheme
     private var outgoing: Bool { row.message.role == .user && row.message.authorKind == .user }
@@ -605,23 +676,41 @@ private struct MacMessageRow: View {
     private var bubble: some View {
         let hidesRoleTitle = avatarModel.showsHeader(role: row.message.role)
             || avatarModel.showsRoleplaySpeaker(row.message, sessionID: workspace.currentSession?.id)
+        let hasMergedProcess = row.leadingMergedProcess != nil || row.trailingMergedProcess != nil
+        let hasVisibleText = !row.message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading) {
             if !hidesRoleTitle || row.activity.isActive {
                 HStack {
                     if !hidesRoleTitle {
                         Text(row.roleTitle).font(.caption).foregroundStyle(.secondary)
                     }
-                    if row.activity.isActive { ProgressView().controlSize(.mini) }
+                    if row.activity.isActive && !hasMergedProcess { ProgressView().controlSize(.mini) }
                     Spacer()
                 }
             }
-            if row.activity.hasReasoning, let reasoning = row.reasoning {
+            if let leadingMerged = row.leadingMergedProcess {
+                MacMergedProcessView(
+                    presentation: leadingMerged,
+                    viewportHeight: viewportHeight,
+                    canModifyHistory: workspace.canModifyCurrentHistory,
+                    canRetryAnyMessage: workspace.effectiveModelName != nil,
+                    onEditTurn: onEditMessage,
+                    onRetryTurn: { workspace.retryMessage($0) },
+                    onBranchTurn: { workspace.branchSession(at: $0, copyPrompts: $1) },
+                    onDeleteSingleTurn: onDeleteSingleStep,
+                    onDeleteAllTurns: onDeleteTurnSteps
+                )
+            } else if !row.suppressesInlineProcess, row.activity.hasReasoning, let reasoning = row.reasoning {
                 MacMessageReasoningView(activity: row.activity, reasoning: reasoning, viewportHeight: viewportHeight)
             }
-            MacMessageWaitingView(activity: row.activity)
+            if !hasMergedProcess {
+                MacMessageWaitingView(activity: row.activity)
+            } else if let retry = row.activity.retryText {
+                Text(retry).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
             if configuration.enableExperimentalToolResultDisplay, let widget = row.widget {
                 MacToolWidgetView(widget: widget, messageID: row.id)
-            } else {
+            } else if hasVisibleText || !row.roleplayDocuments.isEmpty || !row.suppressesInlineProcess {
                 Group {
                     if row.message.role == .tool {
                         ETPagedTextContent(attributedText: (colorScheme == .dark
@@ -633,7 +722,9 @@ private struct MacMessageRow: View {
                         }
                     } else if let preview = row.userPreview, !showsFullContent {
                         MacMessageTextView(text: preview, fallback: textColor)
-                    } else { MacMessageTextView(text: row.content, fallback: textColor) }
+                    } else if hasVisibleText || !row.suppressesInlineProcess {
+                        MacMessageTextView(text: row.content, fallback: textColor)
+                    }
                 }
                 .foregroundStyle(textColor)
                 if row.userPreview != nil {
@@ -644,10 +735,24 @@ private struct MacMessageRow: View {
                     MacRoleplayHTMLView(document: document, runtime: workspace.roleplayRuntime)
                 }
             }
-            ForEach(row.presentedToolCalls) { tool in
-                DisclosureGroup(tool.title) {
-                    ETPagedTextContent(text: tool.arguments) { page in
-                        Text(page).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+            if let trailingMerged = row.trailingMergedProcess {
+                MacMergedProcessView(
+                    presentation: trailingMerged,
+                    viewportHeight: viewportHeight,
+                    canModifyHistory: workspace.canModifyCurrentHistory,
+                    canRetryAnyMessage: workspace.effectiveModelName != nil,
+                    onEditTurn: onEditMessage,
+                    onRetryTurn: { workspace.retryMessage($0) },
+                    onBranchTurn: { workspace.branchSession(at: $0, copyPrompts: $1) },
+                    onDeleteSingleTurn: onDeleteSingleStep,
+                    onDeleteAllTurns: onDeleteTurnSteps
+                )
+            } else if !row.suppressesInlineProcess {
+                ForEach(row.presentedToolCalls) { tool in
+                    DisclosureGroup(tool.title) {
+                        ETPagedTextContent(text: tool.arguments) { page in
+                            Text(page).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        }
                     }
                 }
             }

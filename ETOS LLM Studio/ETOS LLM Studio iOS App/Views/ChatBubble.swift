@@ -24,9 +24,14 @@ struct ChatBubble: View {
     let reasoningPreviewMaxHeight: CGFloat
     let preparedMarkdownPayload: ETPreparedMarkdownRenderPayload?
     let preparedReasoningMarkdownPayload: ETPreparedMarkdownRenderPayload?
+    let preparedReasoningByMessageID: [UUID: ETPreparedMarkdownRenderPayload]
     let reasoningThinkingTitle: String?
+    let reasoningThinkingTitlesByMessageID: [UUID: String]
     @Binding var isReasoningExpanded: Bool
     let isReasoningAutoPreview: Bool
+    let mergedProcessExpandedState: (String) -> Bool
+    let setMergedProcessExpanded: (String, Bool) -> Void
+    let isMergedProcessAutoPreview: (String) -> Bool
     @Binding var isToolCallsExpanded: Bool
     let enableMarkdown: Bool
     let enableBackground: Bool
@@ -53,6 +58,7 @@ struct ChatBubble: View {
     let isSelected: Bool
     let onToggleSelection: () -> Void
     let onOpenMore: ((ChatMessage) -> Void)?
+    let onOpenTurnSelectionMore: (([ChatProcessSourceTurn], ChatMessage, Bool) -> Void)?
     let onOpenFullContent: ((ChatMessage) -> Void)?
     let onDownloadImageAttachment: ((String) -> Void)?
     let onDeleteImageAttachment: ((String) -> Void)?
@@ -87,9 +93,14 @@ struct ChatBubble: View {
         reasoningPreviewMaxHeight: CGFloat = 177,
         preparedMarkdownPayload: ETPreparedMarkdownRenderPayload? = nil,
         preparedReasoningMarkdownPayload: ETPreparedMarkdownRenderPayload? = nil,
+        preparedReasoningByMessageID: [UUID: ETPreparedMarkdownRenderPayload] = [:],
         reasoningThinkingTitle: String? = nil,
+        reasoningThinkingTitlesByMessageID: [UUID: String] = [:],
         isReasoningExpanded: Binding<Bool>,
         isReasoningAutoPreview: Bool = false,
+        mergedProcessExpandedState: @escaping (String) -> Bool = { _ in false },
+        setMergedProcessExpanded: @escaping (String, Bool) -> Void = { _, _ in },
+        isMergedProcessAutoPreview: @escaping (String) -> Bool = { _ in false },
         isToolCallsExpanded: Binding<Bool>,
         enableMarkdown: Bool,
         enableBackground: Bool,
@@ -116,6 +127,7 @@ struct ChatBubble: View {
         isSelected: Bool = false,
         onToggleSelection: @escaping () -> Void = {},
         onOpenMore: ((ChatMessage) -> Void)? = nil,
+        onOpenTurnSelectionMore: (([ChatProcessSourceTurn], ChatMessage, Bool) -> Void)? = nil,
         onOpenFullContent: ((ChatMessage) -> Void)? = nil,
         onDownloadImageAttachment: ((String) -> Void)? = nil,
         onDeleteImageAttachment: ((String) -> Void)? = nil,
@@ -135,9 +147,14 @@ struct ChatBubble: View {
         self.reasoningPreviewMaxHeight = reasoningPreviewMaxHeight
         self.preparedMarkdownPayload = preparedMarkdownPayload
         self.preparedReasoningMarkdownPayload = preparedReasoningMarkdownPayload
+        self.preparedReasoningByMessageID = preparedReasoningByMessageID
         self.reasoningThinkingTitle = reasoningThinkingTitle
+        self.reasoningThinkingTitlesByMessageID = reasoningThinkingTitlesByMessageID
         self._isReasoningExpanded = isReasoningExpanded
         self.isReasoningAutoPreview = isReasoningAutoPreview
+        self.mergedProcessExpandedState = mergedProcessExpandedState
+        self.setMergedProcessExpanded = setMergedProcessExpanded
+        self.isMergedProcessAutoPreview = isMergedProcessAutoPreview
         self._isToolCallsExpanded = isToolCallsExpanded
         self.enableMarkdown = enableMarkdown
         self.enableBackground = enableBackground
@@ -164,6 +181,7 @@ struct ChatBubble: View {
         self.isSelected = isSelected
         self.onToggleSelection = onToggleSelection
         self.onOpenMore = onOpenMore
+        self.onOpenTurnSelectionMore = onOpenTurnSelectionMore
         self.onOpenFullContent = onOpenFullContent
         self.onDownloadImageAttachment = onDownloadImageAttachment
         self.onDeleteImageAttachment = onDeleteImageAttachment
@@ -182,10 +200,25 @@ struct ChatBubble: View {
     }
 
     var openMoreAction: (() -> Void)? {
+        if let merged = messageState.mergedProcess,
+           !merged.absorbedMessages.isEmpty,
+           let onOpenTurnSelectionMore {
+            return {
+                onOpenTurnSelectionMore(
+                    merged.turnChoices(including: messageState.message),
+                    messageState.message,
+                    false
+                )
+            }
+        }
         guard let onOpenMore else { return nil }
         return {
             onOpenMore(messageState.message)
         }
+    }
+
+    var usesSegmentedMergedProcessGestures: Bool {
+        !(messageState.mergedProcess?.allGroups.isEmpty ?? true)
     }
 
     /// 流式视图内部持有已经准备好的 Markdown Block。静态内容就绪前必须保留同一个
@@ -275,7 +308,7 @@ struct ChatBubble: View {
                                 ChatBubbleOpenMoreGestureModifier(
                                     isSelectionMode: false,
                                     onToggleSelection: {},
-                                    onOpenMore: isSelectionMode ? nil : openMoreAction
+                                    onOpenMore: (isSelectionMode || usesSegmentedMergedProcessGestures) ? nil : openMoreAction
                                 )
                             )
                             .modifier(ChatSendFlightContentModifier(

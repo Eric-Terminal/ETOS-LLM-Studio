@@ -432,7 +432,9 @@ extension ChatBubble {
     var shouldRenderReasoningToolTimeline: Bool {
         !isOutgoing
             && message.role != .error
-            && (hasToolCalls || !(message.reasoningContent ?? "").isEmpty)
+            && (hasToolCalls
+                || !(message.reasoningContent ?? "").isEmpty
+                || !(messageState.mergedProcess?.allGroups.isEmpty ?? true))
     }
 
     var usesNoBubbleStyle: Bool {
@@ -532,13 +534,15 @@ extension ChatBubble {
     }
 
     var activeToolPermissionRequest: ToolPermissionRequest? {
-        guard let toolCalls = message.toolCalls else { return nil }
-        return toolCalls.compactMap(activeToolPermissionRequest(for:)).first
+        let calls = (message.toolCalls ?? []) + (messageState.mergedProcess?.allMergedToolCalls ?? [])
+        guard !calls.isEmpty else { return nil }
+        return calls.compactMap(activeToolPermissionRequest(for:)).first
     }
 
     var pendingToolCallForAutoPresentation: InternalToolCall? {
-        guard let toolCalls = message.toolCalls, !toolCalls.isEmpty else { return nil }
-        return toolCalls.first { call in
+        let calls = (message.toolCalls ?? []) + (messageState.mergedProcess?.allMergedToolCalls ?? [])
+        guard !calls.isEmpty else { return nil }
+        return calls.first { call in
             activeToolPermissionRequest(for: call) != nil
                 && !hasAutoOpenedPendingToolCall(pendingToolCallPresentationID(call.id))
         }

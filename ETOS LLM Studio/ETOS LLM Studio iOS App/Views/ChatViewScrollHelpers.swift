@@ -226,7 +226,9 @@ extension ChatView {
         guard let targetMessageID = ChatJumpTargetSupport.messageID(
             at: targetZeroBasedIndex,
             in: viewModel.allMessagesForSession,
-            hiddenToolCallResultIDs: viewModel.toolCallResultIDs
+            hiddenToolCallResultIDs: viewModel.toolCallResultIDs,
+            absorbedMessageIDs: viewModel.absorbedMessageIDs,
+            hostMessageIDByAbsorbedID: viewModel.hostMessageIDByAbsorbedID
         ) else {
             return false
         }
@@ -248,7 +250,9 @@ extension ChatView {
               ChatJumpTargetSupport.messageID(
                 at: targetZeroBasedIndex,
                 in: viewModel.allMessagesForSession,
-                hiddenToolCallResultIDs: viewModel.toolCallResultIDs
+                hiddenToolCallResultIDs: viewModel.toolCallResultIDs,
+                absorbedMessageIDs: viewModel.absorbedMessageIDs,
+                hostMessageIDByAbsorbedID: viewModel.hostMessageIDByAbsorbedID
               ) != nil else {
             return false
         }
@@ -331,6 +335,7 @@ extension ChatView {
     }
 
     func shouldConnectTimeline(_ message: ChatMessage?, with nextMessage: ChatMessage?) -> Bool {
+        guard !viewModel.mergeReasoningAndToolCalls else { return false }
         guard shouldMergeTurnMessages(message, with: nextMessage) else { return false }
         return hasTimelineLineContent(message) && hasTimelineLineContent(nextMessage)
     }
