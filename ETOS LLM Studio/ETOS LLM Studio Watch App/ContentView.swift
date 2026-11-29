@@ -338,6 +338,7 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .active:
+                WatchLocalLinuxBackgroundCoordinator.shared.sceneDidBecomeActive()
                 TTSManager.shared.setApplicationIsInBackground(false)
                 appLockManager.handleSceneDidBecomeActive()
                 if didEnterBackgroundSinceLastActivation {
@@ -353,9 +354,8 @@ struct ContentView: View {
                 ChatService.recordAppDidEnterBackground()
                 didEnterBackgroundSinceLastActivation = true
                 Task {
-                    // watchOS 不提供 iOS 的通用后台收尾窗口；进入后台后立即把
-                    // 活跃 guest 任务标记为系统挂起，避免下次启动误认为仍在运行。
-                    await LocalLinuxJobScheduler.shared.interruptForSystemSuspension()
+                    // 仅在无位置/音频/扩展会话保活时立即归因中断，保留长程后台自动审批与命令连续执行。
+                    await WatchLocalLinuxBackgroundCoordinator.shared.sceneDidEnterBackground()
                     await AppConfigStore.shared.flushPendingWrites()
                 }
             default:

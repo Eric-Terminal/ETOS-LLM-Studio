@@ -217,13 +217,17 @@ extension ChatViewModel {
 
     func startExtendedSession() {
         if let extendedSession, extendedSession.state != .invalid { return }
-        extendedSession = WKExtendedRuntimeSession()
-        extendedSession?.start()
+        let session = WKExtendedRuntimeSession()
+        WatchLocalLinuxBackgroundCoordinator.shared.attachExtendedRuntimeSession(session)
+        extendedSession = session
+        session.start()
     }
 
     func stopExtendedSession() {
-        extendedSession?.invalidate()
+        let session = extendedSession
         extendedSession = nil
+        WatchLocalLinuxBackgroundCoordinator.shared.detachExtendedRuntimeSession(session)
+        session?.invalidate()
     }
 
 #if canImport(UserNotifications)

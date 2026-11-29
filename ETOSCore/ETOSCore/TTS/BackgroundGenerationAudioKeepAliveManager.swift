@@ -79,6 +79,19 @@ public final class BackgroundGenerationAudioKeepAliveManager: ObservableObject {
     @Published public private(set) var isPreviewing = false
     @Published public private(set) var hasPlaybackError = false
 
+    /// 当前是否处于有效的后台音频保活状态（含等待音准备/播放期，以及让位给 TTS 朗读的播放期）。
+    public var hasActiveKeepAlive: Bool {
+        guard appConfig.backgroundGenerationAudioKeepAliveEnabled,
+              isGenerationActive,
+              !hasPlaybackError else {
+            return false
+        }
+        return isPlaying
+            || isPreparing
+            || startingPlayback != nil
+            || ttsManager.playbackState.status == .playing
+    }
+
     private let appConfig: AppConfigStore
     private let ttsManager: TTSManager
     private var cancellables: Set<AnyCancellable> = []
