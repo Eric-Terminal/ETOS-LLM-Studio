@@ -4,7 +4,7 @@ import os.log
 
 extension Persistence {
     enum DatabaseRecoveryError: LocalizedError {
-        case integrityCheckFailed, orphanedSidecar, invalidArchive, noBackup, unsupportedSchema, unavailable
+        case integrityCheckFailed, orphanedSidecar, invalidArchive, invalidSelection, noBackup, unsupportedSchema, unavailable
         case sqlite(Int32), fileOperation(String)
 
         var errorDescription: String? {
@@ -12,6 +12,9 @@ extension Persistence {
             case .integrityCheckFailed: NSLocalizedString("数据库未通过完整性检查。", comment: "")
             case .orphanedSidecar: NSLocalizedString("数据库主文件缺失，已保留事务日志。", comment: "")
             case .invalidArchive: NSLocalizedString("隔离数据库文件无效或已被移动。", comment: "")
+            case .invalidSelection:
+                NSLocalizedString("请选择要恢复的隔离副本，每个数据库最多选择一个。",
+                                  value: "Select a copy to restore. Choose at most one copy per database.", comment: "")
             case .noBackup: NSLocalizedString("没有可用的启动备份。", comment: "")
             case .unsupportedSchema: NSLocalizedString("数据库结构与所选分库不匹配。", comment: "")
             case .unavailable: NSLocalizedString("数据库暂时不可用，请重试打开。", comment: "")

@@ -303,6 +303,305 @@ extension PersistenceTests {
         #expect(try Data(contentsOf: main) == contents)
     }
 
+    @Test("没有待提示的隔离条目时，检测不重新打开业务连接")
+    func autoRecoverySkipsDatabaseAccessWithoutCandidates() throws {
+        try withAutoRecoveryTestStores {
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            try Persistence.closeActiveStoresForSnapshotRestore()
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+            #expect(Persistence.grdbStoreLock.withLock { Persistence.cachedGRDBStore == nil })
+            #expect(Persistence.auxiliaryStoreLock.withLock { Persistence.cachedAuxiliaryStores.isEmpty })
+        }
+    }
+
+    @Test("空聊天库与只有默认设置的配置库合并提示，整组恢复包含事务日志并保留其他忽略项")
+    func autoRecoveryCombinesWALCopiesAndRetainsDismissals() throws {
+        try withAutoRecoveryTestStores {
+            let session = ChatSession(id: UUID(), name: "旧对话", isTemporary: false)
+            let provider = Provider(name: "旧提供商", baseURL: "https://example.com", apiKeys: [],
+                                    apiFormat: "openai-compatible", models: [Model(modelName: "旧模型")])
+            let chat = try #require(Persistence.activeGRDBStore())
+            let config = try #require(Persistence.activeAuxiliaryStore(kind: .config))
+            for pool in [chat.dbPool, config.dbPool] {
+                try pool.barrierWriteWithoutTransaction { db in
+                    try db.execute(sql: "PRAGMA wal_autocheckpoint=0")
+                    _ = try db.checkpoint(.truncate)
+                }
+            }
+            Persistence.saveChatSessions([session])
+            Persistence.saveMessages([ChatMessage(role: .user, content: "事务日志中的消息")], for: session.id)
+            try #require(ConfigLoader.saveProvidersToSQLite([provider]))
+            let chatCopy = try archiveForAutoRecovery(.chat)
+            let configCopy = try archiveForAutoRecovery(.config)
+            let copies = [chatCopy, configCopy]
+            let ids = copies.map(\.id)
+            var evidence: [URL: Data] = [:]
+            for entry in copies {
+                for suffix in ["", "-wal", "-shm"] {
+                    let member = URL(fileURLWithPath: entry.url.path + suffix)
+                    evidence[member] = try Data(contentsOf: member)
+                }
+                try Persistence.withQuarantineWorkingDirectory { directory in
+                    let main = directory.appendingPathComponent("without-wal.sqlite")
+                    try FileManager.default.copyItem(at: entry.url, to: main)
+                    let table = entry.kind == .chat ? "sessions" : "providers"
+                    let count = try Persistence.withRawDatabase(at: main, readOnly: true) {
+                        try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM \(table)")
+                    }
+                    #expect(count == 0)
+                }
+            }
+
+            // 新库实际有设置行和临时会话，但没有要恢复的业务记录。
+            try chat.dbPool.write { db in
+                try db.execute(sql: "DELETE FROM messages; DELETE FROM sessions")
+                let parent = UUID().uuidString
+                try db.execute(sql: """
+                    INSERT INTO sessions(id, name, lorebook_ids_json, is_temporary, sort_index, updated_at)
+                    VALUES (?, '临时', X'5B5D', 1, 0, 0)
+                    """, arguments: [parent])
+                try db.execute(sql: """
+                    INSERT INTO sessions(id, name, lorebook_ids_json, container_session_id, sort_index, updated_at)
+                    VALUES (?, '内嵌', X'5B5D', ?, 1, 0)
+                    """, arguments: [UUID().uuidString, parent])
+            }
+            try #require(ConfigLoader.saveProvidersToSQLite([]))
+            try #require(Persistence.writeAppConfig(key: AppConfigKey.restoreLastSessionWithinMinutes.rawValue,
+                                                    integer: LaunchSessionPolicy.defaultRestoreWindowMinutes))
+            let other = try archiveForAutoRecovery(.config, time: "2026-01-01T00-00-00Z")
+            Persistence.dismissQuarantinedDatabaseAutoRecovery(ids: [other.id])
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            let suggestion = try #require(Persistence.suggestedQuarantinedDatabaseRecovery())
+            #expect(suggestion.items.map(\.id) == ids)
+            #expect(suggestion.items.map(\.health) == [
+                .readable(sessionCount: 1, messageCount: 1, providerCount: 0, modelCount: 0, memoryCount: 0),
+                .readable(sessionCount: 0, messageCount: 0, providerCount: 1, modelCount: 1, memoryCount: 0)
+            ])
+            for item in suggestion.items {
+                #expect(item.hasWriteAheadLog)
+                #expect(suggestion.message.contains(item.kind.localizedDisplayName))
+                #expect(suggestion.message.contains(item.localizedSummary))
+            }
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery()?.id == suggestion.id)
+            for (url, bytes) in evidence { #expect(try Data(contentsOf: url) == bytes) }
+
+            // 即使稍后从存储管理手动恢复曾忽略的组合，也只移除本次恢复的 ID。
+            Persistence.dismissQuarantinedDatabaseAutoRecovery(ids: ids)
+            let message = try Persistence.restoreQuarantinedDatabases(ids: ids)
+            for item in suggestion.items { #expect(message.contains(item.kind.localizedDisplayName)) }
+            #expect(Persistence.loadChatSessions().map(\.id) == [session.id])
+            #expect(Persistence.loadMessages(for: session.id).map(\.content) == ["事务日志中的消息"])
+            #expect(ConfigLoader.loadProviders().map(\.id) == [provider.id])
+            for url in evidence.keys { #expect(!FileManager.default.fileExists(atPath: url.path)) }
+            let stored = try #require(Persistence.readAppConfigText(key: Persistence.dismissedQuarantineIDsKey))
+            let ignored = try JSONDecoder().decode(Set<String>.self, from: Data(stored.utf8))
+            #expect(ignored.contains(other.id))
+            #expect(ignored.isDisjoint(with: ids))
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+        }
+    }
+
+    @Test("跳过空、损坏和迁移失败副本，忽略选择可跨启动且只针对原时间戳")
+    func autoRecoverySelectsNewestMigratableUndismissedCopy() throws {
+        try withAutoRecoveryTestStores {
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            let empty = try archiveForAutoRecovery(.chat, time: "2026-04-01T00-00-00Z")
+            let broken = try archiveForAutoRecovery(.chat, time: "2026-03-01T00-00-00Z")
+            try Persistence.removeSQLiteDatabaseAndSidecarsIfPresent(at: broken.url)
+            try Data("损坏".utf8).write(to: broken.url)
+            let incompatible = try archiveForAutoRecovery(.chat, time: "2026-02-01T00-00-00Z")
+            try Persistence.withRawDatabase(at: incompatible.url, readOnly: false) { db in
+                try db.execute(sql: "ALTER TABLE sessions RENAME COLUMN name TO preserved_name")
+                try db.execute(sql: """
+                    INSERT INTO sessions(id, preserved_name, lorebook_ids_json, is_temporary, sort_index, updated_at)
+                    VALUES (?, '旧记录', X'5B5D', 0, 0, 0)
+                    """, arguments: [UUID().uuidString])
+            }
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+            let session = ChatSession(id: UUID(), name: "有效会话", isTemporary: false)
+            Persistence.saveChatSessions([session])
+            let valid = try archiveForAutoRecovery(.chat, time: "2026-01-01T00-00-00Z")
+            let newer = try archiveForAutoRecovery(.chat, time: "2026-01-02T00-00-00Z")
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+            let chat = try #require(Persistence.activeGRDBStore())
+            try chat.dbPool.write { try $0.execute(sql: "DELETE FROM sessions") }
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery()?.items.map(\.id) == [newer.id])
+            try Persistence.deleteQuarantinedDatabase(id: newer.id)
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery()?.items.map(\.id) == [valid.id])
+            Persistence.dismissQuarantinedDatabaseAutoRecovery(ids: [valid.id, empty.id])
+            try Persistence.deleteQuarantinedDatabase(id: empty.id)
+            Persistence.resetGRDBStoreForTests()
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+            let stored = try #require(Persistence.readAppConfigText(key: Persistence.dismissedQuarantineIDsKey))
+            let ignored = try JSONDecoder().decode(Set<String>.self, from: Data(stored.utf8))
+            #expect(!ignored.contains(empty.id))
+            #expect(ignored.contains(valid.id))
+            let newName = "chat-store-2026-05-01T00-00-00Z-\(UUID().uuidString).sqlite"
+            let newURL = valid.url.deletingLastPathComponent().appendingPathComponent(newName)
+            try Persistence.copySQLiteFileAndSidecarsIfExists(at: valid.url, to: newURL)
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery()?.items.map(\.id) == ["chat/" + newName])
+        }
+    }
+
+    @Test("提供商关系记录和旧版 JSON 都阻止覆盖，旧副本中的提供商与模型可以恢复")
+    func autoRecoveryRecognizesRelationalAndLegacyProviders() throws {
+        try withAutoRecoveryTestStores {
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            let provider = Provider(name: "旧配置", baseURL: "https://example.com", apiKeys: [],
+                                    apiFormat: "openai-compatible", models: [Model(modelName: "模型")])
+            let config = try #require(Persistence.activeAuxiliaryStore(kind: .config))
+            try #require(config.saveAuxiliaryBlob([Provider](), forKey: "providers"))
+            try #require(config.saveAuxiliaryBlob([provider], forKey: "providers_v1"))
+            let copy = try archiveForAutoRecovery(.config)
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+            try #require(ConfigLoader.saveProvidersToSQLite([provider]))
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+            try #require(ConfigLoader.saveProvidersToSQLite([]))
+            let item = try #require(Persistence.suggestedQuarantinedDatabaseRecovery()?.items.first)
+            #expect(item.id == copy.id)
+            #expect(item.health == .readable(sessionCount: 0, messageCount: 0, providerCount: 1, modelCount: 1, memoryCount: 0))
+            _ = try Persistence.restoreQuarantinedDatabases(ids: [item.id])
+            #expect(ConfigLoader.loadProviders().first?.models.first?.id == provider.models.first?.id)
+        }
+    }
+
+    @Test("只有临时会话时，活动库和隔离库都按实际消息判断")
+    func autoRecoveryRecognizesMessagesWithoutPermanentSessions() throws {
+        try withAutoRecoveryTestStores {
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            let session = ChatSession(id: UUID(), name: "带消息的临时会话", isTemporary: false)
+            Persistence.saveChatSessions([session])
+            Persistence.saveMessages([ChatMessage(role: .user, content: "仍需保留的消息")], for: session.id)
+            let chat = try #require(Persistence.activeGRDBStore())
+            try chat.dbPool.write { try $0.execute(sql: "UPDATE sessions SET is_temporary = 1") }
+            let copy = try archiveForAutoRecovery(.chat)
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+            try chat.dbPool.write { try $0.execute(sql: "DELETE FROM messages") }
+            let item = try #require(Persistence.suggestedQuarantinedDatabaseRecovery()?.items.first)
+            #expect(item.id == copy.id)
+            #expect(item.health == .readable(sessionCount: 0, messageCount: 1, providerCount: 0, modelCount: 0, memoryCount: 0))
+        }
+    }
+
+    @Test("记忆库按记忆条数判断，其他分库启动受阻时隐藏整组建议")
+    func autoRecoveryRequiresEmptyMemoryAndReadyStartup() throws {
+        try withAutoRecoveryTestStores {
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            let memory = try #require(Persistence.activeAuxiliaryStore(kind: .memory))
+            try memory.write { db in
+                try db.execute(sql: """
+                    INSERT INTO memory_items(id, content, embedding_data, created_at, is_archived)
+                    VALUES (?, '历史记忆', X'00000000', 0, 0)
+                    """, arguments: [UUID().uuidString])
+            }
+            let copy = try archiveForAutoRecovery(.memory)
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+            try memory.write { try $0.execute(sql: "DELETE FROM memory_items") }
+            let item = try #require(Persistence.suggestedQuarantinedDatabaseRecovery()?.items.first)
+            #expect(item.id == copy.id)
+            #expect(item.health == .readable(sessionCount: 0, messageCount: 0, providerCount: 0, modelCount: 0, memoryCount: 1))
+            Persistence.recordDatabaseFailure(POSIXError(.EACCES), kind: .chat)
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery() == nil)
+            #expect(Persistence.retryPendingLaunchDatabaseCheck())
+            #expect(Persistence.suggestedQuarantinedDatabaseRecovery()?.items == [item])
+        }
+    }
+
+    @Test("批量恢复拒绝空选择、重复分库及无效副本，第二库准备失败后保留整组")
+    func autoRecoveryRejectsInvalidSelectionsAtomically() throws {
+        try withAutoRecoveryTestStores {
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            let session = ChatSession(id: UUID(), name: "隔离会话", isTemporary: false)
+            Persistence.saveChatSessions([session])
+            let first = try archiveForAutoRecovery(.chat)
+            let second = try archiveForAutoRecovery(.chat)
+            let damaged = try archiveForAutoRecovery(.config)
+            try Persistence.removeSQLiteDatabaseAndSidecarsIfPresent(at: damaged.url)
+            try Data("损坏配置".utf8).write(to: damaged.url)
+            let current = ChatSession(id: UUID(), name: "活动会话", isTemporary: false)
+            Persistence.saveChatSessions([current])
+            for ids in [[], [first.id, second.id], [first.id, first.id], ["chat/../invalid.sqlite"], [first.id, damaged.id]] {
+                #expect(throws: Persistence.DatabaseRecoveryError.self) { try Persistence.restoreQuarantinedDatabases(ids: ids) }
+                #expect(Persistence.loadChatSessions().map(\.id) == [current.id])
+                for entry in [first, second, damaged] { #expect(FileManager.default.fileExists(atPath: entry.url.path)) }
+            }
+        }
+    }
+
+    @Test("两库已安装后若第二组源文件无法清理，回滚活动库并归还第一组隔离文件")
+    func autoRecoveryRollsBackInstalledGroupOnCleanupFailure() throws {
+        try withAutoRecoveryTestStores {
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            let old = ChatSession(id: UUID(), name: "隔离会话", isTemporary: false)
+            let current = ChatSession(id: UUID(), name: "活动会话", isTemporary: false)
+            let key = AppConfigKey.restoreLastSessionWithinMinutes.rawValue
+            Persistence.saveChatSessions([old])
+            try #require(Persistence.writeAppConfig(key: key, integer: 15))
+            let chat = try archiveForAutoRecovery(.chat)
+            let config = try archiveForAutoRecovery(.config)
+            let initialIDs = Set(Persistence.quarantineEntries().map(\.id))
+            Persistence.saveChatSessions([current])
+            try #require(Persistence.writeAppConfig(key: key, integer: 30))
+
+            try Persistence.databaseReplacementLock.withLock {
+                try Persistence.withQuarantineWorkingDirectory { directory in
+                    var reachedCleanup = false
+                    #expect(throws: Error.self) {
+                        try Persistence.installRecoveryDatabases(alwaysArchive: false, directory: directory, finalize: {
+                            #expect(Persistence.loadChatSessions().map(\.id) == [old.id])
+                            #expect(Persistence.readAppConfigInteger(key: key) == 15)
+                            // 模拟准备完成后第二份源主文件被移走，第一组已进入暂存目录。
+                            let missing = Persistence.QuarantineEntry(kind: .config, url: config.url.appendingPathExtension("missing"),
+                                                                      modified: config.modified, bytes: config.bytes, hasWAL: false)
+                            reachedCleanup = true
+                            _ = try Persistence.stageQuarantineFilesForRemoval([chat, missing])
+                        }) {
+                            try [chat, config].map { entry in
+                                (entry.kind, try Persistence.prepareRecoveryDatabase(kind: entry.kind, source: entry.url, directory: directory))
+                            }
+                        }
+                    }
+                    #expect(reachedCleanup)
+                }
+            }
+            #expect(Persistence.loadChatSessions().map(\.id) == [current.id])
+            #expect(Persistence.readAppConfigInteger(key: key) == 30)
+            #expect(Set(Persistence.quarantineEntries().map(\.id)) == initialIDs)
+            #expect(try Persistence.quarantineEntry(id: chat.id).bytes == chat.bytes)
+        }
+    }
+
+    private func withAutoRecoveryTestStores(_ body: () throws -> Void) throws {
+        cleanup(sessions: [])
+        let existing = Set(Persistence.quarantineEntries().map(\.id))
+        defer {
+            for entry in Persistence.quarantineEntries() where !existing.contains(entry.id) {
+                try? Persistence.deleteQuarantinedDatabase(id: entry.id)
+            }
+            cleanup(sessions: [])
+        }
+        if !existing.isEmpty { Persistence.dismissQuarantinedDatabaseAutoRecovery(ids: Array(existing)) }
+        try body()
+    }
+
+    private func archiveForAutoRecovery(_ kind: QuarantinedDatabaseKind, time: String = "2026-06-01T00-00-00Z") throws
+        -> Persistence.QuarantineEntry {
+        let pool: DatabasePool
+        switch kind {
+        case .chat: pool = try #require(Persistence.activeGRDBStore()).dbPool
+        case .config: pool = try #require(Persistence.activeAuxiliaryStore(kind: .config)).dbPool
+        case .memory: pool = try #require(Persistence.activeAuxiliaryStore(kind: .memory)).dbPool
+        }
+        let name = "\(kind.rawValue)-store-\(time)-\(UUID().uuidString).sqlite"
+        let copy = try Persistence.quarantineDirectory(for: kind).appendingPathComponent(name)
+        try pool.barrierWriteWithoutTransaction { _ in
+            try Persistence.copySQLiteFileAndSidecarsIfExists(at: Persistence.databaseURL(for: kind), to: copy)
+        }
+        return try Persistence.quarantineEntry(id: kind.rawValue + "/" + name)
+    }
+
     @Test("配置库锁定时保留通知和排序，重试就绪前恢复提供商与选中模型", .timeLimit(.minutes(2)),
           arguments: [true, false])
     @MainActor

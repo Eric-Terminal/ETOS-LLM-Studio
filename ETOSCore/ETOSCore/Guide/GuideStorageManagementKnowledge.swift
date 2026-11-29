@@ -23,6 +23,7 @@ public enum GuideStorageManagementKnowledge {
             • 清理孤立数据：安全清理没有消息的空会话记录、已无任何消息引用的残留语音/图片以及失效音频记录，同时**会完整保留**角色头像与角色素材。两项清理都需要你手动确认，完成后会展示实际清理结果（待发送输入框里未发出的附件也会一并清空）。
 
             隔离数据库检测与恢复：
+            • 启动时，如果聊天库没有对话和消息、配置库没有提供商，或记忆库没有记忆，首页会列出对应分库中最近的有效隔离副本。可以一起恢复，也可以选择“暂不恢复”关闭这些副本的启动提示，以后在存储管理中手动恢复。
             • 如果历史聊天、模型配置或记忆曾因数据库异常被移入 DatabaseQuarantine，可在存储管理中查看隔离副本的时间、大小和可读记录数。预览会包含已提交到事务日志的记录。解锁设备后可重新检查暂时无法读取的副本。
             • 确认恢复会替换对应分库。如果当前库已有新记录，应用会先将它归档到隔离区；恢复后仍可查看该副本。也可以手动删除不再需要的隔离副本。
 
@@ -46,6 +47,7 @@ public enum GuideStorageManagementKnowledge {
             • Clean Up Orphans: safely removes empty session entries and unreferenced audio/image files while preserving character avatars and roleplay assets. Both actions require native confirmation, clear any unsent composer attachments and report actual cleanup counts when finished.
 
             Recovering a quarantined database:
+            • At startup, if a database has no conversations or messages, no providers, or no memories, the app offers the latest verified copy containing those records. You can restore the listed copies together. Dismissing the offer turns off startup prompts for those copies and keeps them available in Storage Management.
             • If an earlier database failure moved chats, model settings or memories into DatabaseQuarantine, open Storage Management to see the date, size and record counts of each readable copy. Counts include committed records in its transaction log. Unlock the device and retry if a copy is temporarily unavailable.
             • Confirming a restore replaces the corresponding active database. If it already contains new records, the app archives it first so you can return to those records later. You can also delete an archived copy you no longer need.
 

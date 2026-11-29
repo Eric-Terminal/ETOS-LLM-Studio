@@ -4,7 +4,8 @@ import GRDB
 
 extension Persistence {
     /// 所有迁移、解密与索引重建都在副本上完成，只有经业务模型验证的单文件库可以安装。
-    private static func prepareRecoveryDatabase(kind: LaunchDatabaseKind, source: URL?, directory: URL) throws -> DatabaseReplacement {
+    static func prepareRecoveryDatabase(kind: LaunchDatabaseKind, source: URL?, directory: URL,
+                                        configureRecoveredSettings: ((Database) throws -> Void)? = nil) throws -> DatabaseReplacement {
         try DatabaseEncryptionManager.shared.resolveBootstrapStateIfNeeded()
         let encrypted = databaseEncryptionHasStoredPassphrase()
         if encrypted && !DatabaseEncryptionManager.shared.hasAvailablePassphrase {
@@ -27,6 +28,19 @@ extension Persistence {
 
         let queue = try DatabaseQueue(path: prepared.path, configuration: configuration)
         defer { try? queue.close() }
+        if kind == .config, source != nil {
+            try queue.write { db in
+                // 在副本上转换旧提供商，避免历史空键遮住另一版本的有效记录。
+                if try Bool.fetchOne(db, sql: "SELECT NOT EXISTS (SELECT 1 FROM providers)") == true,
+                   let providers = try? legacyQuarantineProviders(in: db), !providers.isEmpty {
+                    try ConfigLoader.replaceProvidersInRelationalStore(db, providers: providers)
+                    for key in ConfigLoader.legacyProvidersBlobKeys {
+                        try db.execute(sql: "DELETE FROM json_blobs WHERE key = ?", arguments: [key])
+                    }
+                }
+                try configureRecoveredSettings?(db)
+            }
+        }
         try queue.writeWithoutTransaction { db in
             guard try String.fetchOne(db, sql: "PRAGMA journal_mode=DELETE")?.lowercased() == "delete",
                   try String.fetchOne(db, sql: "PRAGMA quick_check(1)") == "ok" else {
@@ -87,12 +101,20 @@ extension Persistence {
         }
     }
 
-    private static func installRecoveryDatabases(_ prepared: [(LaunchDatabaseKind, DatabaseReplacement)],
-                                                alwaysArchive: Bool, directory: URL) throws -> [LaunchDatabaseKind: String] {
+    static func installRecoveryDatabases(alwaysArchive: Bool, directory: URL, finalize: () throws -> Void = {},
+                                         prepare: () throws -> [(LaunchDatabaseKind, DatabaseReplacement)]) throws -> [LaunchDatabaseKind: String] {
         var archives: [LaunchDatabaseKind: String] = [:]
         var originals: [LaunchDatabaseKind: URL] = [:]
         var attempted: [LaunchDatabaseKind] = []
         let manager = FileManager.default
+        func replaceAndReopen(_ operation: () throws -> Void) throws {
+            // 即使准备副本就失败，离开关闭窗口后也要重新打开原活动库。
+            defer {
+                launchBackupAndRecoveryLock.withLock { hasPreparedLaunchDatabases = false }
+                bootstrapGRDBStoreOnLaunch()
+            }
+            try withClosedStoresForDatabaseReplacement(operation)
+        }
         func rollback() throws {
             var firstError: Error?
             for kind in attempted.reversed() {
@@ -105,31 +127,36 @@ extension Persistence {
                 }
             }
             if let firstError { throw firstError }
-        }
-        try withClosedStoresForDatabaseReplacement {
-            for (kind, replacement) in prepared {
-                let url = replacement.targetURL
-                guard try databaseFileIsPresent(at: url) else { continue }
-                // 读锁超时或文件保护错误均不能作为活动库为空或可安全替换的依据。
-                let shouldArchive: Bool
-                do {
-                    let containsData = try activeDatabaseContainsData(at: url)
-                    shouldArchive = alwaysArchive || containsData
-                } catch {
-                    guard classifyDatabaseFailure(error, at: url) == .corruption else { throw error }
-                    shouldArchive = true
-                }
-                if shouldArchive {
-                    let archive = try archiveDatabase(at: url, kind: kind)
-                    originals[kind] = archive
-                    archives[kind] = archive.lastPathComponent
-                } else {
-                    let saved = directory.appendingPathComponent("original-" + url.lastPathComponent)
-                    try copySQLiteFileAndSidecarsIfExists(at: url, to: saved)
-                    originals[kind] = saved
-                }
+            // 回滚全部成功后，才可以删除刚为这次替换建立的归档。
+            for kind in archives.keys {
+                if let archive = originals[kind] { try removeSQLiteDatabaseAndSidecarsIfPresent(at: archive) }
             }
+        }
+        try replaceAndReopen {
+            let prepared = try prepare()
             do {
+                for (kind, replacement) in prepared {
+                    let url = replacement.targetURL
+                    guard try databaseFileIsPresent(at: url) else { continue }
+                    // 读锁超时或文件保护错误均不能作为活动库为空或可安全替换的依据。
+                    let shouldArchive: Bool
+                    do {
+                        let containsData = try activeDatabaseContainsData(at: url)
+                        shouldArchive = alwaysArchive || containsData
+                    } catch {
+                        guard classifyDatabaseFailure(error, at: url) == .corruption else { throw error }
+                        shouldArchive = true
+                    }
+                    if shouldArchive {
+                        let archive = try archiveDatabase(at: url, kind: kind)
+                        originals[kind] = archive
+                        archives[kind] = archive.lastPathComponent
+                    } else {
+                        let saved = directory.appendingPathComponent("original-" + url.lastPathComponent)
+                        try copySQLiteFileAndSidecarsIfExists(at: url, to: saved)
+                        originals[kind] = saved
+                    }
+                }
                 for (kind, replacement) in prepared {
                     let target = replacement.targetURL
                     let staged = target.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString)
@@ -154,14 +181,17 @@ extension Persistence {
             resetLaunchBackupStateForSnapshotRestore()
         }
         // 在回滚副本有效期内用真实业务连接重新引导；临时目录可写并不能证明活动目录可写。
-        bootstrapGRDBStoreOnLaunch()
-        if DatabaseEncryptionManager.shared.requiresManualUnlock || attempted.contains(where: isDatabaseBlocked) {
-            try withClosedStoresForDatabaseReplacement {
+        do {
+            guard !DatabaseEncryptionManager.shared.requiresManualUnlock, !attempted.contains(where: isDatabaseBlocked) else {
+                throw DatabaseRecoveryError.unavailable
+            }
+            try finalize()
+        } catch {
+            try replaceAndReopen {
                 try rollback()
                 resetLaunchBackupStateForSnapshotRestore()
             }
-            bootstrapGRDBStoreOnLaunch()
-            throw DatabaseRecoveryError.unavailable
+            throw error
         }
         return archives
     }
@@ -189,28 +219,62 @@ extension Persistence {
     }
 
     public static func restoreQuarantinedDatabase(id: String) throws -> QuarantinedDatabaseRestoreResult {
-        func restore() throws -> QuarantinedDatabaseRestoreResult {
+        let result = try restoreQuarantineSelection([id])
+        let kind = result.kinds[0]
+        return QuarantinedDatabaseRestoreResult(kind: kind, restoredMessage: result.message,
+                                                archivedPreviousActiveDatabaseFileName: result.archives[kind])
+    }
+
+    public static func restoreQuarantinedDatabases(ids: [String]) throws -> String {
+        let result = try restoreQuarantineSelection(ids)
+        guard !result.archives.isEmpty else { return result.message }
+        return String(format: NSLocalizedString("%@\n原活动数据库已自动归档保留在隔离区。", comment: ""), result.message)
+    }
+
+    private static func restoreQuarantineSelection(_ ids: [String]) throws
+        -> (kinds: [LaunchDatabaseKind], archives: [LaunchDatabaseKind: String], message: String) {
+        let kinds = try ids.map { try parseQuarantineID($0).kind }
+        guard !kinds.isEmpty, Set(kinds).count == kinds.count else { throw DatabaseRecoveryError.invalidSelection }
+        func restore() throws -> ([LaunchDatabaseKind], [LaunchDatabaseKind: String], String) {
             try databaseReplacementLock.withLock {
-                let entry = try quarantineEntry(id: id)
+                let entries = try ids.map { try quarantineEntry(id: $0) }
                 return try withQuarantineWorkingDirectory { directory in
-                    let replacement = try prepareRecoveryDatabase(kind: entry.kind, source: entry.url, directory: directory)
-                    let archives = try installRecoveryDatabases([(entry.kind, replacement)], alwaysArchive: false, directory: directory)
-                    let format: String
-                    do {
-                        try discardQuarantineFiles(entry)
-                        format = NSLocalizedString("已从隔离副本恢复%@。", comment: "")
-                    } catch {
-                        format = NSLocalizedString("%@已恢复，隔离副本未能完全清理。", comment: "")
+                    let restoredIDs = Set(ids)
+                    var remembered = dismissedQuarantineIDs
+                    if kinds.contains(.config), activeAuxiliaryStore(kind: .config) != nil {
+                        remembered = try currentDismissedQuarantineIDs()
                     }
-                    let message = String(format: format, entry.kind.localizedDisplayName)
-                    notifyDatabaseRecovery([entry.kind])
-                    return QuarantinedDatabaseRestoreResult(kind: entry.kind, restoredMessage: message,
-                                                            archivedPreviousActiveDatabaseFileName: archives[entry.kind])
+                    var restoredDismissals: Set<String>?
+                    var trash: [URL] = []
+                    let archives = try installRecoveryDatabases(alwaysArchive: false, directory: directory, finalize: {
+                        trash = try stageQuarantineFilesForRemoval(entries)
+                    }) {
+                        try entries.map { entry in
+                            let replacement = try prepareRecoveryDatabase(kind: entry.kind, source: entry.url, directory: directory) { db in
+                                restoredDismissals = try mergeQuarantineDismissals(in: db, remembering: remembered, removing: restoredIDs)
+                            }
+                            return (entry.kind, replacement)
+                        }
+                    }
+                    if let restoredDismissals {
+                        dismissedQuarantineIDs = restoredDismissals
+                    } else {
+                        persistCurrentQuarantineDismissals(removing: restoredIDs)
+                    }
+                    var format = NSLocalizedString("已从隔离副本恢复%@。", comment: "")
+                    for url in trash {
+                        do { try FileManager.default.removeItem(at: url) }
+                        catch { format = NSLocalizedString("%@已恢复，隔离副本未能完全清理。", comment: "") }
+                    }
+                    notifyDatabaseRecovery(kinds)
+                    return (kinds, archives, String(format: format, localizedDatabaseList(kinds)))
                 }
             }
         }
         return try withLocalizedRecoveryErrors {
-            if id.hasPrefix("memory/") { return try MemoryManager.withCurrentInstancePausedForSnapshotRestore(restore) }
+            if kinds.contains(.memory) {
+                return try MemoryManager.withCurrentInstancePausedForSnapshotRestore(restore)
+            }
             return try restore()
         }
     }
@@ -242,11 +306,12 @@ extension Persistence {
                     return NSLocalizedString("数据库已可正常打开。", comment: "")
                 }
                 try withQuarantineWorkingDirectory { directory in
-                    let prepared = try kinds.map { kind in
-                        (kind, try prepareRecoveryDatabase(kind: kind, source: useBackup ? launchBackupURL(for: kind) : nil,
-                                                           directory: directory))
+                    _ = try installRecoveryDatabases(alwaysArchive: true, directory: directory) {
+                        try kinds.map { kind in
+                            (kind, try prepareRecoveryDatabase(kind: kind, source: useBackup ? launchBackupURL(for: kind) : nil,
+                                                               directory: directory))
+                        }
                     }
-                    _ = try installRecoveryDatabases(prepared, alwaysArchive: true, directory: directory)
                 }
                 let format = useBackup ? NSLocalizedString("已按你的确认从启动备份恢复%@。", comment: "")
                     : NSLocalizedString("已归档原数据库并重新创建%@。", comment: "")

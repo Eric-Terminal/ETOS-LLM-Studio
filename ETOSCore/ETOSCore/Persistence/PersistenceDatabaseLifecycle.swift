@@ -238,6 +238,7 @@ extension Persistence {
         hasScheduledLaunchBackupPoint = false
         launchBackupAndRecoveryLock.unlock()
         launchNoticeLock.withLock { pendingLaunchRecoveryNotice = nil }
+        databaseReplacementLock.withLock { dismissedQuarantineIDs.removeAll() }
     }
 
     public static func consumeLaunchRecoveryNotice() -> String? {

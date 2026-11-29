@@ -49,6 +49,12 @@ extension Persistence {
         let bytes: Int64
         let hasWAL: Bool
         var id: String { kind.rawValue + "/" + url.lastPathComponent }
+
+        func item(health: QuarantinedDatabaseHealth) -> QuarantinedDatabaseItem {
+            QuarantinedDatabaseItem(id: id, kind: kind, fileName: url.lastPathComponent,
+                                    quarantinedAt: Persistence.quarantineDate(for: self), totalBytes: bytes,
+                                    hasWriteAheadLog: hasWAL, health: health)
+        }
     }
 
     static func quarantineDirectory(for kind: QuarantinedDatabaseKind) throws -> URL {
@@ -56,7 +62,7 @@ extension Persistence {
         return try LocalDebugFileAccess(root: documentsDirectory).url(for: parent + "/DatabaseQuarantine")
     }
 
-    static func quarantineEntry(id: String) throws -> QuarantineEntry {
+    static func parseQuarantineID(_ id: String) throws -> (kind: QuarantinedDatabaseKind, name: String) {
         let parts = id.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2, let kind = QuarantinedDatabaseKind(rawValue: String(parts[0])) else {
             throw DatabaseRecoveryError.invalidArchive
@@ -64,6 +70,11 @@ extension Persistence {
         let name = String(parts[1])
         guard name.hasSuffix(".sqlite"), !name.hasPrefix("."), !name.contains("\\"),
               !name.contains(".."), !name.contains("\0") else { throw DatabaseRecoveryError.invalidArchive }
+        return (kind, name)
+    }
+
+    static func quarantineEntry(id: String) throws -> QuarantineEntry {
+        let (kind, name) = try parseQuarantineID(id)
         let directory = try quarantineDirectory(for: kind)
         let url = directory.appendingPathComponent(name)
         var bytes: Int64 = 0
@@ -84,11 +95,16 @@ extension Persistence {
         return QuarantineEntry(kind: kind, url: url, modified: modified ?? .distantPast, bytes: bytes, hasWAL: hasWAL)
     }
 
-    private static func quarantineEntries() -> [QuarantineEntry] {
+    static func quarantineEntries(excluding ignored: Set<String> = []) -> [QuarantineEntry] {
         QuarantinedDatabaseKind.allCases.flatMap { kind -> [QuarantineEntry] in
             guard let directory = try? quarantineDirectory(for: kind),
                   let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
-            return names.compactMap { try? quarantineEntry(id: kind.rawValue + "/" + $0) }
+            return names.compactMap { name in
+                guard name.hasSuffix(".sqlite") else { return nil }
+                let id = kind.rawValue + "/" + name
+                guard !ignored.contains(id) else { return nil }
+                return try? quarantineEntry(id: id)
+            }
         }
     }
 
@@ -119,13 +135,12 @@ extension Persistence {
                         health = .unreadable(reason: NSLocalizedString("无法读取隔离数据库。", comment: ""))
                     }
                 }
-                return QuarantinedDatabaseItem(id: entry.id, kind: entry.kind, fileName: entry.url.lastPathComponent,
-                    quarantinedAt: quarantineDate(for: entry), totalBytes: entry.bytes, hasWriteAheadLog: entry.hasWAL, health: health)
+                return entry.item(health: health)
             }.sorted { $0.quarantinedAt == $1.quarantinedAt ? $0.id < $1.id : $0.quarantinedAt > $1.quarantinedAt }
         }
     }
 
-    private static func quarantineDate(for entry: QuarantineEntry) -> Date {
+    static func quarantineDate(for entry: QuarantineEntry) -> Date {
         let name = entry.url.deletingPathExtension().lastPathComponent
         let prefix = entry.kind.rawValue + "-store-"
         guard name.hasPrefix(prefix) else { return entry.modified }
@@ -180,7 +195,13 @@ extension Persistence {
                 guard try db.tableExists(table) || (db.tableExists("json_blobs") && !db.tableExists(kind == .config ? "memory_items" : "providers")) else {
                     throw DatabaseRecoveryError.unsupportedSchema
                 }
-                return try .readable(sessionCount: 0, messageCount: 0, providerCount: count("providers"),
+                let providerCount = try count("providers")
+                if kind == .config, providerCount == 0, try db.tableExists("json_blobs"),
+                   let legacy = try? legacyQuarantineProviders(in: db), !legacy.isEmpty {
+                    return .readable(sessionCount: 0, messageCount: 0, providerCount: legacy.count,
+                                     modelCount: legacy.reduce(0) { $0 + $1.models.count }, memoryCount: 0)
+                }
+                return try .readable(sessionCount: 0, messageCount: 0, providerCount: providerCount,
                                      modelCount: count("provider_models"), memoryCount: count("memory_items"))
             }
         }
@@ -190,30 +211,41 @@ extension Persistence {
         try withLocalizedRecoveryErrors {
             try databaseReplacementLock.withLock {
                 let entry = try quarantineEntry(id: id)
-                try discardQuarantineFiles(entry)
+                let trash = try stageQuarantineFilesForRemoval([entry])
+                for directory in trash { try FileManager.default.removeItem(at: directory) }
+                persistCurrentQuarantineDismissals(removing: [id])
             }
         }
     }
 
-    static func discardQuarantineFiles(_ entry: QuarantineEntry) throws {
-        // 先将整组移入同一卷上的私有目录，移动中途失败时还原已经移走的成员。
+    /// 所有分库的文件组均移出列表后才允许实际删除；中途失败时按相反顺序归位。
+    static func stageQuarantineFilesForRemoval(_ entries: [QuarantineEntry]) throws -> [URL] {
         let manager = FileManager.default
-        let trash = entry.url.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString)
-        try manager.createDirectory(at: trash, withIntermediateDirectories: false)
+        var directories: [URL] = []
         var moved: [(from: URL, to: URL)] = []
         do {
-            for suffix in ["-wal", "-shm", ""] {
-                let from = URL(fileURLWithPath: entry.url.path + suffix)
-                guard try attributesIfPresent(at: from) != nil else { continue }
-                let to = trash.appendingPathComponent(from.lastPathComponent)
-                try manager.moveItem(at: from, to: to)
-                moved.append((from, to))
+            for entry in entries {
+                let trash = entry.url.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString)
+                try manager.createDirectory(at: trash, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                directories.append(trash)
+                for suffix in ["-wal", "-shm", ""] {
+                    let from = URL(fileURLWithPath: entry.url.path + suffix)
+                    if !suffix.isEmpty, try attributesIfPresent(at: from) == nil { continue }
+                    let to = trash.appendingPathComponent(from.lastPathComponent)
+                    try manager.moveItem(at: from, to: to)
+                    moved.append((from, to))
+                }
             }
         } catch {
-            for file in moved.reversed() { try manager.moveItem(at: file.to, to: file.from) }
-            try? manager.removeItem(at: trash)
+            var rollbackError: Error?
+            for file in moved.reversed() {
+                do { try manager.moveItem(at: file.to, to: file.from) }
+                catch { rollbackError = rollbackError ?? error }
+            }
+            if let rollbackError { throw rollbackError }
+            for directory in directories { try? manager.removeItem(at: directory) }
             throw error
         }
-        try manager.removeItem(at: trash)
+        return directories
     }
 }
