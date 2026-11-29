@@ -9184,3 +9184,10 @@
 "隔离数据库数量" = "Quarantined Databases";
 "隔离数据库文件无效或已被移动。" = "The quarantined database file is invalid or has been moved.";
 "隔离的数据库" = "Quarantined Databases";
+"• %1$@：%2$@" = "• %1$@: %2$@";
+"发现可恢复的历史数据" = "Recoverable Data Found";
+"暂不恢复" = "Not Now";
+"正在恢复历史数据…" = "Restoring historical data…";
+"立即恢复" = "Restore Now";
+"请选择要恢复的隔离副本，每个数据库最多选择一个。" = "Select a copy to restore. Choose at most one copy per database.";
+"隔离区中发现了可恢复的历史数据库副本。是否立即恢复以下数据？" = "Earlier database copies were found in Quarantine. Restore the following data now?";

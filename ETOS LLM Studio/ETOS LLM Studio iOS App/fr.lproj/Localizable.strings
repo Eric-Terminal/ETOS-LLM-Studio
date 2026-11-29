@@ -9260,3 +9260,10 @@ Veuillez Générer a short, concise Titre for ce conversation based activé le u
 "隔离数据库数量" = "Bases en quarantaine";
 "隔离数据库文件无效或已被移动。" = "Le fichier de base de données en quarantaine est invalide ou a été déplacé.";
 "隔离的数据库" = "Bases de données en quarantaine";
+"• %1$@：%2$@" = "• %1$@ : %2$@";
+"发现可恢复的历史数据" = "Données récupérables détectées";
+"暂不恢复" = "Pas maintenant";
+"正在恢复历史数据…" = "Restauration des données…";
+"立即恢复" = "Restaurer maintenant";
+"请选择要恢复的隔离副本，每个数据库最多选择一个。" = "Sélectionnez une copie en quarantaine à restaurer (une seule au maximum par base de données).";
+"隔离区中发现了可恢复的历史数据库副本。是否立即恢复以下数据？" = "Des copies antérieures de bases de données ont été trouvées en quarantaine. Restaurer les données suivantes maintenant ?";

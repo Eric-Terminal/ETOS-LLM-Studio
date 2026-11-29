@@ -101,4 +101,76 @@ extension MacWorkspaceModel {
             launchNoticeMessage = notices.joined(separator: "\n")
         }
     }
+
+    func finishStartupRecoveryAndSyncOnLaunch() async {
+        await consumeLaunchNoticeIfNeeded()
+        await checkQuarantineAutoRecoveryOnLaunch()
+        if quarantineAutoRecoverySuggestion == nil {
+            hasDeferredStartupSyncForQuarantine = false
+            MCPManager.shared.connectSelectedServersIfNeeded()
+            CloudSyncManager.shared.performAutoSyncIfEnabled()
+            Task.detached(priority: .utility) {
+                _ = Persistence.scheduleLaunchBackupPointAfterStartupIfEnabled()
+            }
+        } else {
+            // 存在待确认的历史数据恢复建议时暂缓自动同步与启动备份，防止空主库先触发同步。
+            hasDeferredStartupSyncForQuarantine = true
+        }
+    }
+
+    func checkQuarantineAutoRecoveryOnLaunch() async {
+        guard phase == .ready, !Persistence.hasPendingLaunchRecoveryRequest() else { return }
+        quarantineAutoRecoverySuggestion = await Task.detached(priority: .utility) {
+            Persistence.suggestedQuarantinedDatabaseRecovery()
+        }.value
+    }
+
+    func startConfirmQuarantineAutoRecovery(_ suggestion: QuarantinedDatabaseAutoRecoverySuggestion) {
+        guard !isRestoringData else { return }
+        quarantineAutoRecoverySuggestion = nil
+        errorMessage = nil
+        let ids = suggestion.items.map(\.id)
+        Task { @MainActor in
+            do {
+                let message = try await dataImportOperations.perform {
+                    try await self.performDataMaintenance { _ in
+                        try await Task.detached(priority: .userInitiated) {
+                            try Persistence.restoreQuarantinedDatabases(ids: ids)
+                        }.value
+                    }
+                }
+                if !message.isEmpty {
+                    launchNoticeMessage = message
+                }
+                performDeferredStartupSyncAfterQuarantineDecision(didRestoreDatabases: true)
+            } catch {
+                errorMessage = error.localizedDescription
+                performDeferredStartupSyncAfterQuarantineDecision(didRestoreDatabases: false)
+            }
+        }
+    }
+
+    func startDismissQuarantineAutoRecovery(_ suggestion: QuarantinedDatabaseAutoRecoverySuggestion) {
+        guard !isRestoringData else { return }
+        quarantineAutoRecoverySuggestion = nil
+        let ids = suggestion.items.map(\.id)
+        Task { @MainActor in
+            await Task.detached(priority: .utility) {
+                Persistence.dismissQuarantinedDatabaseAutoRecovery(ids: ids)
+            }.value
+            performDeferredStartupSyncAfterQuarantineDecision(didRestoreDatabases: false)
+        }
+    }
+
+    private func performDeferredStartupSyncAfterQuarantineDecision(didRestoreDatabases: Bool) {
+        guard hasDeferredStartupSyncForQuarantine else { return }
+        hasDeferredStartupSyncForQuarantine = false
+        if !didRestoreDatabases {
+            MCPManager.shared.connectSelectedServersIfNeeded()
+        }
+        CloudSyncManager.shared.performAutoSyncIfEnabled()
+        Task.detached(priority: .utility) {
+            _ = Persistence.scheduleLaunchBackupPointAfterStartupIfEnabled()
+        }
+    }
 }

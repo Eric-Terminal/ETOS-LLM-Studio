@@ -54,6 +54,7 @@ struct ETOSMacApp: App {
 private struct MacLaunchView: View {
     let applicationDelegate: MacApplicationDelegate
     @EnvironmentObject private var workspace: MacWorkspaceModel
+    @ObservedObject private var appLock = AppLockManager.shared
     @Environment(\.openWindow) private var openWindow
     @State private var showRebuildConfirmation = false
 
@@ -105,6 +106,39 @@ private struct MacLaunchView: View {
             Button(NSLocalizedString("好", comment: ""), role: .cancel) { workspace.errorMessage = nil }
         } message: {
             Text(workspace.errorMessage ?? "")
+        }
+        .alert(
+            NSLocalizedString("发现可恢复的历史数据", comment: ""),
+            isPresented: Binding(
+                get: {
+                    workspace.phase == .ready
+                        && appLock.state != .locked
+                        && workspace.quarantineAutoRecoverySuggestion != nil
+                        && !workspace.isRestoringData
+                        && workspace.launchNoticeMessage == nil
+                        && workspace.errorMessage == nil
+                },
+                set: { isPresented in
+                    if !isPresented,
+                       workspace.phase == .ready,
+                       appLock.state != .locked,
+                       !workspace.isRestoringData,
+                       workspace.launchNoticeMessage == nil,
+                       workspace.errorMessage == nil {
+                        workspace.quarantineAutoRecoverySuggestion = nil
+                    }
+                }
+            ),
+            presenting: workspace.quarantineAutoRecoverySuggestion
+        ) { suggestion in
+            Button(NSLocalizedString("立即恢复", comment: "")) {
+                workspace.startConfirmQuarantineAutoRecovery(suggestion)
+            }
+            Button(NSLocalizedString("暂不恢复", comment: ""), role: .cancel) {
+                workspace.startDismissQuarantineAutoRecovery(suggestion)
+            }
+        } message: { suggestion in
+            Text(suggestion.message)
         }
     }
 

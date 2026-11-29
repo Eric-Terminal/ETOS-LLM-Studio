@@ -22,6 +22,7 @@ struct ContentView: View {
     @StateObject var surveyManager = SurveyManager.shared
     @StateObject var deviceMessages = DeviceMessageManager.shared
     @StateObject var legacyJSONMigrationManager = LegacyJSONMigrationManager.shared
+    @StateObject var quarantineRecovery = WatchQuarantineAutoRecoveryCoordinator()
     @ObservedObject var notificationCenter = AppLocalNotificationCenter.shared
     @ObservedObject var appConfig = AppConfigStore.shared
     @ObservedObject var appLockManager = AppLockManager.shared
@@ -118,6 +119,7 @@ struct ContentView: View {
             NavigationStack {
                 legacyChatRootView
             }
+            .disabled(isRestoringQuarantineSuggestion)
             .environmentObject(guideController)
             .onReceive(GuideNavigationCoordinator.shared.navigationRequests) { target in
                 guideController.discardPendingProposalForNavigation()
@@ -207,8 +209,16 @@ struct ContentView: View {
                 )
                 .zIndex(2_000)
             }
+
+            if isRestoringQuarantineSuggestion {
+                WatchQuarantineAutoRecoveryProgressOverlay()
+                    .zIndex(2_000)
+            }
         }
         .onChange(of: launchStateMachine.phase) { _, newPhase in
+            if newPhase != .ready {
+                quarantineRecovery.resetForNonReadyPhase()
+            }
             switch newPhase {
             case .persistenceUnavailable(let issue):
                 retainedStartupOverlayMode = .unavailable(issue)
@@ -363,7 +373,6 @@ struct ContentView: View {
             }
         }
         .task {
-            legacyJSONMigrationManager.refreshStatus()
             appLockManager.refreshState()
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.memoryRetryStoppedNoticeMessage)

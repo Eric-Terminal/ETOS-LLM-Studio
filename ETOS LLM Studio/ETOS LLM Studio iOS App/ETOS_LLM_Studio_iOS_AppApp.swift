@@ -61,6 +61,7 @@ struct ETOS_LLM_Studio_iOS_AppApp: App {
     @StateObject private var viewModel = ChatViewModel()
     @StateObject private var appConfig = AppConfigStore.shared
     @StateObject private var appLockWindowPresenter = AppLockWindowPresenter()
+    @StateObject private var quarantineRecovery = QuarantineAutoRecoveryCoordinator()
     @State private var hasTriggeredFeedbackRefreshOnLaunch = false
     @State private var retainedStartupOverlayMode: DatabaseStartupOverlayView.Mode?
     @State private var queuedLaunchRecoveryNotices: [String] = []
@@ -90,7 +91,10 @@ struct ETOS_LLM_Studio_iOS_AppApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView(launchRecoveryNoticeMessage: $launchRecoveryNoticeMessage)
+            ContentView(
+                launchRecoveryNoticeMessage: $launchRecoveryNoticeMessage,
+                quarantineRecovery: quarantineRecovery
+            )
                 .networkConnectionApprovalHost()
                 .environmentObject(launchStateMachine)
                 .environmentObject(viewModel)
@@ -122,6 +126,9 @@ struct ETOS_LLM_Studio_iOS_AppApp: App {
                     }
                 }
                 .onChange(of: launchStateMachine.phase) { _, newPhase in
+                    if newPhase != .ready {
+                        quarantineRecovery.resetForNonReadyPhase()
+                    }
                     switch newPhase {
                     case .persistenceUnavailable(let issue):
                         retainedStartupOverlayMode = .unavailable(issue)
@@ -193,20 +200,19 @@ struct ETOS_LLM_Studio_iOS_AppApp: App {
                 .task(id: launchStateMachine.phase) {
                     guard launchStateMachine.phase == .ready else { return }
                     guard !Persistence.hasPendingLaunchRecoveryRequest() else { return }
-                    let persistedNotice = await Task.detached(priority: .utility) {
-                        Persistence.consumeLaunchRecoveryNotice()
-                    }.value
-                    var notices = queuedLaunchRecoveryNotices
+                    let queuedNotices = queuedLaunchRecoveryNotices
                     queuedLaunchRecoveryNotices.removeAll()
-                    if let persistedNotice, !persistedNotice.isEmpty, !notices.contains(persistedNotice) {
-                        notices.append(persistedNotice)
-                    }
-                    if !notices.isEmpty {
-                        launchRecoveryNoticeMessage = notices.joined(separator: "\n")
-                    }
-                    // 启动持久化预热完成后再触发自动同步，避免冷启动阶段覆盖未加载完的会话状态。
-                    syncManager.performAutoSyncIfEnabled()
-                    cloudSyncManager.performAutoSyncIfEnabled()
+                    await quarantineRecovery.handleReadyPhase(
+                        queuedNotices: queuedNotices,
+                        setLaunchRecoveryNotice: { message in
+                            launchRecoveryNoticeMessage = message
+                        },
+                        performAutoSync: {
+                            // 启动持久化预热及隔离恢复决策完成后再触发自动同步，避免空库抢先同步。
+                            syncManager.performAutoSyncIfEnabled()
+                            cloudSyncManager.performAutoSyncIfEnabled()
+                        }
+                    )
                 }
         }
         .backgroundTask(.appRefresh(DailyPulseBackgroundDeliveryScheduler.taskIdentifier)) {

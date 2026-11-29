@@ -40,6 +40,7 @@ struct ContentView: View {
     @EnvironmentObject private var launchStateMachine: AppLaunchStateMachine
     @EnvironmentObject private var viewModel: ChatViewModel
     @Binding var launchRecoveryNoticeMessage: String?
+    @ObservedObject private var quarantineRecovery: QuarantineAutoRecoveryCoordinator
     @StateObject private var announcementManager = AnnouncementManager.shared
     @StateObject private var surveyManager = SurveyManager.shared
     @StateObject private var deviceMessages = DeviceMessageManager.shared
@@ -56,9 +57,14 @@ struct ContentView: View {
     @State private var pendingGuideDestination: GuideNavigationDestination?
     @State private var dailyPulsePreparationTask: Task<Void, Never>?
     @State private var rootBodyFont: Font = .body
+    @State private var hasExecutedDeferredLaunchTasks = false
 
-    init(launchRecoveryNoticeMessage: Binding<String?> = .constant(nil)) {
+    init(
+        launchRecoveryNoticeMessage: Binding<String?> = .constant(nil),
+        quarantineRecovery: QuarantineAutoRecoveryCoordinator = QuarantineAutoRecoveryCoordinator()
+    ) {
         self._launchRecoveryNoticeMessage = launchRecoveryNoticeMessage
+        self.quarantineRecovery = quarantineRecovery
     }
     @State private var rootFontPreparationTask: Task<Void, Never>?
     @State private var legacyMigrationErrorMessage: String?
@@ -74,13 +80,30 @@ struct ContentView: View {
     
     var body: some View {
         contentWithMigrationOverlays
+            .modifier(
+                QuarantineAutoRecoveryPresentationModifier(
+                    coordinator: quarantineRecovery,
+                    isLaunchPhaseReady: launchStateMachine.phase == .ready,
+                    isAppLocked: appLockManager.state == .locked,
+                    launchRecoveryNoticeMessage: $launchRecoveryNoticeMessage,
+                    onReloadAfterRestore: {
+                        viewModel.reloadAfterSnapshotRestore()
+                    },
+                    onPerformAutoSync: {
+                        WatchSyncManager.shared.performAutoSyncIfEnabled()
+                        CloudSyncManager.shared.performAutoSyncIfEnabled()
+                    }
+                )
+            )
             .localLinuxDiagnosticFeedback(
                 blocked: rootToolPermissionAutoPresentationBlocked
                     || toolPermissionCenter.activeRequest != nil
                     || toolPermissionCenter.hasAutoPresentationBlockers(excluding: ["ios.root.presentation"])
             )
-            // 启动时检查公告
-            .task {
+            // 待启动持久化与隔离自动恢复提示处理完毕后再检查公告、问卷与设备消息，避免抢占恢复焦点
+            .task(id: canRunDeferredLaunchTasks) {
+                guard canRunDeferredLaunchTasks, !hasExecutedDeferredLaunchTasks else { return }
+                hasExecutedDeferredLaunchTasks = true
                 await handleLaunchTasks()
             }
             .task(id: canPresentDeviceMessage) {
@@ -440,8 +463,33 @@ struct ContentView: View {
         return request
     }
 
+    private var quarantineAutoRecoverySuggestion: QuarantinedDatabaseAutoRecoverySuggestion? {
+        quarantineRecovery.quarantineAutoRecoverySuggestion
+    }
+
+    private var isRestoringQuarantineSuggestion: Bool {
+        quarantineRecovery.isRestoringQuarantineSuggestion
+    }
+
+    private var quarantineAutoRecoveryErrorMessage: String? {
+        quarantineRecovery.quarantineAutoRecoveryErrorMessage
+    }
+
+    private var canRunDeferredLaunchTasks: Bool {
+        launchStateMachine.phase == .ready
+            && quarantineRecovery.hasCompletedInitialCheck
+            && quarantineAutoRecoverySuggestion == nil
+            && !isRestoringQuarantineSuggestion
+            && quarantineAutoRecoveryErrorMessage == nil
+            && launchRecoveryNoticeMessage == nil
+    }
+
     private var rootToolPermissionAutoPresentationBlocked: Bool {
         launchStateMachine.phase != .ready
+            || !quarantineRecovery.hasCompletedInitialCheck
+            || quarantineAutoRecoverySuggestion != nil
+            || isRestoringQuarantineSuggestion
+            || quarantineAutoRecoveryErrorMessage != nil
             || isNativeSettingsPresented
             || announcementManager.shouldShowAlert
             || surveyManager.shouldShowSurvey

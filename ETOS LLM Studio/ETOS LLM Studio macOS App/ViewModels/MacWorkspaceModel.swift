@@ -43,7 +43,9 @@ final class MacWorkspaceModel: ObservableObject {
     @Published var isPerformingStartupRecovery = false
     @Published var launchNoticeMessage: String?
     @Published var errorMessage: String?
+    @Published var quarantineAutoRecoverySuggestion: QuarantinedDatabaseAutoRecoverySuggestion?
     var queuedLaunchRecoveryNotices: [String] = []
+    var hasDeferredStartupSyncForQuarantine = false
     @Published var draft = "" {
         didSet {
             guard phase == .ready else { return }
@@ -205,16 +207,11 @@ final class MacWorkspaceModel: ObservableObject {
         await service.waitForInitialPersistenceStateIfNeeded()
         draft = configuration.chatComposerDraft
         phase = .ready
-        await consumeLaunchNoticeIfNeeded()
         AppLockManager.shared.refreshState()
         await localModels.start()
         resumeRequestControls()
         await MCPManager.shared.waitForInitialLoadIfNeeded()
-        MCPManager.shared.connectSelectedServersIfNeeded()
-        CloudSyncManager.shared.performAutoSyncIfEnabled()
-        Task.detached(priority: .utility) {
-            _ = Persistence.scheduleLaunchBackupPointAfterStartupIfEnabled()
-        }
+        await finishStartupRecoveryAndSyncOnLaunch()
     }
 
     private func bind(_ service: ChatService) {

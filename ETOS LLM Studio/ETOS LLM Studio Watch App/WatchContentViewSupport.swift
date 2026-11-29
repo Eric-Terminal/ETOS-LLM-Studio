@@ -247,46 +247,7 @@ extension ContentView {
             guard canPresentDeviceMessage else { return }
             deviceMessages.presentIfPossible()
         }
-        .task(id: launchStateMachine.phase) {
-            guard launchStateMachine.phase == .ready else { return }
-            guard !Persistence.hasPendingLaunchRecoveryRequest() else { return }
-            let persistedNotice = await Task.detached(priority: .utility) {
-                Persistence.consumeLaunchRecoveryNotice()
-            }.value
-            var notices = queuedLaunchRecoveryNotices
-            queuedLaunchRecoveryNotices.removeAll()
-            if let persistedNotice, !persistedNotice.isEmpty, !notices.contains(persistedNotice) {
-                notices.append(persistedNotice)
-            }
-            if !notices.isEmpty {
-                launchRecoveryNoticeMessage = notices.joined(separator: "\n")
-            }
-        }
-        .task {
-            await announcementManager.checkAnnouncement()
-            await surveyManager.checkSurveys(canPresent: !announcementManager.shouldShowAlert)
-            await deviceMessages.checkMessages()
-            scheduleDailyPulsePreparation(after: 1_500_000_000)
-            if applyDailyPulseContinuationIfNeeded() {
-                return
-            }
-            if let pendingRoute = notificationCenter.consumePendingRoute() {
-                switch pendingRoute {
-                case .dailyPulse:
-                    openDailyPulse()
-                case .feedback:
-                    openFeedbackFromNotification()
-                case .chatSession:
-                    openChatSessionFromNotification()
-                case .contextCompression:
-                    openContextCompressionFromNotification()
-                case .achievementJournal:
-                    openAchievementJournalFromNotification()
-                case .updateTimeline:
-                    openUpdateTimelineFromNotification()
-                }
-            }
-        }
+        .modifier(watchQuarantineAutoRecoveryModifier)
         .onAppear {
             refreshWatchPresentationPriorities()
         }
@@ -401,6 +362,10 @@ extension ContentView {
 
     var watchModalBlocksAskUserInputPresentation: Bool {
         launchStateMachine.phase != .ready
+            || !quarantineRecovery.hasCompletedInitialCheck
+            || quarantineAutoRecoverySuggestion != nil
+            || isRestoringQuarantineSuggestion
+            || quarantineAutoRecoveryErrorMessage != nil
             || isSettingsPresented
             || isSessionListPresented
             || isContextCompressionPresented
