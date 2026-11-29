@@ -32,6 +32,7 @@ func (s *DebugServer) registerWebRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("/api/files/list", s.handleAPIFilesList)
 	mux.HandleFunc("/api/files/read", s.handleAPIFilesRead)
+	mux.HandleFunc("/api/files/quarantine-export", s.handleAPIQuarantineExport)
 	mux.HandleFunc("/api/files/write", s.handleAPIFilesWrite)
 	mux.HandleFunc("/api/files/delete", s.handleAPIFilesDelete)
 	mux.HandleFunc("/api/files/mkdir", s.handleAPIFilesMkdir)
@@ -269,7 +270,7 @@ func (s *DebugServer) handleAPIFilesRead(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"status": "error", "message": "缺少 path 参数"})
 		return
 	}
-	s.executeAPICommand(w, map[string]any{"command": "download", "path": filePath}, 30*time.Second)
+	s.executeAPICommand(w, map[string]any{"command": "download", "path": filePath}, fileDownloadTimeout)
 }
 
 func (s *DebugServer) handleAPIFilesWrite(w http.ResponseWriter, r *http.Request) {

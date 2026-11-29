@@ -665,6 +665,7 @@
       <button id="btnFilesList" class="primary">列出目录</button>
       <button id="btnFilesUp">返回上级</button>
       <button id="btnFilesTreeRefresh">刷新目录树</button>
+      <button id="btnQuarantineExport" hidden>导出隔离库 ZIP</button>
       <button id="btnFilesMkdir">新建目录</button>
       <input id="fileUploadInput" type="file" />
       <button id="btnUploadFile">上传文件</button>
@@ -1008,7 +1009,6 @@
     files: [],
     currentPath: '.',
     selectedFile: null,
-    selectedFileBase64: null,
     dirTreeRoot: null,
     providers: [],
     selectedProvider: null,
@@ -1138,6 +1138,7 @@
   }
 
   function renderFiles() {
+    el('btnQuarantineExport').hidden = !quarantineDirectory()
     const tbody = el('filesTableBody')
     resetNode(tbody)
     state.files.forEach(item => {
@@ -1149,7 +1150,7 @@
       appendTextCell(tr, toISODate(item.modificationDate))
       tr.addEventListener('click', () => {
         state.selectedFile = item
-        state.selectedFileBase64 = null
+        el('filePreview').textContent = item.isDirectory ? '' : '可预览或直接下载此文件'
         el('fileSelected').textContent = `${item.isDirectory ? '目录' : '文件'}：${state.currentPath === '.' ? item.name : `${state.currentPath}/${item.name}`}`
         renderFiles()
       })
@@ -1158,7 +1159,7 @@
           const path = state.currentPath === '.' ? item.name : `${state.currentPath}/${item.name}`
           await loadFiles(path)
         } else {
-          await previewSelectedFile()
+          await previewSelectedFile().catch(showError)
         }
       })
       tbody.appendChild(tr)
@@ -1329,7 +1330,6 @@
       return a.name.localeCompare(b.name)
     }) : []
     state.selectedFile = null
-    state.selectedFileBase64 = null
     el('filesPath').value = state.currentPath
     el('fileSelected').textContent = '当前未选中文件'
     el('filePreview').textContent = '请选择文件后预览'
@@ -1348,9 +1348,13 @@
       return
     }
     const path = selectedFilePath()
+    if (/\.sqlite(?:-(?:wal|shm|journal))?$/i.test(path)) {
+      el('filePreview').textContent = 'SQLite 二进制文件，请点“下载到本机”。'
+      return
+    }
     const data = await api('/api/files/read', 'POST', { path })
+    if (path !== selectedFilePath()) return
     const b64 = data.data || ''
-    state.selectedFileBase64 = b64
 
     const lower = state.selectedFile.name.toLowerCase()
     const preview = el('filePreview')
@@ -1392,18 +1396,60 @@
     alert('保存成功')
   }
 
-  function downloadSelectedFile() {
-    if (!state.selectedFile || state.selectedFile.isDirectory || !state.selectedFileBase64) {
-      alert('请先预览文件后再下载')
-      return
-    }
-    const bytes = base64ToBytes(state.selectedFileBase64)
-    const blob = new Blob([bytes])
+  function downloadBlob(blob, name) {
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = state.selectedFile.name
+    a.download = name
     a.click()
-    URL.revokeObjectURL(a.href)
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+  }
+
+  async function downloadSelectedFile() {
+    const item = state.selectedFile
+    if (!item || item.isDirectory) {
+      alert('请先选择文件')
+      return
+    }
+    let path = selectedFilePath()
+    let data
+    try {
+      data = await api('/api/files/read', 'POST', { path })
+    } catch (error) {
+      const mainPath = path.replace(/-(wal|shm|journal)$/i, '')
+      if (!item.isDatabaseSidecar || mainPath === path) throw error
+      if (!confirm(`${error.message}\n\n改为下载 ${mainPath} 的数据库快照？快照包含已提交的 WAL 数据。`)) return
+      path = mainPath
+      data = await api('/api/files/read', 'POST', { path })
+    }
+    if (typeof data.data !== 'string' || data.path !== path) throw new Error('设备未返回所选文件')
+    downloadBlob(new Blob([base64ToBytes(data.data)]), path.split('/').pop())
+  }
+
+  function quarantineDirectory() {
+    const dir = normalizePath(state.currentPath)
+    if (dir.split('/').pop() === 'DatabaseQuarantine') return dir
+    if (state.files.some(item => item.isDirectory && item.name === 'DatabaseQuarantine')) {
+      return joinPath(dir, 'DatabaseQuarantine')
+    }
+    return null
+  }
+
+  async function exportQuarantine() {
+    const path = quarantineDirectory()
+    if (!path) return
+    const button = el('btnQuarantineExport')
+    button.disabled = true
+    button.textContent = '正在导出…'
+    try {
+      const resp = await fetch('/api/files/quarantine-export', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path })
+      })
+      if (!resp.ok) throw new Error((await resp.json()).message || '导出失败')
+      downloadBlob(await resp.blob(), path.replaceAll('/', '-') + '.zip')
+    } finally {
+      button.disabled = false
+      button.textContent = '导出隔离库 ZIP'
+    }
   }
 
   async function deleteSelectedFile() {
@@ -2454,7 +2500,8 @@
     })
     el('btnUploadFile').addEventListener('click', () => uploadSelectedLocalFile().catch(showError))
     el('btnFilePreview').addEventListener('click', () => previewSelectedFile().catch(showError))
-    el('btnFileDownload').addEventListener('click', downloadSelectedFile)
+    el('btnFileDownload').addEventListener('click', () => downloadSelectedFile().catch(showError))
+    el('btnQuarantineExport').addEventListener('click', () => exportQuarantine().catch(showError))
     el('btnFileSave').addEventListener('click', () => saveSelectedFileEdit().catch(showError))
     el('btnFileDelete').addEventListener('click', () => deleteSelectedFile().catch(showError))
 
