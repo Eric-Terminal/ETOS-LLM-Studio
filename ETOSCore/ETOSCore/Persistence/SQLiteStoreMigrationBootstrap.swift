@@ -13,6 +13,9 @@ public enum SQLiteStoreMigrationBootstrap {
 
     public static func migrateJSONStoresIfNeeded() {
         Persistence.bootstrapGRDBStoreOnLaunch()
+        guard !DatabaseEncryptionManager.shared.requiresManualUnlock,
+              !Persistence.hasPendingLaunchRecoveryRequest(),
+              Persistence.currentLaunchUnavailableIssue() == nil else { return }
 
         _ = WorldbookStore.shared.loadWorldbooks()
         _ = ShortcutToolStore.loadTools()
@@ -28,9 +31,11 @@ public enum SQLiteStoreMigrationBootstrap {
 
 @MainActor
 public final class AppLaunchStateMachine: ObservableObject {
-    public enum Phase: Equatable {
+    public enum Phase: Equatable, Sendable {
         case idle
         case waitingForDatabaseUnlock
+        case waitingForDatabaseRecovery(Persistence.LaunchRecoveryRequest)
+        case persistenceUnavailable(Persistence.LaunchUnavailableIssue)
         case preparingPersistence
         case warmingServices
         case ready
@@ -47,6 +52,16 @@ public final class AppLaunchStateMachine: ObservableObject {
     }
 
     public func startIfNeeded() {
+        start(retrying: false)
+    }
+
+    public func retryPersistenceStartup() {
+        guard bootstrapTask == nil else { return }
+        phase = .idle
+        start(retrying: true)
+    }
+
+    private func start(retrying: Bool) {
         guard phase == .idle else { return }
         guard bootstrapTask == nil else { return }
         guard !DatabaseEncryptionManager.shared.requiresManualUnlock else {
@@ -57,56 +72,60 @@ public final class AppLaunchStateMachine: ObservableObject {
         phase = .preparingPersistence
 
         bootstrapTask = Task { [weak self] in
+            defer { self?.bootstrapTask = nil }
             let persistenceSignpost = TelemetrySignpost.begin(.databaseBootstrap)
             await Task.detached(priority: .userInitiated) {
-                Persistence.bootstrapGRDBStoreOnLaunch()
+                if retrying {
+                    _ = Persistence.retryPendingLaunchDatabaseCheck()
+                } else {
+                    Persistence.bootstrapGRDBStoreOnLaunch()
+                }
             }.value
             TelemetrySignpost.end(persistenceSignpost)
 
-            if Persistence.hasPendingLaunchRecoveryRequest() {
-                await MainActor.run {
-                    self?.phase = .ready
-                    self?.bootstrapTask = nil
-                    self?.logger.info("启动状态机等待用户确认启动备份恢复。")
-                }
+            guard !Task.isCancelled else { return }
+            if let blocked = Self.blockedPhase {
+                self?.phase = blocked
                 return
             }
-
-            guard !Task.isCancelled else {
-                await MainActor.run {
-                    self?.bootstrapTask = nil
-                }
-                return
-            }
-            await MainActor.run {
-                self?.phase = .warmingServices
-            }
+            self?.phase = .warmingServices
 
             let warmupSignpost = TelemetrySignpost.begin(.serviceWarmup)
-            await Task.detached(priority: .userInitiated) {
+            if retrying {
+                await AppConfigStore.shared.reloadFromPersistentStoreAndWait()
+            }
+            let providerSnapshot = await Task.detached(priority: .userInitiated) {
                 let chatService = ChatService.shared
                 await chatService.waitForInitialPersistenceStateIfNeeded()
+                return retrying ? chatService.loadProviderConfiguration() : nil
             }.value
             TelemetrySignpost.end(warmupSignpost)
 
-            guard !Task.isCancelled else {
-                await MainActor.run {
-                    self?.bootstrapTask = nil
-                }
+            guard !Task.isCancelled else { return }
+            if let blocked = Self.blockedPhase {
+                self?.phase = blocked
                 return
             }
-            await MainActor.run {
-                self?.phase = .ready
-                self?.bootstrapTask = nil
-                self?.logger.info("启动状态机已完成持久化与服务预热。")
+            if let providerSnapshot {
+                // 启动时应用已保存的选择，避免配置重载的通知与后台任务同时改写服务。
+                ChatService.shared.reloadProviders(from: providerSnapshot, persistSelection: false)
             }
-            Persistence.scheduleLaunchBackupPointAfterStartupIfEnabled()
+            self?.phase = .ready
+            self?.logger.info("启动状态机已完成持久化与服务预热。")
+            Task.detached(priority: .utility) { _ = Persistence.scheduleLaunchBackupPointAfterStartupIfEnabled() }
         }
+    }
+
+    private static var blockedPhase: Phase? {
+        if DatabaseEncryptionManager.shared.requiresManualUnlock { return .waitingForDatabaseUnlock }
+        if let request = Persistence.currentLaunchRecoveryRequest() { return .waitingForDatabaseRecovery(request) }
+        if let issue = Persistence.currentLaunchUnavailableIssue() { return .persistenceUnavailable(issue) }
+        return nil
     }
 
     public func continueAfterDatabaseUnlock() {
         guard phase == .waitingForDatabaseUnlock else { return }
         phase = .idle
-        startIfNeeded()
+        start(retrying: true)
     }
 }

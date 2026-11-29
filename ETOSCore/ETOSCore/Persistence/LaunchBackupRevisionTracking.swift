@@ -13,11 +13,10 @@ enum LaunchBackupRevisionTracking {
     private static let formatVersion = 2
 
     static func prepare(at url: URL) throws -> Revision {
-        var configuration = Persistence.databaseEncryptionHasStoredPassphrase()
+        let configuration = Persistence.databaseEncryptionHasStoredPassphrase()
             ? Persistence.makeEncryptedDatabaseConfiguration(qos: .background)
             : Persistence.makePlainDatabaseConfiguration(qos: .background)
         // 启动后用户可能已开始写入；在后台等待短事务提交，不因瞬时写锁丢掉本次备份。
-        configuration.busyMode = .timeout(5)
         let queue = try DatabaseQueue(path: url.path, configuration: configuration)
         defer { try? queue.close() }
         return try queue.write { db in

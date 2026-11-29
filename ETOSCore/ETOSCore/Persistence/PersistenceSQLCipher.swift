@@ -22,6 +22,11 @@ extension Persistence {
     }
 
     static let sqlCipherKDFIterations = DatabaseEncryptionManager.kdfIterations
+    #if os(watchOS)
+    static let databaseBusyTimeout: TimeInterval = 15
+    #else
+    static let databaseBusyTimeout: TimeInterval = 10
+    #endif
 
     static func databaseEncryptionHasStoredPassphrase() -> Bool {
         DatabaseEncryptionManager.shared.isDatabaseEncryptionEnabled
@@ -29,16 +34,17 @@ extension Persistence {
 
     public static func validateDatabaseEncryptionPassphrase(_ passphrase: Data) -> Bool {
         let targets = databaseEncryptionTargetURLs()
-        let existingDatabaseURLs = [
+        let databases = [
             targets.chatStoreURL,
             targets.configStoreURL,
             targets.memoryStoreURL
-        ].filter { FileManager.default.fileExists(atPath: $0.path) }
-
-        guard !existingDatabaseURLs.isEmpty else { return true }
-        return existingDatabaseURLs.allSatisfy { databaseURL in
-            isDatabaseHealthy(at: databaseURL, encrypted: true, passphrase: passphrase)
-        }
+        ]
+        do {
+            for url in databases where try databaseFileIsPresent(at: url) {
+                try checkDatabaseIntegrity(at: url, encrypted: true, passphrase: passphrase)
+            }
+            return true
+        } catch { return false }
     }
 
     static func makeDatabaseConfiguration(
@@ -49,7 +55,7 @@ extension Persistence {
         configuration.qos = DispatchQoS(qosClass: qos, relativePriority: 0)
         configuration.foreignKeysEnabled = true
         // 等待策略必须先于连接准备生效，切换 WAL 时也可能遇到旧连接正在释放的锁。
-        configuration.busyMode = .timeout(5)
+        configuration.busyMode = .timeout(databaseBusyTimeout)
         configuration.prepareDatabase { db in
             try prepareSQLCipherIfNeeded(db)
             try db.execute(sql: "PRAGMA foreign_keys=ON")
@@ -69,6 +75,7 @@ extension Persistence {
         var configuration = Configuration()
         configuration.qos = DispatchQoS(qosClass: qos, relativePriority: 0)
         configuration.readonly = readonly
+        configuration.busyMode = .timeout(databaseBusyTimeout)
         configuration.foreignKeysEnabled = true
         return configuration
     }
@@ -78,10 +85,7 @@ extension Persistence {
         readonly: Bool = false,
         passphrase: Data? = nil
     ) -> Configuration {
-        var configuration = Configuration()
-        configuration.qos = DispatchQoS(qosClass: qos, relativePriority: 0)
-        configuration.readonly = readonly
-        configuration.foreignKeysEnabled = true
+        var configuration = makePlainDatabaseConfiguration(qos: qos, readonly: readonly)
         configuration.prepareDatabase { db in
             if let passphrase {
                 try prepareSQLCipher(db, passphrase: passphrase)
@@ -93,40 +97,47 @@ extension Persistence {
     }
 
     static func isDatabaseHealthy(at url: URL, encrypted: Bool? = nil, passphrase: Data? = nil) -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return true }
         do {
-            let configuration = encrypted == true
-                ? makeEncryptedDatabaseConfiguration(readonly: true, passphrase: passphrase)
-                : makePlainDatabaseConfiguration(readonly: true)
-            let queue = try DatabaseQueue(path: url.path, configuration: configuration)
-            defer { try? queue.close() }
-            let result = try queue.read { db in
-                try String.fetchOne(db, sql: "PRAGMA quick_check(1)")?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            return result?.caseInsensitiveCompare("ok") == .orderedSame
+            guard try databaseFileIsPresent(at: url) else { return true }
+            try checkDatabaseIntegrity(at: url, encrypted: encrypted ?? databaseEncryptionHasStoredPassphrase(), passphrase: passphrase)
+            return true
         } catch {
-            if encrypted == nil && databaseEncryptionHasStoredPassphrase() {
-                return isDatabaseHealthy(at: url, encrypted: true)
-            }
             return false
         }
     }
 
-    static func copyDatabaseForLaunchBackup(sourceURL: URL, destinationURL: URL, encrypted: Bool? = nil, passphrase: Data? = nil) throws {
+    static func checkDatabaseIntegrity(at url: URL, encrypted: Bool, passphrase: Data? = nil) throws {
+        let config = encrypted ? makeEncryptedDatabaseConfiguration(readonly: true, passphrase: passphrase)
+            : makePlainDatabaseConfiguration(readonly: true)
+        let queue = try DatabaseQueue(path: url.path, configuration: config)
+        defer { try? queue.close() }
+        try queue.read { db in
+            guard try String.fetchOne(db, sql: "PRAGMA quick_check(1)") == "ok" else {
+                throw DatabaseRecoveryError.integrityCheckFailed
+            }
+        }
+    }
+
+    static func copyDatabaseForLaunchBackup(sourceURL: URL, destinationURL: URL, encrypted: Bool? = nil, passphrase: Data? = nil,
+                                            destinationEncrypted: Bool? = nil) throws {
         try ensureDirectoryExists(destinationURL.deletingLastPathComponent())
         try removeItemIfExists(at: destinationURL)
         removeSQLiteSidecars(at: destinationURL)
 
         let isEncrypted = encrypted ?? databaseEncryptionHasStoredPassphrase()
-        if isEncrypted {
-            var sourceConfiguration = makeEncryptedDatabaseConfiguration(passphrase: passphrase)
-            sourceConfiguration.busyMode = .timeout(5)
+        let encryptOutput = destinationEncrypted ?? isEncrypted
+        if isEncrypted || encryptOutput {
+            let sourceConfiguration = isEncrypted ? makeEncryptedDatabaseConfiguration(passphrase: passphrase) : makePlainDatabaseConfiguration()
             let source = try DatabaseQueue(path: sourceURL.path, configuration: sourceConfiguration)
             defer { try? source.close() }
             try source.writeWithoutTransaction { db in
-                if let passphrase { try attachDatabase(db, path: destinationURL.path, schema: "encrypted", key: passphrase) }
-                else { try attachCurrentPassphraseDatabase(db, path: destinationURL.path, schema: "encrypted") }
+                if !encryptOutput {
+                    try db.execute(sql: "ATTACH DATABASE ? AS encrypted KEY ''", arguments: [destinationURL.path])
+                } else if let passphrase {
+                    try attachDatabase(db, path: destinationURL.path, schema: "encrypted", key: passphrase)
+                } else {
+                    try attachCurrentPassphraseDatabase(db, path: destinationURL.path, schema: "encrypted")
+                }
                 defer { try? db.execute(sql: "DETACH DATABASE encrypted") }
                 // 导出多个表须固定同一读取事务，且保留 SQLite 头部的业务版本标记。
                 try db.inTransaction(.deferred) {
@@ -138,7 +149,8 @@ extension Persistence {
                     return .commit
                 }
             }
-            let destination = try DatabaseQueue(path: destinationURL.path, configuration: makeEncryptedDatabaseConfiguration(passphrase: passphrase))
+            let outputConfiguration = encryptOutput ? makeEncryptedDatabaseConfiguration(passphrase: passphrase) : makePlainDatabaseConfiguration()
+            let destination = try DatabaseQueue(path: destinationURL.path, configuration: outputConfiguration)
             defer { try? destination.close() }
             try destination.writeWithoutTransaction { db in
                 try db.execute(sql: "PRAGMA journal_mode=DELETE")
@@ -147,8 +159,7 @@ extension Persistence {
             return
         }
 
-        var sourceConfiguration = makePlainDatabaseConfiguration(readonly: true)
-        sourceConfiguration.busyMode = .timeout(5)
+        let sourceConfiguration = makePlainDatabaseConfiguration(readonly: true)
         let destinationConfiguration = makePlainDatabaseConfiguration()
         let source = try DatabaseQueue(path: sourceURL.path, configuration: sourceConfiguration)
         defer { try? source.close() }
@@ -196,6 +207,8 @@ extension Persistence {
         passphrase: String,
         confirmation: String
     ) throws {
+        databaseReplacementLock.lock()
+        defer { databaseReplacementLock.unlock() }
         guard !databaseEncryptionHasStoredPassphrase() else {
             try changeDatabaseEncryptionPassphrase(
                 currentPassphrase: passphrase,
@@ -251,6 +264,8 @@ extension Persistence {
     }
 
     static func disableDatabaseEncryption(passphrase: String) throws {
+        databaseReplacementLock.lock()
+        defer { databaseReplacementLock.unlock() }
         let manager = DatabaseEncryptionManager.shared
         let shouldStorePassphraseInKeychain = manager.storesPassphraseInKeychain
         try manager.verify(passphrase: passphrase)
@@ -296,6 +311,8 @@ extension Persistence {
         newPassphrase: String,
         confirmation: String
     ) throws {
+        databaseReplacementLock.lock()
+        defer { databaseReplacementLock.unlock() }
         let manager = DatabaseEncryptionManager.shared
         let shouldStorePassphraseInKeychain = manager.storesPassphraseInKeychain
         try manager.verify(passphrase: currentPassphrase)
@@ -453,7 +470,6 @@ private extension Persistence {
         let queue = try DatabaseQueue(path: databaseURL.path, configuration: configuration)
         do {
             try queue.read { db in
-                try db.execute(sql: "PRAGMA busy_timeout=5000")
                 _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master")
             }
         } catch {

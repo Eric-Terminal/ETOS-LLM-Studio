@@ -28,6 +28,7 @@ extension Persistence {
         grdbStoreLock.lock()
         defer { grdbStoreLock.unlock() }
 
+        guard !isDatabaseBlocked(.chat) else { return nil }
         if let store = cachedGRDBStore {
             return store
         }
@@ -38,27 +39,19 @@ extension Persistence {
             return nil
         }
 
-        migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
         do {
+            let url = databaseURL(for: .chat)
+            try prepareActiveDatabase(at: url)
             let store = try PersistenceGRDBStore(chatsDirectory: getChatsDirectory())
+            try protectDatabaseFiles(at: url)
+            migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
             cachedGRDBStore = store
             lastGRDBStoreInitializationFailedAt = nil
             logger.info("GRDB 持久化已启用。")
             return store
         } catch {
-            if quarantineDatabaseAfterInitializationFailure(kind: .chat, error: error) {
-                do {
-                    let store = try PersistenceGRDBStore(chatsDirectory: getChatsDirectory())
-                    cachedGRDBStore = store
-                    lastGRDBStoreInitializationFailedAt = nil
-                    logger.info("聊天数据库已自动重建，GRDB 持久化继续启用。")
-                    return store
-                } catch {
-                    logger.error("聊天数据库自动重建后仍初始化失败: \(String(describing: error))")
-                }
-            }
+            recordDatabaseFailure(error, kind: .chat)
             lastGRDBStoreInitializationFailedAt = Date()
-            logger.error("GRDB 持久化初始化失败，已自动回退到 JSON: \(String(describing: error))")
             return nil
         }
     }
@@ -80,12 +73,10 @@ extension Persistence {
     static func activeAuxiliaryStore(kind: AuxiliaryStoreKind) -> PersistenceAuxiliaryGRDBStore? {
         guard shouldUseGRDBStore() else { return nil }
         guard !DatabaseEncryptionManager.shared.requiresManualUnlock else { return nil }
-        var shouldPersistRecoveryNotice = false
-        let resolvedStore: PersistenceAuxiliaryGRDBStore? = {
-            // 字典查询与引用保留必须和初始化、清空共用同一把锁。
-            auxiliaryStoreLock.lock()
-            defer { auxiliaryStoreLock.unlock() }
-
+        let launchKind: LaunchDatabaseKind = kind == .config ? .config : .memory
+        // 字典查询与引用保留必须和初始化、清空共用同一把锁。
+        return auxiliaryStoreLock.withLock {
+            guard !isDatabaseBlocked(launchKind) else { return nil }
             if let store = cachedAuxiliaryStores[kind] {
                 return store
             }
@@ -98,47 +89,22 @@ extension Persistence {
 
             do {
                 let databaseURL = auxiliaryStoreDatabaseURL(for: kind)
-                migrateLegacyAuxiliaryStoreFileIfNeeded(kind: kind, targetURL: databaseURL)
+                try prepareActiveDatabase(at: databaseURL)
+                try migrateLegacyAuxiliaryStoreFileIfNeeded(kind: kind, targetURL: databaseURL)
                 let store = try PersistenceAuxiliaryGRDBStore(
                     databaseURL: databaseURL,
                     loggerCategory: kind.loggerCategory
                 )
+                try protectDatabaseFiles(at: databaseURL)
                 cachedAuxiliaryStores[kind] = store
                 lastAuxiliaryStoreInitializationFailedAt[kind] = nil
                 return store
             } catch {
-                let launchKind: LaunchDatabaseKind = kind == .config ? .config : .memory
-                // 恢复通知会写入配置分库，必须等辅助分库锁释放后再持久化。
-                if quarantineDatabaseAfterInitializationFailure(
-                    kind: launchKind,
-                    error: error,
-                    persistRecoveryNotice: false
-                ) {
-                    do {
-                        let databaseURL = auxiliaryStoreDatabaseURL(for: kind)
-                        let store = try PersistenceAuxiliaryGRDBStore(
-                            databaseURL: databaseURL,
-                            loggerCategory: kind.loggerCategory
-                        )
-                        cachedAuxiliaryStores[kind] = store
-                        lastAuxiliaryStoreInitializationFailedAt[kind] = nil
-                        shouldPersistRecoveryNotice = true
-                        logger.info("辅助数据库已自动重建(\(kind.rawValue))。")
-                        return store
-                    } catch {
-                        logger.error("辅助数据库自动重建后仍初始化失败(\(kind.rawValue)): \(String(describing: error))")
-                    }
-                }
+                recordDatabaseFailure(error, kind: launchKind)
                 lastAuxiliaryStoreInitializationFailedAt[kind] = Date()
-                logger.error("辅助存储初始化失败(\(kind.rawValue)): \(String(describing: error))")
                 return nil
             }
-        }()
-
-        if shouldPersistRecoveryNotice {
-            persistPendingLaunchRecoveryNotice()
         }
-        return resolvedStore
     }
 
     static func auxiliaryStoreDatabaseURL(for kind: AuxiliaryStoreKind) -> URL {
@@ -159,39 +125,19 @@ extension Persistence {
         getChatsDirectory().appendingPathComponent(kind.rawValue, isDirectory: false)
     }
 
-    private static func migrateLegacyAuxiliaryStoreFileIfNeeded(kind: AuxiliaryStoreKind, targetURL: URL) {
+    private static func migrateLegacyAuxiliaryStoreFileIfNeeded(kind: AuxiliaryStoreKind, targetURL: URL) throws {
         let legacyURL = legacyAuxiliaryStoreDatabaseURL(for: kind)
         guard legacyURL.standardizedFileURL.path != targetURL.standardizedFileURL.path else { return }
 
-        let fileManager = FileManager.default
-        let legacyPaths = [legacyURL.path, legacyURL.path + "-wal", legacyURL.path + "-shm"]
-        let hasLegacyFiles = legacyPaths.contains { fileManager.fileExists(atPath: $0) }
-        guard hasLegacyFiles else { return }
-
+        guard try !databaseFileIsPresent(at: targetURL), try databaseFileIsPresent(at: legacyURL) else { return }
+        // 原样迁移旧库，损坏或加密状态留给新位置的统一检查；复制失败时保留完整源文件组。
         do {
-            try ensureDirectoryExists(targetURL.deletingLastPathComponent())
+            try copySQLiteFileAndSidecarsIfExists(at: legacyURL, to: targetURL)
         } catch {
-            logger.error("准备辅助存储目录失败(\(kind.rawValue)): \(error.localizedDescription)")
-            return
+            try removeSQLiteDatabaseAndSidecarsIfPresent(at: targetURL)
+            throw error
         }
-
-        let targetPaths = [targetURL.path, targetURL.path + "-wal", targetURL.path + "-shm"]
-        let targetAlreadyExists = targetPaths.contains { fileManager.fileExists(atPath: $0) }
-        if targetAlreadyExists {
-            logger.warning("辅助存储目标路径已存在，跳过旧路径迁移: \(targetURL.path)")
-            return
-        }
-
-        for suffix in ["", "-wal", "-shm"] {
-            let sourcePath = legacyURL.path + suffix
-            guard fileManager.fileExists(atPath: sourcePath) else { continue }
-            let destinationPath = targetURL.path + suffix
-            do {
-                try fileManager.moveItem(atPath: sourcePath, toPath: destinationPath)
-            } catch {
-                logger.error("迁移辅助存储文件失败(\(kind.rawValue)) \(sourcePath) -> \(destinationPath): \(error.localizedDescription)")
-            }
-        }
+        try removeSQLiteDatabaseAndSidecarsIfPresent(at: legacyURL)
 
         logger.info("辅助存储文件路径已迁移(\(kind.rawValue)): \(legacyURL.path) -> \(targetURL.path)")
     }
@@ -220,19 +166,7 @@ extension Persistence {
             logger.info("数据库加密处于手动解锁模式，启动期等待用户输入主密码。")
             return
         }
-        let launchPreparation = prepareDatabasesForLaunchIfNeeded()
-        guard !launchPreparation.hasPendingRecoveryRequest else {
-            logger.warning("启动阶段检测到可恢复的数据库损坏，等待用户确认。")
-            return
-        }
-        let grdbStore = activeGRDBStore()
-        _ = activeAuxiliaryStore(kind: .config)
-        _ = activeAuxiliaryStore(kind: .memory)
-        if launchPreparation.needsChatFTSRebuild {
-            let interval = TelemetrySignpost.begin(.databaseFTSRebuild)
-            defer { TelemetrySignpost.end(interval) }
-            grdbStore?.rebuildMessagesFTSIndex()
-        }
+        prepareDatabasesForLaunchIfNeeded()
     }
 
     public static func legacyJSONMigrationStatus() -> LegacyJSONMigrationStatus {
@@ -298,28 +232,37 @@ extension Persistence {
 
         launchBackupAndRecoveryLock.lock()
         hasPreparedLaunchDatabases = false
-        launchPreparationResult = LaunchPreparationResult()
+        launchFailures.removeAll()
+        recoveryPromptDismissed = false
         hasCreatedLaunchBackupPoint = false
         hasScheduledLaunchBackupPoint = false
-        pendingLaunchRecoveryNotice = nil
-        pendingLaunchRecoveryRequest = nil
-        pendingLaunchRecoveryKinds = []
         launchBackupAndRecoveryLock.unlock()
+        launchNoticeLock.withLock { pendingLaunchRecoveryNotice = nil }
     }
 
     public static func consumeLaunchRecoveryNotice() -> String? {
-        launchBackupAndRecoveryLock.lock()
-        let pending = pendingLaunchRecoveryNotice
-        pendingLaunchRecoveryNotice = nil
-        launchBackupAndRecoveryLock.unlock()
-
-        let message = pending ?? readAppConfigText(key: launchRecoveryNoticeKey)
-        deleteAppConfig(key: launchRecoveryNoticeKey)
-        return message
+        launchNoticeLock.withLock {
+            let pending = pendingLaunchRecoveryNotice
+            pendingLaunchRecoveryNotice = nil
+            // 引导完成前不抢先打开配置库；内存通知可以独立交付给界面。
+            guard launchBackupAndRecoveryLock.withLock({ hasPreparedLaunchDatabases && launchFailures[.config] == nil }) else {
+                return pending
+            }
+            let stored = withConfigDatabaseWrite { db -> String? in
+                let message = try String.fetchOne(db, sql: "SELECT value_text FROM app_config WHERE key = ?",
+                                                  arguments: [launchRecoveryNoticeKey])
+                if message != nil {
+                    try db.execute(sql: "DELETE FROM app_config WHERE key = ?", arguments: [launchRecoveryNoticeKey])
+                }
+                return message
+            }
+            return pending ?? (stored ?? nil)
+        }
     }
 
     public static func auxiliaryBlobExists(forKey key: String) -> Bool {
         let targetStore = activeAuxiliaryStore(forKey: key)
+        guard targetStore != nil || allowsLegacyFileFallback else { return false }
         if targetStore?.auxiliaryBlobExists(forKey: key) == true {
             return true
         }
@@ -334,6 +277,7 @@ extension Persistence {
 
     public static func loadAuxiliaryBlob<T: Decodable>(_ type: T.Type, forKey key: String) -> T? {
         let targetStore = activeAuxiliaryStore(forKey: key)
+        guard targetStore != nil || allowsLegacyFileFallback else { return nil }
         if let value = targetStore?.loadAuxiliaryBlob(type, forKey: key) {
             return value
         }
@@ -357,7 +301,7 @@ extension Persistence {
             return true
         }
 
-        guard let legacyStore = activeGRDBStore() else { return false }
+        guard allowsLegacyFileFallback, let legacyStore = activeGRDBStore() else { return false }
         return legacyStore.saveAuxiliaryBlob(value, forKey: key)
     }
 
@@ -369,7 +313,7 @@ extension Persistence {
         if let targetStore = activeAuxiliaryStore(forKey: key) {
             didHandle = true
             didSucceed = targetStore.removeAuxiliaryBlob(forKey: key) && didSucceed
-        }
+        } else if !allowsLegacyFileFallback { return false }
         if let legacyStore = activeGRDBStore() {
             didHandle = true
             didSucceed = legacyStore.removeAuxiliaryBlob(forKey: key) && didSucceed

@@ -127,6 +127,17 @@ extension ChatService {
 
         let task = Task.detached(priority: priority) { [weak self] in
             guard let self else { return }
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            guard !DatabaseEncryptionManager.shared.requiresManualUnlock,
+                  !Persistence.hasPendingLaunchRecoveryRequest(),
+                  Persistence.currentLaunchUnavailableIssue() == nil else {
+                // 系统入口可能先于启动界面加载，失败的空结果不能占用首次加载标记。
+                self.startupStateLoadLock.withLock {
+                    self.hasTriggeredStartupStateLoad = false
+                    self.startupStateLoadTask = nil
+                }
+                return
+            }
             let launchState = Self.loadLaunchPersistenceState(using: self.startupTemporarySession)
             await MainActor.run { [weak self] in
                 guard let self else { return }

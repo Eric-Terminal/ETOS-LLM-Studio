@@ -9,7 +9,7 @@
 import Foundation
 
 /// 一个组合了 Provider 和 Model 的可运行实体，包含了发起 API 请求所需的所有信息。
-public struct RunnableModel: Identifiable, Hashable {
+public struct RunnableModel: Identifiable, Hashable, Sendable {
     public var id: String { "\(provider.id.uuidString)-\(model.id.uuidString)" }
     public let provider: Provider
     public let model: Model

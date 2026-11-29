@@ -19,8 +19,13 @@ private let databaseEncryptionLogger = Logger(
 
 protocol DatabaseEncryptionPassphraseStore {
     func loadPassphrase() -> Data?
+    func checkedPassphrase() throws -> Data?
     func savePassphrase(_ passphrase: Data) -> Bool
     func deletePassphrase() -> Bool
+}
+
+extension DatabaseEncryptionPassphraseStore {
+    func checkedPassphrase() throws -> Data? { loadPassphrase() }
 }
 
 public extension Notification.Name {
@@ -68,19 +73,37 @@ public final class DatabaseEncryptionManager: @unchecked Sendable {
     private let passphraseStore: any DatabaseEncryptionPassphraseStore
     private let bootstrapStateLock = NSLock()
     private var cachedBootstrapState: DatabaseEncryptionBootstrapState
+    private var needsBootstrapRetry = false
     private let memoryPassphraseLock = NSLock()
     private var memoryPassphrase: Data?
 
     init(passphraseStore: any DatabaseEncryptionPassphraseStore = DatabaseEncryptionPassphraseStoreFactory.makeDefaultStore()) {
         self.passphraseStore = passphraseStore
-        let storedState = DatabaseEncryptionBootstrapStore.load()
-        if storedState == .disabled, passphraseStore.loadPassphrase() != nil {
-            let migratedState = DatabaseEncryptionBootstrapState(isEnabled: true, storesPassphraseInKeychain: true)
-            self.cachedBootstrapState = migratedState
-            DatabaseEncryptionBootstrapStore.save(migratedState)
-        } else {
-            self.cachedBootstrapState = storedState
+        cachedBootstrapState = .disabled
+        needsBootstrapRetry = true
+        try? resolveBootstrapStateIfNeeded()
+    }
+
+    /// 首次解锁前可能既读不到引导文件也读不到钥匙串，此时不能创建明文库。
+    func resolveBootstrapStateIfNeeded() throws {
+        try bootstrapStateLock.withLock {
+            guard needsBootstrapRetry else { return }
+            var state = try DatabaseEncryptionBootstrapStore.load()
+            if state == .disabled, try passphraseStore.checkedPassphrase() != nil {
+                state = DatabaseEncryptionBootstrapState(isEnabled: true, storesPassphraseInKeychain: true)
+                DatabaseEncryptionBootstrapStore.save(state)
+            }
+            cachedBootstrapState = state
+            needsBootstrapRetry = false
         }
+    }
+
+    var canConfirmPlaintextDatabase: Bool {
+        do {
+            try resolveBootstrapStateIfNeeded()
+            guard !isDatabaseEncryptionEnabled, !hasMemoryPassphrase else { return false }
+            return try passphraseStore.checkedPassphrase() == nil
+        } catch { return false }
     }
 
     public var hasStoredPassphrase: Bool {
@@ -264,6 +287,7 @@ public final class DatabaseEncryptionManager: @unchecked Sendable {
     private func saveBootstrapState(_ state: DatabaseEncryptionBootstrapState) {
         bootstrapStateLock.lock()
         cachedBootstrapState = state
+        needsBootstrapRetry = false
         bootstrapStateLock.unlock()
         DatabaseEncryptionBootstrapStore.save(state)
     }
@@ -317,11 +341,12 @@ public final class DatabaseEncryptionManager: @unchecked Sendable {
 enum DatabaseEncryptionBootstrapStore {
     private static let fileName = "database-encryption-bootstrap.json"
 
-    static func load() -> DatabaseEncryptionBootstrapState {
-        guard let data = try? Data(contentsOf: fileURL()) else {
+    static func load() throws -> DatabaseEncryptionBootstrapState {
+        do {
+            return try JSONDecoder().decode(DatabaseEncryptionBootstrapState.self, from: Data(contentsOf: fileURL()))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return .disabled
         }
-        return (try? JSONDecoder().decode(DatabaseEncryptionBootstrapState.self, from: data)) ?? .disabled
     }
 
     static func save(_ state: DatabaseEncryptionBootstrapState) {
@@ -393,6 +418,10 @@ private struct DatabaseEncryptionKeychainPassphraseStore: DatabaseEncryptionPass
     private static let resolvedAccessGroup = resolveAccessGroup()
 
     func loadPassphrase() -> Data? {
+        try? checkedPassphrase()
+    }
+
+    func checkedPassphrase() throws -> Data? {
         var query = makeBaseQuery()
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -406,7 +435,7 @@ private struct DatabaseEncryptionKeychainPassphraseStore: DatabaseEncryptionPass
             return nil
         default:
             databaseEncryptionLogger.error("读取数据库主密码失败: \(status)")
-            return nil
+            throw DatabaseEncryptionManager.DatabaseEncryptionError.passphraseUnavailable
         }
     }
 

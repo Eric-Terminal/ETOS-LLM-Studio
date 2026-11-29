@@ -10,16 +10,6 @@ import Foundation
 import GRDB
 import os.log
 
-enum DatabaseMaintenanceLaunchDeferral {
-    static let delayNanoseconds: UInt64 = {
-        #if os(watchOS)
-        return 30_000_000_000
-        #else
-        return 8_000_000_000
-        #endif
-    }()
-}
-
 /// GRDB 持久化存储实现（会话、消息、请求日志、Daily Pulse 等）。
 final class PersistenceGRDBStore {
     enum MetaKey {
@@ -77,7 +67,10 @@ final class PersistenceGRDBStore {
             let interval = TelemetrySignpost.begin(.databaseSchemaMigration)
             defer { TelemetrySignpost.end(interval) }
             try migrateSchemaIfNeeded()
-        } catch { try? dbPool.close(); throw error }
+        } catch {
+            try? dbPool.close()
+            throw Persistence.SchemaMigrationFailure(cause: error)
+        }
         if schedulesMaintenance { scheduleDatabaseMaintenanceIfNeeded() }
     }
 
@@ -937,7 +930,7 @@ final class PersistenceGRDBStore {
         let existing = try columnNames(db, table: table)
         for column in columns where !existing.contains(column) {
             throw NSError(domain: "PersistenceGRDBStore.SchemaRepair", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: String(format: NSLocalizedString("数据库表 %@ 缺少关键字段 %@，需要自动重建。", comment: "Database schema repair missing column error"), table, column)
+                NSLocalizedDescriptionKey: String(format: NSLocalizedString("数据库表 %@ 缺少关键字段 %@，无法完成迁移。", comment: ""), table, column)
             ])
         }
     }

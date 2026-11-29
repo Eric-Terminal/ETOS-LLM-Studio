@@ -357,7 +357,7 @@ private extension SnapshotBuilder {
 
         try Persistence.exportDatabaseForPlainSnapshot(sourcePool: source.dbPool, destinationURL: destinationURL)
         if case .auxiliary(.config, _) = source {
-            let copy = try DatabaseQueue(path: destinationURL.path)
+            let copy = try DatabaseQueue(path: destinationURL.path, configuration: Persistence.makePlainDatabaseConfiguration())
             try copy.write { try ProviderBalanceStore.stripSnapshots(in: $0) }
         }
 

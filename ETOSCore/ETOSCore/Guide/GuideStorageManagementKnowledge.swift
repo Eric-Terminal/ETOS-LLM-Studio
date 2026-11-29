@@ -22,7 +22,12 @@ public enum GuideStorageManagementKnowledge {
             • 清理缓存：会一次性删除应用保存的**全部语音和图片文件**，其中可能包含历史聊天里的图片语音附件、角色头像以及角色卡素材，而不仅仅是临时缩略图！除非你确认不再需要这些媒体文件，否则请谨慎使用。
             • 清理孤立数据：安全清理没有消息的空会话记录、已无任何消息引用的残留语音/图片以及失效音频记录，同时**会完整保留**角色头像与角色素材。两项清理都需要你手动确认，完成后会展示实际清理结果（待发送输入框里未发出的附件也会一并清空）。
 
+            隔离数据库检测与恢复：
+            • 如果历史聊天、模型配置或记忆曾因数据库异常被移入 DatabaseQuarantine，可在存储管理中查看隔离副本的时间、大小和可读记录数。预览会包含已提交到事务日志的记录。解锁设备后可重新检查暂时无法读取的副本。
+            • 确认恢复会替换对应分库。如果当前库已有新记录，应用会先将它归档到隔离区；恢复后仍可查看该副本。也可以手动删除不再需要的隔离副本。
+
             页面向导说明与隐私边界：
+            • 向导仅可见隔离库的数量与总字节数，无法读取隔离文件名、聊天、模型配置或记忆内容，也不能执行恢复或删除。
             • 向导在存储管理及各级浏览页只能看到扫描状态、各分类字节大小与数量统计，绝对不会读取你的文件路径、文件名、文本图片正文或数据库里的具体记录。
             • 只有在 SQL 查询页，向导可以经你原生确认帮你草拟查询语句，但向导不能执行查询，仍需你手动点击执行；向导也不能读取文件内容、替你勾选要删除的文件或确认任何清理操作。
             """ : """
@@ -40,7 +45,12 @@ public enum GuideStorageManagementKnowledge {
             • Clear Cache: deletes **all stored audio and image files**, which can include chat attachments, character avatars and roleplay card assets—not just temporary files. Use it only when you are sure you no longer need local media.
             • Clean Up Orphans: safely removes empty session entries and unreferenced audio/image files while preserving character avatars and roleplay assets. Both actions require native confirmation, clear any unsent composer attachments and report actual cleanup counts when finished.
 
+            Recovering a quarantined database:
+            • If an earlier database failure moved chats, model settings or memories into DatabaseQuarantine, open Storage Management to see the date, size and record counts of each readable copy. Counts include committed records in its transaction log. Unlock the device and retry if a copy is temporarily unavailable.
+            • Confirming a restore replaces the corresponding active database. If it already contains new records, the app archives it first so you can return to those records later. You can also delete an archived copy you no longer need.
+
             Guide support and privacy boundaries:
+            • The guide can see the number and combined size of quarantined databases. Quarantined filenames, chats, settings and memories stay private. Restoring and deleting copies require your own action.
             • Across Storage Management and its browser pages, the guide receives only scan status, category byte totals and item counts—never paths, filenames, file contents, database rows or raw error messages.
             • Only the SQL draft field can be updated via a natively confirmed guide proposal, and you must still click the native Run button yourself. The guide cannot run queries, read file contents, select files to delete or confirm storage cleanup.
             """

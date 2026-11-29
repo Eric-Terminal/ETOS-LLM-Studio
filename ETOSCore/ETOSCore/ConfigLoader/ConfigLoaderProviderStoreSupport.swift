@@ -13,6 +13,10 @@ import os.log
 extension ConfigLoader {
     /// 从 SQLite 优先加载提供商配置，必要时回退旧版 JSON 并迁移到 SQLite。
     public static func loadProviders() -> [Provider] {
+        readProviders() ?? []
+    }
+
+    static func readProviders() -> [Provider]? {
         let shouldMigrateToolCapability = !hasMigratedToolCapability()
 
         if var providers = loadProvidersFromSQLite() {
@@ -46,6 +50,7 @@ extension ConfigLoader {
             return providers
         }
 
+        guard Persistence.allowsLegacyFileFallback else { return nil }
         logger.info("正在从 \(providersDirectory.path) 加载所有提供商...")
         let legacyResult = loadProvidersFromLegacyFiles(shouldMigrateToolCapability: shouldMigrateToolCapability)
         if shouldMigrateToolCapability, legacyResult.didScanProviderDirectory {
@@ -307,7 +312,7 @@ extension ConfigLoader {
         persistedProvider.apiKeys = normalizedAPIKeys
         persistedProvider.chatEndpointPath = persistedProvider.normalizedChatEndpointPath
 
-        var providers = loadProviders()
+        guard var providers = readProviders() else { return }
         if let index = providers.firstIndex(where: { $0.id == persistedProvider.id }) {
             providers[index] = persistedProvider
         } else {
@@ -335,7 +340,7 @@ extension ConfigLoader {
         persistedProvider.apiKeys = normalizedAPIKeys
         persistedProvider.chatEndpointPath = persistedProvider.normalizedChatEndpointPath
 
-        var providers = loadProviders()
+        guard var providers = readProviders() else { return false }
         if let index = providers.firstIndex(where: { $0.id == persistedProvider.id }) {
             providers[index] = persistedProvider
         } else {
@@ -382,7 +387,7 @@ extension ConfigLoader {
     }
 
     public static func deleteProvider(_ provider: Provider) {
-        var providers = loadProviders()
+        guard var providers = readProviders() else { return }
         providers.removeAll { $0.id == provider.id }
 
         guard saveProvidersToSQLite(providers) else {

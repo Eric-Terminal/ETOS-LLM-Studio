@@ -41,7 +41,10 @@ final class PersistenceAuxiliaryGRDBStore {
             let interval = TelemetrySignpost.begin(.databaseSchemaMigration)
             defer { TelemetrySignpost.end(interval) }
             try migrateSchemaIfNeeded()
-        } catch { try? dbPool.close(); throw error }
+        } catch {
+            try? dbPool.close()
+            throw Persistence.SchemaMigrationFailure(cause: error)
+        }
         if schedulesMaintenance { scheduleDatabaseMaintenanceIfNeeded() }
     }
 

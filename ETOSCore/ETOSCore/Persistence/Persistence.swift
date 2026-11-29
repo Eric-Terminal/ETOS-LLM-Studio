@@ -62,11 +62,12 @@ public enum Persistence {
     static let launchRecoveryNoticeKey = "persistence.launchRecoveryNotice"
     static let launchBackupDirectoryName = "StartupBackups"
     static let launchBackupAndRecoveryLock = NSLock()
+    static let launchNoticeLock = NSLock()
     static var hasPreparedLaunchDatabases = false
-    static var launchPreparationResult = LaunchPreparationResult()
+    // 失败集合与弹窗状态只在 launchBackupAndRecoveryLock 内访问。
+    nonisolated(unsafe) static var launchFailures: [LaunchDatabaseKind: LaunchDatabaseFailure] = [:]
+    nonisolated(unsafe) static var recoveryPromptDismissed = false
     static var pendingLaunchRecoveryNotice: String?
-    static var pendingLaunchRecoveryRequest: LaunchRecoveryRequest?
-    static var pendingLaunchRecoveryKinds: [LaunchDatabaseKind] = []
     static var hasCreatedLaunchBackupPoint = false
     static var hasScheduledLaunchBackupPoint = false
 
@@ -91,19 +92,11 @@ public enum Persistence {
         #endif
     }
 
-    struct LaunchPreparationResult {
-        var recoverableKinds: [LaunchDatabaseKind] = []
-        var restoredKinds: [LaunchDatabaseKind] = []
-        var failedKinds: [LaunchDatabaseKind] = []
-        var missingBackupKinds: [LaunchDatabaseKind] = []
-
-        var needsChatFTSRebuild: Bool {
-            restoredKinds.contains(.chat)
-        }
-
-        var hasPendingRecoveryRequest: Bool {
-            !recoverableKinds.isEmpty
-        }
+    public struct LaunchUnavailableIssue: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let databaseNames: [String]
+        public let message: String
+        public let failureReason: String?
     }
 
     public struct LaunchRecoveryRequest: Identifiable, Equatable, Sendable {
@@ -111,11 +104,9 @@ public enum Persistence {
         public let message: String
         public let databaseNames: [String]
 
-        init(kinds: [LaunchDatabaseKind], message: String) {
-            self.id = kinds.map(\.requestIdentifier).joined(separator: ".")
-            self.message = message
-            self.databaseNames = kinds.map(\.localizedDisplayName)
-        }
+        public let canRestoreFromStartupBackup: Bool
+        public let requiresQuarantineRebuild: Bool
+        public let failureSummary: String?
     }
 
     public enum LegacyJSONMigrationStage: String, Sendable {
@@ -191,21 +182,12 @@ public enum Persistence {
         }
     }
 
-    enum LaunchDatabaseKind: CaseIterable, Sendable {
+    typealias LaunchDatabaseKind = QuarantinedDatabaseKind
+
+    public enum QuarantinedDatabaseKind: String, CaseIterable, Codable, Sendable {
         case chat
         case config
         case memory
-
-        var requestIdentifier: String {
-            switch self {
-            case .chat:
-                return "chat"
-            case .config:
-                return "config"
-            case .memory:
-                return "memory"
-            }
-        }
 
         var displayName: String {
             switch self {
@@ -218,8 +200,15 @@ public enum Persistence {
             }
         }
 
-        var localizedDisplayName: String {
-            NSLocalizedString(displayName, comment: "Launch recovery database name")
+        public var localizedDisplayName: String {
+            switch self {
+            case .chat:
+                return NSLocalizedString("聊天数据库", comment: "Launch recovery database name")
+            case .config:
+                return NSLocalizedString("配置数据库", comment: "Launch recovery database name")
+            case .memory:
+                return NSLocalizedString("记忆数据库", comment: "Launch recovery database name")
+            }
         }
     }
 

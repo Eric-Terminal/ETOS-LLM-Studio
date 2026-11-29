@@ -5,8 +5,7 @@ extension Persistence {
     /// 直接运行业务迁移，不进入启动期的隔离/重建回退；失败必须交回目录替换事务。
     static func migrateDebugDocumentDatabases(in directory: URL, paths: [String], encrypted: Bool, passphrase: Data? = nil) throws {
         if encrypted, passphrase == nil { throw DatabaseEncryptionManager.DatabaseEncryptionError.passphraseUnavailable }
-        var configuration = encrypted ? makeEncryptedDatabaseConfiguration(passphrase: passphrase) : makePlainDatabaseConfiguration()
-        configuration.busyMode = .timeout(5)
+        let configuration = encrypted ? makeEncryptedDatabaseConfiguration(passphrase: passphrase) : makePlainDatabaseConfiguration()
         let access = LocalDebugFileAccess(root: directory)
         for path in paths {
             // 未提供的数据库交给正常启动流程创建，不能抢先创建新库而遮蔽旧位置的辅助库。

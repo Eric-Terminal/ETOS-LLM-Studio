@@ -27,9 +27,9 @@ extension WorldbookStore {
             return cachedWorldbooks
         }
 
-        if canUseGRDB,
-           let storedWorldbooks = loadWorldbooksFromSQLite(),
-           !storedWorldbooks.isEmpty {
+        let stored = canUseGRDB ? loadWorldbooksFromSQLite() : nil
+        if canUseGRDB, stored == nil, !Persistence.allowsLegacyFileFallback { return [] }
+        if let storedWorldbooks = stored, !storedWorldbooks.isEmpty {
             let sortedStoredWorldbooks = deduplicatedAndSortedWorldbooks(storedWorldbooks, normalizeLegacyBudgets: true)
             updateCaches(with: sortedStoredWorldbooks)
             cleanupLegacyFilesAfterGRDBSave(removeLegacyAggregate: true)
@@ -70,6 +70,7 @@ extension WorldbookStore {
             return true
         }
 
+        guard !canUseGRDB || Persistence.allowsLegacyFileFallback else { return false }
         _ = ensureDirectoryIfNeeded()
         do {
             let destinationMap = standaloneFileURLs(for: sorted)

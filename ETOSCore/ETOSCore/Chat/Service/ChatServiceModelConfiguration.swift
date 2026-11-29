@@ -12,25 +12,26 @@ import os.log
 
 extension ChatService {
     public var configuredRunnableModels: [RunnableModel] {
-        let remoteModels = providers.flatMap { provider in
-            provider.models.map { RunnableModel(provider: provider, model: $0) }
-        }
-        return orderedRunnableModels(from: remoteModels)
+        configuredRunnableModels(from: providers)
     }
 
     public var activatedRunnableModels: [RunnableModel] {
-        configuredRunnableModels.filter { runnable in
-            guard runnable.model.isActivated else { return false }
-            guard LocalModelProviderBridge.isLocalRunnableModel(runnable) else { return true }
-            return localModelRecord(for: runnable)?.isActivated == true
-        }
+        configuredRunnableModels.filter(isRunnableModelActivated)
     }
 
     public var activatedConversationModels: [RunnableModel] {
-        activatedRunnableModels.filter { runnable in
-            guard runnable.model.isConversationModel else { return false }
-            return localModelRecord(for: runnable, requiresExistingFile: false)?.isSpeechTranscriptionModel != true
-        }
+        activatedRunnableModels.filter(isConversationModel)
+    }
+
+    private func isRunnableModelActivated(_ runnable: RunnableModel) -> Bool {
+        guard runnable.model.isActivated else { return false }
+        guard LocalModelProviderBridge.isLocalRunnableModel(runnable) else { return true }
+        return localModelRecord(for: runnable)?.isActivated == true
+    }
+
+    private func isConversationModel(_ runnable: RunnableModel) -> Bool {
+        guard runnable.model.isConversationModel else { return false }
+        return localModelRecord(for: runnable, requiresExistingFile: false)?.isSpeechTranscriptionModel != true
     }
 
     public var activatedChatModels: [RunnableModel] {
@@ -76,7 +77,10 @@ extension ChatService {
         return activatedSpeechModels.first
     }
 
-    func orderedRunnableModels(from models: [RunnableModel]) -> [RunnableModel] {
+    private func configuredRunnableModels(from providers: [Provider]) -> [RunnableModel] {
+        let models = providers.flatMap { provider in
+            provider.models.map { RunnableModel(provider: provider, model: $0) }
+        }
         guard !models.isEmpty else { return [] }
         let currentIDs = models.map(\.id)
         let storedIDs = AppConfigStore.stringArrayValue(
@@ -97,8 +101,9 @@ extension ChatService {
         return orderedIDs.compactMap { modelByID[$0] }
     }
 
-    func reconcileStoredModelOrder() {
-        let currentIDs = providers.flatMap { provider in
+    func reconcileStoredModelOrder(for loadedProviders: [Provider]? = nil) {
+        guard Persistence.allowsLegacyFileFallback || Persistence.activeAuxiliaryStore(kind: .config) != nil else { return }
+        let currentIDs = (loadedProviders ?? providers).flatMap { provider in
             provider.models.map { RunnableModel(provider: provider, model: $0).id }
         }
         let storedIDs = AppConfigStore.stringArrayValue(
@@ -124,8 +129,9 @@ extension ChatService {
         }
     }
 
-    func reconcileStoredProviderOrder() {
-        let currentIDs = providers.map { $0.id.uuidString }
+    func reconcileStoredProviderOrder(for loadedProviders: [Provider]? = nil) {
+        guard Persistence.allowsLegacyFileFallback || Persistence.activeAuxiliaryStore(kind: .config) != nil else { return }
+        let currentIDs = (loadedProviders ?? providers).map { $0.id.uuidString }
         let storedIDs = AppConfigStore.stringArrayValue(
             for: .providerOrderIDs,
             defaultValue: []
@@ -245,18 +251,10 @@ extension ChatService {
     }
 
     public func reloadAppConfigBackedModelState() {
-        providers = synchronizedProviders(preferRecordBasics: true)
-        reconcileStoredProviderOrder()
-        reconcileStoredModelOrder()
-        providersSubject.send(providers)
-        let selectedID = AppConfigStore.textValue(
-            for: .selectedRunnableModelID,
-            legacyUserDefaultsKey: Self.selectedRunnableModelStorageKey
-        )
-        let nextModel = selectedID.isEmpty
-            ? activatedConversationModels.first
-            : activatedConversationModels.first { $0.id == selectedID } ?? activatedConversationModels.first
-        selectedModelSubject.send(nextModel)
+        let snapshot = loadProviderConfiguration()
+        providers = snapshot.providers
+        providersSubject.send(snapshot.providers)
+        selectedModelSubject.send(snapshot.selectedModel())
     }
 
     public func reloadLocalModelsAndAppConfigBackedModelState() {
@@ -270,25 +268,42 @@ extension ChatService {
     }
 
     public func reloadProviders() {
-        logger.info("正在重新加载提供商配置...")
-        let currentSelectedID = selectedModelSubject.value?.id
+        reloadProviders(from: loadProviderConfiguration(), persistSelection: true)
+    }
 
-        self.providers = synchronizedProviders(preferRecordBasics: true)
-        self.reconcileStoredProviderOrder()
-        self.reconcileStoredModelOrder()
+    struct ProviderConfigurationSnapshot: Sendable {
+        let providers: [Provider]
+        let conversationModels: [RunnableModel]
+        let storedModelID: String
 
-        let allRunnable = activatedConversationModels
-        var newSelectedModel: RunnableModel?
-        if let currentID = currentSelectedID {
-            newSelectedModel = allRunnable.first { $0.id == currentID }
+        func selectedModel(preserving currentID: String? = nil) -> RunnableModel? {
+            let preferredID = currentID ?? storedModelID
+            return conversationModels.first { $0.id == preferredID } ?? conversationModels.first
         }
-        if newSelectedModel == nil {
-            newSelectedModel = allRunnable.first
-        }
+    }
 
+    func loadProviderConfiguration() -> ProviderConfigurationSnapshot {
+        let loaded = synchronizedProviders(preferRecordBasics: true)
+        reconcileStoredProviderOrder(for: loaded)
+        reconcileStoredModelOrder(for: loaded)
+        return ProviderConfigurationSnapshot(
+            providers: loaded,
+            conversationModels: configuredRunnableModels(from: loaded).filter {
+                isRunnableModelActivated($0) && isConversationModel($0)
+            },
+            storedModelID: AppConfigStore.textValue(
+                for: .selectedRunnableModelID,
+                legacyUserDefaultsKey: Self.selectedRunnableModelStorageKey
+            )
+        )
+    }
+
+    func reloadProviders(from snapshot: ProviderConfigurationSnapshot, persistSelection: Bool) {
+        providers = snapshot.providers
+        let newSelectedModel = snapshot.selectedModel(preserving: selectedModelSubject.value?.id)
         selectedModelSubject.send(newSelectedModel)
-        persistSelectedRunnableModelID(newSelectedModel?.id)
-        providersSubject.send(self.providers)
+        if persistSelection { persistSelectedRunnableModelID(newSelectedModel?.id) }
+        providersSubject.send(snapshot.providers)
 
         logger.info("提供商配置已刷新，并已更新当前选中模型。")
     }

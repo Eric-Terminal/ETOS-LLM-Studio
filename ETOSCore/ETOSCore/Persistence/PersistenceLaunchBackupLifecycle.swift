@@ -17,7 +17,7 @@ extension Persistence {
         defer { databaseReplacementLock.unlock() }
         cleanupInterruptedLaunchBackupInstalls()
         guard isLaunchBackupEnabled() else { return }
-        guard !hasPendingLaunchRecoveryRequest() else { return }
+        guard launchBackupAndRecoveryLock.withLock({ launchFailures.isEmpty }) else { return }
 
         launchBackupAndRecoveryLock.lock()
         if hasCreatedLaunchBackupPoint {
@@ -44,7 +44,7 @@ extension Persistence {
     @discardableResult
     public static func scheduleLaunchBackupPointAfterStartupIfEnabled(delay: TimeInterval) -> Task<Void, Never>? {
         guard isLaunchBackupEnabled() else { return nil }
-        guard !hasPendingLaunchRecoveryRequest() else { return nil }
+        guard launchBackupAndRecoveryLock.withLock({ launchFailures.isEmpty }) else { return nil }
 
         launchBackupAndRecoveryLock.lock()
         if hasScheduledLaunchBackupPoint || hasCreatedLaunchBackupPoint {
@@ -63,205 +63,108 @@ extension Persistence {
         }
     }
 
-    static func prepareDatabasesForLaunchIfNeeded() -> LaunchPreparationResult {
-        launchBackupAndRecoveryLock.lock()
-        if hasPreparedLaunchDatabases {
-            let cached = launchPreparationResult
-            launchBackupAndRecoveryLock.unlock()
-            return cached
-        }
-        hasPreparedLaunchDatabases = true
-        launchBackupAndRecoveryLock.unlock()
-
+    static func prepareDatabasesForLaunchIfNeeded() {
+        databaseReplacementLock.lock()
+        defer { databaseReplacementLock.unlock() }
+        guard !launchBackupAndRecoveryLock.withLock({ hasPreparedLaunchDatabases }) else { return }
         cleanupInterruptedLaunchBackupInstalls()
-        guard isLaunchBackupEnabled() else {
-            clearLaunchRecoveryNotice()
-            clearPendingLaunchRecoveryRequest()
-            return cacheLaunchPreparationResult(LaunchPreparationResult())
-        }
-
-        var result = LaunchPreparationResult()
-        for kind in LaunchDatabaseKind.allCases {
+        for kind in LaunchDatabaseKind.allCases where !isDatabaseBlocked(kind) {
             let interval = TelemetrySignpost.begin(.launchDatabaseHealthCheck)
-            let healthy = isSQLiteDatabaseHealthy(at: databaseURL(for: kind))
-            TelemetrySignpost.end(interval)
-            guard healthy else {
-                if hasUsableLaunchBackup(for: kind) {
-                    result.recoverableKinds.append(kind)
-                } else {
-                    result.missingBackupKinds.append(kind)
+            defer { TelemetrySignpost.end(interval) }
+            let url = databaseURL(for: kind)
+            do {
+                try protectDatabaseFiles(at: launchBackupURL(for: kind))
+                try protectDatabasePath(url.deletingLastPathComponent().appendingPathComponent("DatabaseQuarantine"))
+            } catch {
+                logger.warning("无法更新备份目录的数据保护属性（\(kind.rawValue)）：\(error.localizedDescription)")
+            }
+            do {
+                try prepareActiveDatabase(at: url)
+                if try databaseFileIsPresent(at: url) {
+                    try checkDatabaseIntegrity(at: url, encrypted: databaseEncryptionHasStoredPassphrase())
                 }
-                continue
+                // 物理检查成功还不足以开放服务，真实连接必须能完成既有迁移。
+                switch kind {
+                case .chat: _ = activeGRDBStore()
+                case .config: _ = activeAuxiliaryStore(kind: .config)
+                case .memory: _ = activeAuxiliaryStore(kind: .memory)
+                }
+            } catch {
+                recordDatabaseFailure(error, kind: kind)
             }
         }
-
-        setPendingLaunchRecoveryRequest(for: result.recoverableKinds)
-        setLaunchRecoveryNotice(makeLaunchRecoveryNotice(from: result))
-
-        return cacheLaunchPreparationResult(result)
-    }
-
-    @discardableResult
-    private static func cacheLaunchPreparationResult(_ result: LaunchPreparationResult) -> LaunchPreparationResult {
-        launchBackupAndRecoveryLock.lock()
-        launchPreparationResult = result
-        launchBackupAndRecoveryLock.unlock()
-        return result
+        launchBackupAndRecoveryLock.withLock { hasPreparedLaunchDatabases = true }
     }
 
     private static func isLaunchBackupEnabled() -> Bool {
         if let value = readAppConfigInteger(key: launchBackupEnabledKey) {
             return value != 0
         }
-        if hasPendingLaunchRecoveryRequest() {
-            return true
-        }
-        let isEnabled = AppConfigStore.boolValue(
+        return AppConfigStore.boolValue(
             for: .syncBackupCreateOnLaunch,
             legacyUserDefaultsKey: launchBackupEnabledKey
         )
-        return isEnabled || hasPendingLaunchRecoveryRequest()
     }
 
-    private enum LaunchBackupRestoreResult {
-        case restored
-        case missingBackup
-        case failed
-    }
-
-    private static func makeLaunchRecoveryNotice(from result: LaunchPreparationResult) -> String? {
-        guard !result.restoredKinds.isEmpty || !result.failedKinds.isEmpty || !result.missingBackupKinds.isEmpty else {
-            return nil
+    static func setLaunchRecoveryNotice(_ message: String) {
+        launchNoticeLock.withLock {
+            pendingLaunchRecoveryNotice = message
+            if !isDatabaseBlocked(.config) {
+                _ = writeAppConfig(key: launchRecoveryNoticeKey, text: message, typeHint: "text")
+            }
         }
-
-        var parts: [String] = []
-        if !result.restoredKinds.isEmpty {
-            let joined = localizedDatabaseList(result.restoredKinds)
-            parts.append(String(
-                format: NSLocalizedString("已按你的确认从启动备份恢复%@。", comment: "Launch backup recovery success message"),
-                joined
-            ))
-        }
-        if !result.missingBackupKinds.isEmpty {
-            let joined = localizedDatabaseList(result.missingBackupKinds)
-            parts.append(String(
-                format: NSLocalizedString("%@损坏，但未找到可用的启动备份。", comment: "Launch backup missing message"),
-                joined
-            ))
-        }
-        if !result.failedKinds.isEmpty {
-            let joined = localizedDatabaseList(result.failedKinds)
-            parts.append(String(
-                format: NSLocalizedString("%@损坏，且从启动备份恢复失败。请尽快手动导入快照备份。", comment: "Launch backup failed message"),
-                joined
-            ))
-        }
-        if result.needsChatFTSRebuild {
-            parts.append(NSLocalizedString("聊天检索索引已重新构建。", comment: "Launch backup FTS rebuild message"))
-        }
-        return parts.joined(separator: "\n")
-    }
-
-    private static func setLaunchRecoveryNotice(
-        _ message: String?,
-        persistToConfigStore: Bool = true
-    ) {
-        launchBackupAndRecoveryLock.lock()
-        pendingLaunchRecoveryNotice = message
-        launchBackupAndRecoveryLock.unlock()
-
-        guard persistToConfigStore else { return }
-        persistPendingLaunchRecoveryNotice()
-    }
-
-    static func persistPendingLaunchRecoveryNotice() {
-        launchBackupAndRecoveryLock.lock()
-        let message = pendingLaunchRecoveryNotice
-        launchBackupAndRecoveryLock.unlock()
-
-        if let message {
-            writeAppConfig(key: launchRecoveryNoticeKey, text: message, typeHint: "text")
-        } else {
-            deleteAppConfig(key: launchRecoveryNoticeKey)
-        }
-    }
-
-    private static func clearLaunchRecoveryNotice() {
-        setLaunchRecoveryNotice(nil)
     }
 
     public static func currentLaunchRecoveryRequest() -> LaunchRecoveryRequest? {
-        launchBackupAndRecoveryLock.lock()
-        let request = pendingLaunchRecoveryRequest
-        launchBackupAndRecoveryLock.unlock()
-        return request
+        let failures = launchBackupAndRecoveryLock.withLock { recoveryPromptDismissed ? [:] : launchFailures }
+        let kinds = LaunchDatabaseKind.allCases.filter { kind in
+            guard let failure = failures[kind] else { return false }
+            return failure.category != .unavailable
+        }
+        guard !kinds.isEmpty else { return nil }
+        let available = kinds.filter { failures[$0]?.hasBackup == true }
+        return LaunchRecoveryRequest(
+            id: kinds.map(\.rawValue).joined(separator: "."),
+            message: String(format: NSLocalizedString("%@无法完成启动检查。请重试打开，或选择恢复方式。", comment: ""), localizedDatabaseList(kinds)),
+            databaseNames: kinds.map(\.localizedDisplayName),
+            canRestoreFromStartupBackup: !available.isEmpty,
+            requiresQuarantineRebuild: available.count != kinds.count,
+            failureSummary: kinds.compactMap { kind in
+                failures[kind].map { String(format: NSLocalizedString("%@：%@", comment: ""), kind.localizedDisplayName, $0.reason) }
+            }.joined(separator: "\n")
+        )
     }
 
     public static func hasPendingLaunchRecoveryRequest() -> Bool {
-        launchBackupAndRecoveryLock.lock()
-        let hasRequest = pendingLaunchRecoveryRequest != nil
-        launchBackupAndRecoveryLock.unlock()
-        return hasRequest
+        launchBackupAndRecoveryLock.withLock { launchFailures.values.contains { $0.category != .unavailable } }
     }
 
     public static func dismissPendingLaunchRecoveryRequest() {
-        clearPendingLaunchRecoveryRequest()
+        // 关闭旧版界面的提示只影响展示，仍需阻止该分库的读写和启动备份。
+        launchBackupAndRecoveryLock.withLock { recoveryPromptDismissed = true }
+    }
+
+    @discardableResult
+    public static func retryPendingLaunchDatabaseCheck() -> Bool {
+        databaseReplacementLock.lock()
+        defer { databaseReplacementLock.unlock() }
+        grdbStoreLock.withLock { lastGRDBStoreInitializationFailedAt = nil }
+        auxiliaryStoreLock.withLock { lastAuxiliaryStoreInitializationFailedAt.removeAll() }
+        resetLaunchBackupStateForSnapshotRestore()
+        bootstrapGRDBStoreOnLaunch()
+        return !DatabaseEncryptionManager.shared.requiresManualUnlock &&
+            launchBackupAndRecoveryLock.withLock { launchFailures.isEmpty }
     }
 
     public static func restorePendingLaunchBackupRequest() throws -> String {
-        let kinds: [LaunchDatabaseKind]
-        launchBackupAndRecoveryLock.lock()
-        kinds = pendingLaunchRecoveryKinds
-        launchBackupAndRecoveryLock.unlock()
-
-        guard !kinds.isEmpty else {
-            return NSLocalizedString("没有待恢复的启动备份。", comment: "No pending launch recovery")
-        }
-
-        var result = LaunchPreparationResult()
-        do {
-            try closeActiveStoresForSnapshotRestore()
-            for kind in kinds {
-                switch restoreDatabaseFromLaunchBackup(for: kind) {
-                case .restored:
-                    result.restoredKinds.append(kind)
-                case .missingBackup:
-                    result.missingBackupKinds.append(kind)
-                case .failed:
-                    result.failedKinds.append(kind)
-                }
-            }
-
-            clearPendingLaunchRecoveryRequest()
-            launchBackupAndRecoveryLock.lock()
-            launchPreparationResult = result
-            hasPreparedLaunchDatabases = false
-            hasCreatedLaunchBackupPoint = false
-            hasScheduledLaunchBackupPoint = false
-            launchBackupAndRecoveryLock.unlock()
-            bootstrapGRDBStoreOnLaunch()
-            if result.needsChatFTSRebuild {
-                activeGRDBStore()?.rebuildMessagesFTSIndex()
-            }
-
-            let message = makeLaunchRecoveryNotice(from: result)
-                ?? NSLocalizedString("启动备份已恢复。", comment: "Launch backup restored")
-            setLaunchRecoveryNotice(message)
-
-            if !result.failedKinds.isEmpty || !result.missingBackupKinds.isEmpty {
-                throw NSError(domain: "Persistence.LaunchBackupRecovery", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: message
-                ])
-            }
-            return message
-        } catch {
-            clearPendingLaunchRecoveryRequest()
-            bootstrapGRDBStoreOnLaunch()
-            throw error
-        }
+        try withLocalizedRecoveryErrors { try resolvePendingLaunchDatabases(useBackup: true) }
     }
 
-    private static func databaseURL(for kind: LaunchDatabaseKind) -> URL {
+    public static func quarantineAndRebuildPendingLaunchDatabases() throws -> String {
+        try withLocalizedRecoveryErrors { try resolvePendingLaunchDatabases(useBackup: false) }
+    }
+
+    static func databaseURL(for kind: LaunchDatabaseKind) -> URL {
         switch kind {
         case .chat:
             return getChatsDirectory().appendingPathComponent("chat-store.sqlite", isDirectory: false)
@@ -272,46 +175,32 @@ extension Persistence {
         }
     }
 
-    private static func localizedDatabaseList(_ kinds: [LaunchDatabaseKind]) -> String {
+    static func localizedDatabaseList(_ kinds: [LaunchDatabaseKind]) -> String {
         kinds.map(\.localizedDisplayName).joined(separator: NSLocalizedString("、", comment: "Database list separator"))
     }
 
-    private static func setPendingLaunchRecoveryRequest(for kinds: [LaunchDatabaseKind]) {
-        guard !kinds.isEmpty else {
-            clearPendingLaunchRecoveryRequest()
-            return
-        }
-
-        let joined = localizedDatabaseList(kinds)
-        let message = String(
-            format: NSLocalizedString("检测到%@可能已损坏。可以使用上一次启动留下的本机还原点恢复；恢复会替换对应数据库。", comment: "Pending launch recovery request message"),
-            joined
-        )
-        let request = LaunchRecoveryRequest(kinds: kinds, message: message)
-        launchBackupAndRecoveryLock.lock()
-        pendingLaunchRecoveryKinds = kinds
-        pendingLaunchRecoveryRequest = request
-        launchBackupAndRecoveryLock.unlock()
-    }
-
-    private static func clearPendingLaunchRecoveryRequest() {
-        launchBackupAndRecoveryLock.lock()
-        pendingLaunchRecoveryKinds = []
-        pendingLaunchRecoveryRequest = nil
-        launchBackupAndRecoveryLock.unlock()
-    }
-
-    private static func launchBackupURL(for kind: LaunchDatabaseKind) -> URL {
+    static func launchBackupURL(for kind: LaunchDatabaseKind) -> URL {
         let databaseURL = databaseURL(for: kind)
         let backupDirectory = databaseURL.deletingLastPathComponent()
             .appendingPathComponent(launchBackupDirectoryName, isDirectory: true)
         return backupDirectory.appendingPathComponent(databaseURL.lastPathComponent, isDirectory: false)
     }
 
-    private static func hasUsableLaunchBackup(for kind: LaunchDatabaseKind) -> Bool {
+    static func hasUsableLaunchBackup(for kind: LaunchDatabaseKind) -> Bool {
         let backupURL = launchBackupURL(for: kind)
-        return FileManager.default.fileExists(atPath: backupURL.path)
-            && isSQLiteDatabaseHealthy(at: backupURL)
+        guard FileManager.default.fileExists(atPath: backupURL.path) else { return false }
+        do {
+            try withQuarantineWorkingDirectory { directory in
+                // 备份可能早于当前加密设置。确认可迁移即可，昂贵的格式转换与索引重建留到用户确认后。
+                let copy = directory.appendingPathComponent(backupURL.lastPathComponent)
+                try copySQLiteFileAndSidecarsIfExists(at: backupURL, to: copy)
+                let encrypted = try readableQuarantineEncryption(at: copy)
+                _ = try quarantineStatistics(at: copy, kind: kind, encrypted: encrypted)
+                let configuration = encrypted ? makeEncryptedDatabaseConfiguration() : makePlainDatabaseConfiguration()
+                try migrateRecoveryCopy(at: copy, kind: kind, configuration: configuration, rebuildIndex: false)
+            }
+            return true
+        } catch { return false }
     }
 
     private static func launchBackupTemporaryURL(for backupURL: URL) -> URL {
@@ -368,89 +257,12 @@ extension Persistence {
         }
     }
 
-    private static func restoreDatabaseFromLaunchBackup(for kind: LaunchDatabaseKind) -> LaunchBackupRestoreResult {
-        let databaseURL = databaseURL(for: kind)
-        let backupURL = launchBackupURL(for: kind)
-        let fileManager = FileManager.default
-        guard fileManager.fileExists(atPath: backupURL.path),
-              isSQLiteDatabaseHealthy(at: backupURL) else {
-            logger.error("检测到数据库损坏且无可用备份(\(kind.displayName))。")
-            return .missingBackup
-        }
-
-        do {
-            try ensureDirectoryExists(databaseURL.deletingLastPathComponent())
-            try removeSQLiteDatabaseAndSidecarsIfPresent(at: databaseURL)
-            try fileManager.copyItem(at: backupURL, to: databaseURL)
-            removeSQLiteSidecars(at: databaseURL)
-            guard isSQLiteDatabaseHealthy(at: databaseURL) else {
-                logger.error("数据库恢复后完整性检查失败(\(kind.displayName))。")
-                return .failed
-            }
-            logger.info("数据库已按启动备份重建(\(kind.displayName))。")
-            return .restored
-        } catch {
-            logger.error("数据库按启动备份重建失败(\(kind.displayName)): \(error.localizedDescription)")
-            return .failed
-        }
-    }
-
-    static func quarantineDatabaseAfterInitializationFailure(
-        kind: LaunchDatabaseKind,
-        error: Error,
-        persistRecoveryNotice: Bool = true
-    ) -> Bool {
-        if hasUsableLaunchBackup(for: kind) {
-            setPendingLaunchRecoveryRequest(for: [kind])
-            logger.error("数据库初始化失败，已等待用户确认启动备份恢复(\(kind.displayName)): \(error.localizedDescription)")
-            return false
-        }
-
-        let sourceURL = databaseURL(for: kind)
-        let fileManager = FileManager.default
-        guard fileManager.fileExists(atPath: sourceURL.path) else { return false }
-
-        let timestamp = ISO8601DateFormatter()
-            .string(from: Date())
-            .replacingOccurrences(of: ":", with: "-")
-        let quarantineDirectory = sourceURL.deletingLastPathComponent()
-            .appendingPathComponent("DatabaseQuarantine", isDirectory: true)
-        let baseName = sourceURL.deletingPathExtension().lastPathComponent
-        let destinationURL = quarantineDirectory
-            .appendingPathComponent("\(baseName)-\(timestamp).sqlite", isDirectory: false)
-
-        do {
-            try ensureDirectoryExists(quarantineDirectory)
-            try moveItemIfExists(from: sourceURL, to: destinationURL)
-            try moveItemIfExists(
-                from: URL(fileURLWithPath: sourceURL.path + "-wal"),
-                to: URL(fileURLWithPath: destinationURL.path + "-wal")
-            )
-            try moveItemIfExists(
-                from: URL(fileURLWithPath: sourceURL.path + "-shm"),
-                to: URL(fileURLWithPath: destinationURL.path + "-shm")
-            )
-            setLaunchRecoveryNotice(
-                String(
-                    format: NSLocalizedString("检测到%@无法打开或迁移，已隔离损坏文件并自动重建。", comment: "Launch database quarantine notice"),
-                    kind.localizedDisplayName
-                ),
-                persistToConfigStore: persistRecoveryNotice
-            )
-            logger.error("数据库初始化失败，已隔离后自动重建(\(kind.displayName)): \(error.localizedDescription)")
-            return true
-        } catch {
-            logger.error("数据库隔离失败(\(kind.displayName)): \(error.localizedDescription)")
-            return false
-        }
-    }
-
     private static func createLaunchBackup(for kind: LaunchDatabaseKind) throws {
         let sourceURL = databaseURL(for: kind)
         let fileManager = FileManager.default
         guard fileManager.fileExists(atPath: sourceURL.path) else { return }
         guard isSQLiteDatabaseHealthy(at: sourceURL) else {
-            logger.error("跳过启动备份：源数据库已损坏(\(kind.displayName))。")
+            logger.error("跳过启动备份：源数据库未通过只读检查(\(kind.displayName))。")
             return
         }
 
@@ -463,6 +275,7 @@ extension Persistence {
         }
         let tempBackupURL = launchBackupTemporaryURL(for: backupURL)
         try ensureDirectoryExists(backupURL.deletingLastPathComponent())
+        try protectDatabasePath(backupURL.deletingLastPathComponent())
         try removeSQLiteDatabaseAndSidecarsIfPresent(at: tempBackupURL)
         defer {
             try? removeSQLiteDatabaseAndSidecarsIfPresent(at: tempBackupURL)
@@ -486,6 +299,7 @@ extension Persistence {
             backupURL: backupURL
         )
         removeSQLiteSidecars(at: backupURL)
+        try protectDatabaseFiles(at: backupURL)
         cleanupInterruptedLaunchBackupInstall(for: kind)
         logger.info("启动备份已更新(\(kind.displayName)): \(backupURL.path)")
     }

@@ -135,6 +135,7 @@ public enum FeedbackStore {
         if let tickets = loadTicketsFromSQLite() {
             return sortTickets(tickets)
         }
+        guard Persistence.allowsLegacyFileFallback else { return [] }
 
         do {
             try ensureDirectoryExists()
@@ -159,6 +160,7 @@ public enum FeedbackStore {
             cleanupLegacyFileArtifactsWithoutLock()
             return
         }
+        guard Persistence.allowsLegacyFileFallback else { return }
 
         do {
             try ensureDirectoryExists()

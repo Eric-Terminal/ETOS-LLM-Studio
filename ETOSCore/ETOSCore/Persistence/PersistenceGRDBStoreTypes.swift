@@ -102,3 +102,11 @@ struct UsageDayKeyFilter {
     let arguments: StatementArguments
     let shouldQuery: Bool
 }
+
+enum DatabaseMaintenanceLaunchDeferral {
+    #if os(watchOS)
+    static let delayNanoseconds: UInt64 = 30_000_000_000
+    #else
+    static let delayNanoseconds: UInt64 = 8_000_000_000
+    #endif
+}

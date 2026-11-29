@@ -400,6 +400,7 @@ private struct ConversationUserProfileStore {
     func loadProfile() -> ConversationUserProfile? {
         if canUseGRDB {
             let sqliteResult = loadProfileFromSQLite()
+            guard sqliteResult.didRead || Persistence.allowsLegacyFileFallback else { return nil }
             if let sqliteProfile = sqliteResult.profile {
                 return sqliteProfile
             }
@@ -433,6 +434,7 @@ private struct ConversationUserProfileStore {
             return
         }
 
+        guard !canUseGRDB || Persistence.allowsLegacyFileFallback else { throw Persistence.DatabaseRecoveryError.unavailable }
         MemoryStoragePaths.ensureRootDirectory(rootDirectory: rootDirectory)
         let fileURL = MemoryStoragePaths.userProfileFileURL(rootDirectory: rootDirectory)
         let data = try encoder.encode(profile)
@@ -442,7 +444,9 @@ private struct ConversationUserProfileStore {
 
     func clearProfile() throws {
         if canUseGRDB {
-            _ = clearProfileFromSQLite()
+            guard clearProfileFromSQLite() || Persistence.allowsLegacyFileFallback else {
+                throw Persistence.DatabaseRecoveryError.unavailable
+            }
             removeLegacyProfileBlobs()
             WatchDatabaseSyncService.markDatabaseChanged(.memory)
         }

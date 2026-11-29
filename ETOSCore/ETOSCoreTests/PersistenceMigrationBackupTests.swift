@@ -644,18 +644,26 @@ extension PersistenceTests {
         Persistence.createLaunchBackupPointIfEnabled()
         #expect(FileManager.default.fileExists(atPath: chatStoreBackupSQLiteURL.path))
 
+        try Persistence.closeActiveStoresForSnapshotRestore()
+        let existingArchives = Set(Persistence.listQuarantinedDatabases().map(\.id))
+        let damaged = Data([0x00, 0x01, 0x02, 0x03, 0x04])
         removeIfExists(chatStoreSQLiteWALURL)
         removeIfExists(chatStoreSQLiteSHMURL)
-        try Data([0x00, 0x01, 0x02, 0x03, 0x04]).write(to: chatStoreSQLiteURL, options: .atomic)
+        try damaged.write(to: chatStoreSQLiteURL, options: .atomic)
 
         Persistence.resetGRDBStoreForTests()
         Persistence.bootstrapGRDBStoreOnLaunch()
 
         let request = Persistence.currentLaunchRecoveryRequest()
+        #expect(request?.canRestoreFromStartupBackup == true)
+        #expect(request?.requiresQuarantineRebuild == false)
         #expect(request?.databaseNames.contains("聊天数据库") == true)
         #expect(request?.message.contains("启动") == true)
 
         let restoreMessage = try Persistence.restorePendingLaunchBackupRequest()
+        let archived = try #require(Persistence.listQuarantinedDatabases().first { !existingArchives.contains($0.id) })
+        defer { try? Persistence.deleteQuarantinedDatabase(id: archived.id) }
+        #expect(try Data(contentsOf: Persistence.quarantineEntry(id: archived.id).url) == damaged)
         #expect(restoreMessage.contains("聊天数据库"))
         #expect(Persistence.currentLaunchRecoveryRequest() == nil)
 

@@ -93,7 +93,7 @@ public struct NetworkProxyConfiguration: Codable, Hashable, Sendable {
 
 
 /// 代表一个用户自定义的 API 服务提供商
-public struct Provider: Codable, Identifiable, Hashable {
+public struct Provider: Codable, Identifiable, Hashable, Sendable {
     public static let defaultChatEndpointPath = "/chat/completions"
 
     public var id: UUID
@@ -339,7 +339,7 @@ public enum ModelCapability: String, Codable, Hashable, CaseIterable, Sendable {
 }
 
 /// 代表一个在提供商下的具体模型
-public struct Model: Codable, Identifiable, Hashable {
+public struct Model: Codable, Identifiable, Hashable, Sendable {
     public enum Capability: String, Codable, Hashable, Sendable {
         case chat
         case toolCalling

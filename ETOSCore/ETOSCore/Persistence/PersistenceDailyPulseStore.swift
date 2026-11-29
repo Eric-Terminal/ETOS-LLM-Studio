@@ -20,6 +20,7 @@ extension Persistence {
             postCloudSyncLocalDataDidChange()
             return
         }
+        guard allowsLegacyFileFallback else { return }
 
         let fileURL = dailyPulseRunsFileURL()
         let encoder = JSONEncoder()
@@ -41,6 +42,7 @@ extension Persistence {
         if let store = activeGRDBStore() {
             return store.loadDailyPulseRuns()
         }
+        guard allowsLegacyFileFallback else { return [] }
 
         let fileURL = dailyPulseRunsFileURL()
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
@@ -65,6 +67,7 @@ extension Persistence {
             postCloudSyncLocalDataDidChange()
             return
         }
+        guard allowsLegacyFileFallback else { return }
 
         let fileURL = dailyPulseFeedbackHistoryFileURL()
         let encoder = JSONEncoder()
@@ -86,6 +89,7 @@ extension Persistence {
         if let store = activeGRDBStore() {
             return store.loadDailyPulseFeedbackHistory()
         }
+        guard allowsLegacyFileFallback else { return [] }
 
         let fileURL = dailyPulseFeedbackHistoryFileURL()
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
@@ -110,6 +114,7 @@ extension Persistence {
             postCloudSyncLocalDataDidChange()
             return
         }
+        guard allowsLegacyFileFallback else { return }
 
         let fileURL = dailyPulsePendingCurationFileURL()
 
@@ -139,6 +144,7 @@ extension Persistence {
         if let store = activeGRDBStore() {
             return store.loadDailyPulsePendingCuration()
         }
+        guard allowsLegacyFileFallback else { return nil }
 
         let fileURL = dailyPulsePendingCurationFileURL()
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
@@ -163,6 +169,7 @@ extension Persistence {
             postCloudSyncLocalDataDidChange()
             return
         }
+        guard allowsLegacyFileFallback else { return }
 
         let fileURL = dailyPulseExternalSignalsFileURL()
         let encoder = JSONEncoder()
@@ -184,6 +191,7 @@ extension Persistence {
         if let store = activeGRDBStore() {
             return store.loadDailyPulseExternalSignals()
         }
+        guard allowsLegacyFileFallback else { return [] }
 
         let fileURL = dailyPulseExternalSignalsFileURL()
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
@@ -208,6 +216,7 @@ extension Persistence {
             postCloudSyncLocalDataDidChange()
             return
         }
+        guard allowsLegacyFileFallback else { return }
 
         let fileURL = dailyPulseTasksFileURL()
         let encoder = JSONEncoder()
@@ -229,6 +238,7 @@ extension Persistence {
         if let store = activeGRDBStore() {
             return store.loadDailyPulseTasks()
         }
+        guard allowsLegacyFileFallback else { return [] }
 
         let fileURL = dailyPulseTasksFileURL()
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return [] }
@@ -250,6 +260,7 @@ extension Persistence {
             store.saveDailyPulseGenerationRuntimeState(state)
             return
         }
+        guard allowsLegacyFileFallback else { return }
 
         let fileURL = dailyPulseGenerationRuntimeFileURL()
         let encoder = JSONEncoder()
@@ -268,6 +279,7 @@ extension Persistence {
         if let store = activeGRDBStore() {
             return store.loadDailyPulseGenerationRuntimeState()
         }
+        guard allowsLegacyFileFallback else { return .empty }
 
         let fileURL = dailyPulseGenerationRuntimeFileURL()
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return .empty }

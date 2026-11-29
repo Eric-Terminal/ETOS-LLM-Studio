@@ -165,11 +165,10 @@ extension Persistence {
     static func resetLaunchBackupStateForSnapshotRestore() {
         launchBackupAndRecoveryLock.lock()
         hasPreparedLaunchDatabases = false
-        launchPreparationResult = LaunchPreparationResult()
+        launchFailures.removeAll()
+        recoveryPromptDismissed = false
         hasCreatedLaunchBackupPoint = false
         hasScheduledLaunchBackupPoint = false
-        pendingLaunchRecoveryRequest = nil
-        pendingLaunchRecoveryKinds = []
         launchBackupAndRecoveryLock.unlock()
     }
 
@@ -226,12 +225,17 @@ extension Persistence {
     static func copySQLiteFileAndSidecarsIfExists(at sourceURL: URL, to destinationURL: URL) throws {
         let fileManager = FileManager.default
         try ensureDirectoryExists(destinationURL.deletingLastPathComponent())
-        for suffix in ["", "-wal", "-shm"] {
+        // 主文件最后发布，复制中断的文件组不会被识别为完整隔离副本。
+        for suffix in ["-wal", "-shm", ""] {
             let source = URL(fileURLWithPath: sourceURL.path + suffix)
             let destination = URL(fileURLWithPath: destinationURL.path + suffix)
-            guard fileManager.fileExists(atPath: source.path) else { continue }
+            guard let attributes = try attributesIfPresent(at: source) else { continue }
+            guard attributes[.type] as? FileAttributeType == .typeRegular else { throw DatabaseRecoveryError.invalidArchive }
             try removeItemIfExists(at: destination)
             try fileManager.copyItem(at: source, to: destination)
+            guard try fileManager.attributesOfItem(atPath: destination.path)[.type] as? FileAttributeType == .typeRegular else {
+                throw DatabaseRecoveryError.invalidArchive
+            }
         }
     }
 

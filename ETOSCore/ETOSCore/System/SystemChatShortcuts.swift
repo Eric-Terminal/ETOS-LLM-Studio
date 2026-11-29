@@ -9,7 +9,7 @@ public enum SystemChatShortcuts {
                 throw ETOSSystemEntryError.databaseLocked
             }
             Persistence.bootstrapGRDBStoreOnLaunch()
-            guard !Persistence.hasPendingLaunchRecoveryRequest() else {
+            guard !Persistence.hasPendingLaunchRecoveryRequest(), Persistence.currentLaunchUnavailableIssue() == nil else {
                 throw ETOSSystemEntryError.persistenceUnavailable
             }
         }.value

@@ -49,14 +49,12 @@ public struct ShortcutToolStore {
     }
 
     public static func loadTools() -> [ShortcutToolDefinition] {
-        let legacyFileTools = loadToolsFromLegacyFile()
-
         if let sqliteTools = loadToolsFromSQLite() {
             if !sqliteTools.isEmpty {
                 return sqliteTools
             }
 
-            if let legacyFileTools, !legacyFileTools.isEmpty {
+            if let legacyFileTools = loadToolsFromLegacyFile(), !legacyFileTools.isEmpty {
                 if saveToolsToSQLite(legacyFileTools) {
                     cleanupLegacyFileArtifacts()
                 }
@@ -66,7 +64,8 @@ public struct ShortcutToolStore {
             return sqliteTools
         }
 
-        if let legacyFileTools {
+        guard Persistence.allowsLegacyFileFallback else { return [] }
+        if let legacyFileTools = loadToolsFromLegacyFile() {
             if saveToolsToSQLite(legacyFileTools) {
                 cleanupLegacyFileArtifacts()
             }
@@ -85,6 +84,7 @@ public struct ShortcutToolStore {
             return
         }
 
+        guard Persistence.allowsLegacyFileFallback else { return }
         setupDirectoryIfNeeded()
         do {
             let envelope = StoredEnvelope(schemaVersion: currentSchemaVersion, tools: tools)

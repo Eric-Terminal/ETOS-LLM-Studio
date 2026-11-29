@@ -317,6 +317,7 @@ extension Persistence {
         if let store = activeGRDBStore() {
             try store.createConversationContinuationSession(session: session, context: context)
         } else {
+            guard allowsLegacyFileFallback else { throw ConversationContinuationPersistenceError.storageUnavailable }
             try createFileBackedConversationContinuationSession(session: session, context: context)
         }
         WatchDatabaseSyncService.markDatabaseChanged(.chat)
@@ -329,6 +330,7 @@ extension Persistence {
         if let store = activeGRDBStore() {
             try store.saveConversationContinuationContext(context)
         } else {
+            guard allowsLegacyFileFallback else { throw ConversationContinuationPersistenceError.storageUnavailable }
             guard var record = try loadSessionRecordFile(for: context.childSessionID) else {
                 throw ConversationContinuationPersistenceError.storageUnavailable
             }
@@ -364,6 +366,7 @@ extension Persistence {
         if let store = activeGRDBStore() {
             return try store.loadConversationContinuationContext(for: childSessionID)
         }
+        guard allowsLegacyFileFallback else { throw ConversationContinuationPersistenceError.storageUnavailable }
         return try loadSessionRecordFile(for: childSessionID)?.continuationContext
     }
 

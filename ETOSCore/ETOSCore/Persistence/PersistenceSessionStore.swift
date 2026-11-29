@@ -21,6 +21,7 @@ extension Persistence {
             return
         }
 
+        guard allowsLegacyFileFallback else { return }
         migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
 
         let sessionsToSave = sessions.filter { !$0.isTemporary }
@@ -58,6 +59,7 @@ extension Persistence {
             return store.loadChatSessions()
         }
 
+        guard allowsLegacyFileFallback else { return [] }
         migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
         logCompatibilityReminderIfNeeded(trigger: "loadChatSessions")
 
@@ -113,6 +115,7 @@ extension Persistence {
             return
         }
 
+        guard allowsLegacyFileFallback else { return }
         migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
 
         let normalizedFolders = normalizeSessionFoldersForPersistence(folders)
@@ -141,6 +144,7 @@ extension Persistence {
             return store.loadSessionFolders()
         }
 
+        guard allowsLegacyFileFallback else { return [] }
         migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
 
         let fileURL = sessionFoldersFileURL()
@@ -175,6 +179,7 @@ extension Persistence {
             return
         }
 
+        guard allowsLegacyFileFallback else { return }
         migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
 
         let normalizedTags = normalizeSessionTagsForPersistence(tags)
@@ -203,6 +208,7 @@ extension Persistence {
             return store.loadSessionTags()
         }
 
+        guard allowsLegacyFileFallback else { return [] }
         migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
 
         let fileURL = sessionTagsFileURL()
@@ -247,6 +253,7 @@ extension Persistence {
             return
         }
 
+        guard allowsLegacyFileFallback else { return }
         migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
 
         do {
@@ -273,6 +280,7 @@ extension Persistence {
             return store.loadMessages(for: sessionID)
         }
 
+        guard allowsLegacyFileFallback else { return [] }
         migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
         logCompatibilityReminderIfNeeded(trigger: "loadMessages")
 
@@ -336,6 +344,7 @@ extension Persistence {
             store.appendRequestLog(entry, retentionLimit: effectiveRequestLogRetentionLimit())
             return
         }
+        guard allowsLegacyFileFallback else { return }
 
         requestLogLock.lock()
         defer { requestLogLock.unlock() }
@@ -365,6 +374,7 @@ extension Persistence {
             store.clearRequestLogs()
             return
         }
+        guard allowsLegacyFileFallback else { return }
 
         requestLogLock.lock()
         defer { requestLogLock.unlock() }
@@ -382,6 +392,7 @@ extension Persistence {
         if let store = activeGRDBStore() {
             return store.loadRequestLogs(query: query)
         }
+        guard allowsLegacyFileFallback else { return [] }
 
         requestLogLock.lock()
         defer { requestLogLock.unlock() }
@@ -565,6 +576,7 @@ extension Persistence {
             return store.sessionDataExists(sessionID: sessionID)
         }
 
+        guard allowsLegacyFileFallback else { return false }
         let currentFileExists = FileManager.default.fileExists(atPath: sessionRecordFileURL(for: sessionID).path)
         let legacySessionDirectoryFileExists = FileManager.default.fileExists(atPath: legacySessionRecordFileURL(for: sessionID).path)
         let legacyFileExists = FileManager.default.fileExists(atPath: legacyMessagesFileURL(for: sessionID).path)
@@ -579,6 +591,7 @@ extension Persistence {
             return
         }
 
+        guard allowsLegacyFileFallback else { return }
         let targets = [
             sessionRecordFileURL(for: sessionID),
             legacySessionRecordFileURL(for: sessionID),
@@ -603,6 +616,7 @@ extension Persistence {
             return
         }
 
+        guard allowsLegacyFileFallback else { return }
         let trimmed = summary.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             clearConversationSessionSummary(for: sessionID)
@@ -622,6 +636,7 @@ extension Persistence {
             return
         }
 
+        guard allowsLegacyFileFallback else { return }
         updateConversationSummaryFields(for: sessionID, summary: nil, updatedAt: nil)
     }
 
@@ -646,6 +661,7 @@ extension Persistence {
             return store.loadConversationSessionSummary(for: sessionID)
         }
 
+        guard allowsLegacyFileFallback else { return nil }
         guard let summary = try? loadSessionSummaryFile(for: sessionID),
               let text = summary.session.conversationSummary?.trimmingCharacters(in: .whitespacesAndNewlines),
               !text.isEmpty else {
@@ -668,6 +684,7 @@ extension Persistence {
             return store.loadConversationSessionSummaries(limit: limit, excludingSessionID: excludingSessionID)
         }
 
+        guard allowsLegacyFileFallback else { return [] }
         guard let index = loadSessionIndexFile() else { return [] }
 
         var summaries: [ConversationSessionSummary] = []

@@ -8,6 +8,7 @@
 
 import Combine
 import Foundation
+import GRDB
 
 final class AppConfigSnapshotCache: @unchecked Sendable {
     private let lock = NSLock()
@@ -64,14 +65,32 @@ actor AppConfigPersistenceWorker {
         initialValues: [AppConfigKey: AppConfigValue]
     ) -> [String: Any] {
         AppConfigLegacyUserDefaultsMigration.migrateStandardUserDefaults()
-        let existingKeys = Set(Persistence.loadAllAppConfigs().map { $0.key })
-        for key in AppConfigKey.allCases {
-            guard !existingKeys.contains(key.rawValue) else { continue }
-            AppConfigStore.persist(initialValues[key] ?? key.defaultValue, for: key)
-        }
-        if Persistence.readAppConfigInteger(key: migrationFlagKey) != 1 {
-            Persistence.writeAppConfig(key: migrationFlagKey, integer: 1, typeHint: "integer")
-        }
+        // 键枚举失败不能等同于空库。检查和补默认值必须针对同一连接、同一写事务。
+        guard Persistence.withConfigDatabaseWrite({ db in
+            let existing = Set(try String.fetchAll(db, sql: "SELECT key FROM app_config"))
+            for key in AppConfigKey.allCases where !existing.contains(key.rawValue) {
+                let value = AppConfigStore.normalizedAppConfigValue(initialValues[key] ?? key.defaultValue, for: key)
+                var text: String?
+                var real: Double?
+                var integer: Int?
+                switch value {
+                case .text(let stored): text = stored
+                case .real(let stored): real = stored
+                case .integer(let stored): integer = stored
+                case .bool(let stored): integer = stored ? 1 : 0
+                }
+                try db.execute(sql: """
+                    INSERT INTO app_config (key, value_text, value_real, value_integer, type_hint, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, arguments: [key.rawValue, text, real, integer, value.typeHint, Date().timeIntervalSince1970])
+            }
+            try db.execute(sql: """
+                INSERT INTO app_config (key, value_integer, type_hint, updated_at) VALUES (?, 1, 'integer', ?)
+                ON CONFLICT(key) DO UPDATE SET value_integer = 1, type_hint = 'integer', updated_at = excluded.updated_at
+                WHERE app_config.value_integer IS NOT 1
+                """, arguments: [migrationFlagKey, Date().timeIntervalSince1970])
+            return true
+        }) == true else { return [:] }
         return AppConfigStore.loadPersistentSnapshotFromDatabase(includeLocalOnly: true)
     }
 

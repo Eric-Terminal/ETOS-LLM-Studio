@@ -34,24 +34,22 @@ struct MemoryRawStore: Sendable {
     }
     
     func loadMemories() -> [MemoryItem] {
-        let legacyJSONMemories = loadMemoriesFromJSONFile()
-
         if canUseGRDB, let sqliteMemories = loadMemoriesFromSQLite() {
             if !sqliteMemories.isEmpty {
                 persistJSONMirror(sqliteMemories)
                 return sqliteMemories
             }
 
-            if let legacyJSONMemories, !legacyJSONMemories.isEmpty {
+            if let legacyJSONMemories = loadMemoriesFromJSONFile(), !legacyJSONMemories.isEmpty {
                 _ = saveMemoriesToSQLite(legacyJSONMemories, asynchronously: !Self.isRunningUnitTests)
-                persistJSONMirror(legacyJSONMemories)
                 return legacyJSONMemories
             }
 
             return sqliteMemories
         }
 
-        if let legacyJSONMemories {
+        guard !canUseGRDB || Persistence.allowsLegacyFileFallback else { return [] }
+        if let legacyJSONMemories = loadMemoriesFromJSONFile() {
             if canUseGRDB {
                 _ = saveMemoriesToSQLite(legacyJSONMemories, asynchronously: !Self.isRunningUnitTests)
             }
@@ -62,9 +60,13 @@ struct MemoryRawStore: Sendable {
     }
     
     func saveMemories(_ memories: [MemoryItem]) throws {
-        persistJSONMirror(memories)
-        if canUseGRDB {
-            _ = saveMemoriesToSQLite(memories, asynchronously: !Self.isRunningUnitTests)
+        if canUseGRDB && !Persistence.allowsLegacyFileFallback {
+            guard Persistence.activeAuxiliaryStore(kind: .memory) != nil,
+                  saveMemoriesToSQLite(memories, asynchronously: !Self.isRunningUnitTests) else {
+                throw Persistence.DatabaseRecoveryError.unavailable
+            }
+        } else {
+            persistJSONMirror(memories)
         }
     }
 
@@ -374,6 +376,8 @@ struct MemoryRawStore: Sendable {
         } ?? false
 
         if didSave {
+            // 关联的主库事务成功后才更新镜像，避免把暂不可读时的空数组落盘。
+            persistJSONMirror(memories)
             removeLegacyMemoryBlobs()
             WatchDatabaseSyncService.markDatabaseChanged(.memory)
         }

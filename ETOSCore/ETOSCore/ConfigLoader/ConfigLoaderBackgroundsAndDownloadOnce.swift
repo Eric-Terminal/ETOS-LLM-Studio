@@ -119,8 +119,10 @@ extension ConfigLoader {
 
         Task {
             let providerDatabaseIsEmpty = await Task.detached(priority: .utility) {
-                ConfigLoader.loadProviders().isEmpty
+                ConfigLoader.readProviders()?.isEmpty
             }.value
+            // 首次启动服务可能早于解锁；只有实际读到空库才允许下载初始配置。
+            guard let providerDatabaseIsEmpty else { return }
             guard providerDatabaseIsEmpty else {
                 setDownloadOnceCompleted(true)
                 return

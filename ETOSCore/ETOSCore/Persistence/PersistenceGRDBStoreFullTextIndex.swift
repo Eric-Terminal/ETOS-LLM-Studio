@@ -67,22 +67,26 @@ extension PersistenceGRDBStore {
 
     func rebuildMessagesFTSIndex() {
         do {
-            try dbPool.write { db in
-                try Self.ensureMessagesFTSObjects(db)
-                try db.execute(sql: "DELETE FROM messages_fts")
-                try db.execute(sql: "DELETE FROM messages_fts_rows")
-                try db.execute(sql: """
-                    INSERT INTO messages_fts(message_id, session_id, content)
-                    SELECT id, session_id, content FROM messages
-                    """)
-                try db.execute(sql: """
-                    INSERT INTO messages_fts_rows(fts_rowid, message_id)
-                    SELECT rowid, message_id FROM messages_fts
-                    """)
-            }
+            try rebuildMessagesFTSIndexForRestore()
             logger.info("聊天消息 FTS 索引已重建。")
         } catch {
             logger.error("重建聊天消息 FTS 索引失败: \(error.localizedDescription)")
+        }
+    }
+
+    func rebuildMessagesFTSIndexForRestore() throws {
+        try dbPool.write { db in
+            try Self.ensureMessagesFTSObjects(db)
+            try db.execute(sql: "DELETE FROM messages_fts")
+            try db.execute(sql: "DELETE FROM messages_fts_rows")
+            try db.execute(sql: """
+                INSERT INTO messages_fts(message_id, session_id, content)
+                SELECT id, session_id, content FROM messages
+                """)
+            try db.execute(sql: """
+                INSERT INTO messages_fts_rows(fts_rowid, message_id)
+                SELECT rowid, message_id FROM messages_fts
+                """)
         }
     }
 }
