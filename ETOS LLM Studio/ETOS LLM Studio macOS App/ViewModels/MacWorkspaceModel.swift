@@ -11,7 +11,7 @@ import Foundation
 
 @MainActor
 final class MacWorkspaceModel: ObservableObject {
-    enum Phase { case loading, locked, recovery, ready }
+    enum Phase: Equatable { case loading, locked, recovery, unavailable(Persistence.LaunchUnavailableIssue), ready }
 
     @Published private(set) var phase: Phase = .loading
     @Published private(set) var sessions: [ChatSession] = []
@@ -39,8 +39,11 @@ final class MacWorkspaceModel: ObservableObject {
     }
     @Published private(set) var attachments: [MacComposerAttachment] = []
     @Published private(set) var audioAttachment: AudioAttachment?
-    @Published private(set) var recoveryRequest: Persistence.LaunchRecoveryRequest?
+    @Published var recoveryRequest: Persistence.LaunchRecoveryRequest?
+    @Published var isPerformingStartupRecovery = false
+    @Published var launchNoticeMessage: String?
     @Published var errorMessage: String?
+    var queuedLaunchRecoveryNotices: [String] = []
     @Published var draft = "" {
         didSet {
             guard phase == .ready else { return }
@@ -49,7 +52,7 @@ final class MacWorkspaceModel: ObservableObject {
     }
 
     private(set) var service: ChatService?
-    private var isStarting = false
+    var isStarting = false
     private var subscriptions = Set<AnyCancellable>()
     private var sourceMessages: [ChatMessage] = []
     private var presentationTask: Task<Void, Never>?
@@ -139,29 +142,28 @@ final class MacWorkspaceModel: ObservableObject {
             && currentSession != nil && AppLockManager.shared.state != .locked
     }
 
-    func start() async {
+    func start() async { await performStart(retryingDatabaseCheck: false) }
+
+    func performStart(retryingDatabaseCheck: Bool) async {
         guard !isStarting, phase != .ready else { return }
         isStarting = true
         defer { isStarting = false }
         phase = .loading
-        let requiresUnlock = await Task.detached {
-            DatabaseEncryptionManager.shared.requiresManualUnlock
-        }.value
-        if requiresUnlock { phase = .locked; return }
-        let recovery = await Task.detached(priority: .userInitiated) {
-            Persistence.bootstrapGRDBStoreOnLaunch()
-            return Persistence.currentLaunchRecoveryRequest()
-        }.value
-        if let recovery { recoveryRequest = recovery; phase = .recovery; return }
+        if let blocked = await prepareStartupPersistence(retrying: retryingDatabaseCheck) {
+            phase = blocked
+            return
+        }
 
         let configuration = AppConfigStore.shared
-        await configuration.waitForPersistentStoreLoaded()
+        if retryingDatabaseCheck { await configuration.reloadFromPersistentStoreAndWait() }
+        else { await configuration.waitForPersistentStoreLoaded() }
         AppLanguageRuntime.apply(rawValue: configuration.appLanguage)
         await builtInTools.start()
         await toolApproval.start()
         await skills.start()
         await shortcutTools.start()
         let service = await Task.detached(priority: .userInitiated) { ChatService.shared }.value
+        if retryingDatabaseCheck { service.reloadAppConfigBackedModelState() }
         self.service = service
         configureRemoteAccess()
         speechInput.start(service: service)
@@ -203,6 +205,7 @@ final class MacWorkspaceModel: ObservableObject {
         await service.waitForInitialPersistenceStateIfNeeded()
         draft = configuration.chatComposerDraft
         phase = .ready
+        await consumeLaunchNoticeIfNeeded()
         AppLockManager.shared.refreshState()
         await localModels.start()
         resumeRequestControls()
@@ -212,16 +215,6 @@ final class MacWorkspaceModel: ObservableObject {
         Task.detached(priority: .utility) {
             _ = Persistence.scheduleLaunchBackupPointAfterStartupIfEnabled()
         }
-    }
-
-    func restoreStartupBackup() async {
-        do {
-            _ = try await Task.detached(priority: .userInitiated) {
-                try Persistence.restorePendingLaunchBackupRequest()
-            }.value
-            recoveryRequest = nil
-            await start()
-        } catch { errorMessage = error.localizedDescription }
     }
 
     private func bind(_ service: ChatService) {

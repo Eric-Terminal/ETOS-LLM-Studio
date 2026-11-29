@@ -11,6 +11,7 @@ struct MacStorageManagementTests {
         breakdown.totalSize = 200; breakdown.otherSize = 32
         let value = MacStorageOverview(breakdown: breakdown, orphans: .init(ghostSessions: 2), root: URL(fileURLWithPath: "/private/user-data"))
         #expect(value.categories.count == 10 && value.cacheBytes == 168 && value.orphanCount == 2)
+        #expect(value.quarantinedItems.isEmpty && value.quarantinedCount == 0 && value.quarantinedBytes == 0)
         #expect(value.other.onlyOther && value.otherBytes == 32)
         guard case .array(let rows) = value.guideCategories else { Issue.record("分类摘要不是数组"); return }
         for row in rows {
@@ -98,6 +99,14 @@ struct MacStorageManagementTests {
         #expect(chinese.contains("角色头像") && chinese.contains("向导不能执行查询"))
         #expect(english.contains("native Run") && english.contains("never paths, filenames"))
         #expect(GuideDocumentCatalog.documents.filter { $0.id == "storage-management" }.count == 1)
+    }
+
+    @Test("隔离数据库恢复与删除变更保留正确的危险角色与向导计数")
+    func quarantineMutationMetadataMatchesSafetyRole() {
+        let restore = MacStorageMutation.restoreQuarantine(id: "chat/chat-store.sqlite", kindName: "聊天数据库")
+        let deletion = MacStorageMutation.deleteQuarantine(id: "chat/chat-store.sqlite", fileName: "chat-store.sqlite")
+        #expect(!restore.isDestructive && restore.kind == "restore_quarantine" && restore.count == 1)
+        #expect(deletion.isDestructive && deletion.kind == "delete_quarantine" && deletion.count == 1)
     }
 
     private func fixture() throws -> URL {

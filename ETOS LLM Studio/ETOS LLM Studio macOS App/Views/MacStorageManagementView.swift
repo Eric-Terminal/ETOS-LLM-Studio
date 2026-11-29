@@ -22,6 +22,66 @@ struct MacStorageManagementView: View {
                 Button(NSLocalizedString("刷新", comment: ""), action: reload).disabled(model.isLoading || actions.isWorking)
             }
             if let value = model.value {
+                if !value.quarantinedItems.isEmpty {
+                    Section {
+                        ForEach(value.quarantinedItems) { item in
+                            LabeledContent {
+                                HStack(spacing: 8) {
+                                    if item.canRestore {
+                                        Button(NSLocalizedString("恢复", comment: "")) {
+                                            actions.clear()
+                                            confirmation = MacStorageConfirmation(
+                                                mutation: .restoreQuarantine(id: item.id, kindName: item.kindName),
+                                                detail: String(
+                                                    format: NSLocalizedString("%@\n%@\n%@ · %@", comment: ""),
+                                                    item.kindName,
+                                                    item.summary,
+                                                    item.quarantinedAt,
+                                                    item.size
+                                                )
+                                            )
+                                        }
+                                        .buttonStyle(.borderless)
+                                    }
+                                    Button(NSLocalizedString("删除", comment: ""), role: .destructive) {
+                                        actions.clear()
+                                        confirmation = MacStorageConfirmation(
+                                            mutation: .deleteQuarantine(id: item.id, fileName: item.fileName),
+                                            detail: String(
+                                                format: NSLocalizedString("%@ (%@)\n%@ · %@", comment: ""),
+                                                item.kindName,
+                                                item.fileName,
+                                                item.quarantinedAt,
+                                                item.size
+                                            )
+                                        )
+                                    }
+                                    .buttonStyle(.borderless)
+                                }
+                                .disabled(actions.isWorking)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Label(
+                                        item.kindName,
+                                        systemImage: item.canRestore ? "archivebox" : "exclamationmark.triangle"
+                                    )
+                                    Text(item.summary)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                    Text(String(format: NSLocalizedString("%@ · %@", comment: ""), item.quarantinedAt, item.size))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    } header: {
+                        Text(NSLocalizedString("隔离的数据库", comment: ""))
+                    } footer: {
+                        Text(NSLocalizedString("隔离区保留了启动恢复或替换时归档的旧数据库副本。恢复时若当前数据库非空，系统会自动将其归档保留。", comment: ""))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Section(NSLocalizedString("存储分类", comment: "")) {
                     NavigationLink { MacStorageDirectoryView(location: value.root, isActive: isActive) }
                         label: { Label(value.root.title, systemImage: "folder") }
@@ -75,6 +135,8 @@ struct MacStorageManagementView: View {
                 .readOnly("total_bytes", label: NSLocalizedString("总使用空间", comment: ""), value: { .int(Int(clamping: model.value?.totalBytes ?? 0)) }),
                 .readOnly("cache_bytes", label: NSLocalizedString("缓存", comment: ""), value: { .int(Int(clamping: model.value?.cacheBytes ?? 0)) }),
                 .readOnly("orphan_count", label: NSLocalizedString("孤立数据", comment: ""), value: { .int(model.value?.orphanCount ?? 0) }),
+                .readOnly("quarantined_database_count", label: NSLocalizedString("隔离数据库数量", comment: "向导设置字段"), value: { .int(model.value?.quarantinedCount ?? 0) }),
+                .readOnly("quarantined_database_bytes", label: NSLocalizedString("隔离数据库占用", comment: "向导设置字段"), value: { .int(Int(clamping: model.value?.quarantinedBytes ?? 0)) }),
                 .readOnly("categories", label: NSLocalizedString("存储分类", comment: ""), value: { model.value?.guideCategories ?? .array([]) })
             ])
     }
@@ -97,7 +159,7 @@ struct MacStorageConfirmationView: View {
         NavigationStack {
             Form {
                 Text(target.detail).textSelection(.enabled)
-                Text(NSLocalizedString("Mac 存储清理确认说明", comment: "")).font(.footnote).foregroundStyle(.secondary)
+                Text(target.mutation.confirmationNote).font(.footnote).foregroundStyle(.secondary)
                 if actions.isWorking { ProgressView(NSLocalizedString("处理中", comment: "")) }
             }
             .formStyle(.grouped).navigationTitle(target.mutation.title)
@@ -106,7 +168,7 @@ struct MacStorageConfirmationView: View {
                     Button(NSLocalizedString("取消", comment: "")) { dismiss() }.disabled(actions.isWorking)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(target.mutation.title, role: .destructive) {
+                    Button(target.mutation.title, role: target.mutation.isDestructive ? .destructive : nil) {
                         guard !submitted, workspace.canManageLocalModels else { return }
                         submitted = true
                         Task { await actions.perform(target.mutation, workspace: workspace); dismiss() }

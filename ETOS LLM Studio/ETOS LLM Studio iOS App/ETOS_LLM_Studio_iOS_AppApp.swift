@@ -62,6 +62,9 @@ struct ETOS_LLM_Studio_iOS_AppApp: App {
     @StateObject private var appConfig = AppConfigStore.shared
     @StateObject private var appLockWindowPresenter = AppLockWindowPresenter()
     @State private var hasTriggeredFeedbackRefreshOnLaunch = false
+    @State private var retainedStartupOverlayMode: DatabaseStartupOverlayView.Mode?
+    @State private var queuedLaunchRecoveryNotices: [String] = []
+    @State private var launchRecoveryNoticeMessage: String?
 
     init() {
         _ = ChatBackgroundStartupCache.shared
@@ -87,8 +90,9 @@ struct ETOS_LLM_Studio_iOS_AppApp: App {
 
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            ContentView(launchRecoveryNoticeMessage: $launchRecoveryNoticeMessage)
                 .networkConnectionApprovalHost()
+                .environmentObject(launchStateMachine)
                 .environmentObject(viewModel)
                 .environmentObject(appConfig)
                 .environmentObject(syncManager)
@@ -99,6 +103,34 @@ struct ETOS_LLM_Studio_iOS_AppApp: App {
                             handleDatabaseUnlocked()
                         }
                         .zIndex(2_000)
+                    } else if let overlayMode = activeStartupOverlayMode {
+                        DatabaseStartupOverlayView(
+                            mode: overlayMode,
+                            isCheckingPersistence: isCheckingPersistenceDuringOverlay,
+                            onRetry: {
+                                launchStateMachine.retryPersistenceStartup()
+                            },
+                            onResolved: { message in
+                                if !message.isEmpty, !queuedLaunchRecoveryNotices.contains(message) {
+                                    queuedLaunchRecoveryNotices.append(message)
+                                }
+                                viewModel.reloadAfterSnapshotRestore()
+                                launchStateMachine.retryPersistenceStartup()
+                            }
+                        )
+                        .zIndex(2_000)
+                    }
+                }
+                .onChange(of: launchStateMachine.phase) { _, newPhase in
+                    switch newPhase {
+                    case .persistenceUnavailable(let issue):
+                        retainedStartupOverlayMode = .unavailable(issue)
+                    case .waitingForDatabaseRecovery(let request):
+                        retainedStartupOverlayMode = .recovery(request)
+                    case .waitingForDatabaseUnlock, .ready:
+                        retainedStartupOverlayMode = nil
+                    case .idle, .preparingPersistence, .warmingServices:
+                        break
                     }
                 }
                 .onOpenURL { url in
@@ -161,6 +193,17 @@ struct ETOS_LLM_Studio_iOS_AppApp: App {
                 .task(id: launchStateMachine.phase) {
                     guard launchStateMachine.phase == .ready else { return }
                     guard !Persistence.hasPendingLaunchRecoveryRequest() else { return }
+                    let persistedNotice = await Task.detached(priority: .utility) {
+                        Persistence.consumeLaunchRecoveryNotice()
+                    }.value
+                    var notices = queuedLaunchRecoveryNotices
+                    queuedLaunchRecoveryNotices.removeAll()
+                    if let persistedNotice, !persistedNotice.isEmpty, !notices.contains(persistedNotice) {
+                        notices.append(persistedNotice)
+                    }
+                    if !notices.isEmpty {
+                        launchRecoveryNoticeMessage = notices.joined(separator: "\n")
+                    }
                     // 启动持久化预热完成后再触发自动同步，避免冷启动阶段覆盖未加载完的会话状态。
                     syncManager.performAutoSyncIfEnabled()
                     cloudSyncManager.performAutoSyncIfEnabled()
@@ -168,6 +211,28 @@ struct ETOS_LLM_Studio_iOS_AppApp: App {
         }
         .backgroundTask(.appRefresh(DailyPulseBackgroundDeliveryScheduler.taskIdentifier)) {
             await DailyPulseBackgroundDeliveryScheduler.shared.handleAppRefresh()
+        }
+    }
+
+    private var activeStartupOverlayMode: DatabaseStartupOverlayView.Mode? {
+        switch launchStateMachine.phase {
+        case .persistenceUnavailable(let issue):
+            return .unavailable(issue)
+        case .waitingForDatabaseRecovery(let request):
+            return .recovery(request)
+        case .idle, .preparingPersistence, .warmingServices:
+            return retainedStartupOverlayMode
+        case .waitingForDatabaseUnlock, .ready:
+            return nil
+        }
+    }
+
+    private var isCheckingPersistenceDuringOverlay: Bool {
+        switch launchStateMachine.phase {
+        case .preparingPersistence, .warmingServices:
+            return true
+        default:
+            return false
         }
     }
 

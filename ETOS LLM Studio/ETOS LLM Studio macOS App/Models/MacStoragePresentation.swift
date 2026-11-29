@@ -14,6 +14,30 @@ struct MacStorageLocation: Identifiable, Sendable {
     }
 }
 
+struct MacQuarantinedDatabaseRow: Identifiable, Equatable, Sendable {
+    let id: String
+    let kindName: String
+    let fileName: String
+    let summary: String
+    let size: String
+    let quarantinedAt: String
+    let canRestore: Bool
+
+    init(_ item: QuarantinedDatabaseItem) {
+        id = item.id
+        kindName = item.kind.localizedDisplayName
+        fileName = item.fileName
+        summary = item.localizedSummary
+        size = StorageUtility.formatSize(item.totalBytes)
+        quarantinedAt = DateFormatter.localizedString(from: item.quarantinedAt, dateStyle: .medium, timeStyle: .short)
+        if case .readable = item.health {
+            canRestore = true
+        } else {
+            canRestore = false
+        }
+    }
+}
+
 struct MacStorageOverview: Sendable {
     struct Category: Identifiable, Sendable {
         let id: String, title: String, size: String, symbol: String
@@ -22,17 +46,28 @@ struct MacStorageOverview: Sendable {
     let root: MacStorageLocation
     let other: MacStorageLocation
     let categories: [Category]
+    let quarantinedItems: [MacQuarantinedDatabaseRow]
+    let quarantinedCount: Int
+    let quarantinedBytes: Int64
     let total: String, cache: String, orphanDescription: String
     let totalBytes: Int64, cacheBytes: Int64, otherBytes: Int64
     let orphanCount: Int
     let guideCategories: JSONValue
 
-    init(breakdown: StorageBreakdown, orphans: StorageUtility.OrphanedDataCount, root: URL) {
+    init(
+        breakdown: StorageBreakdown,
+        orphans: StorageUtility.OrphanedDataCount,
+        root: URL,
+        quarantined: [QuarantinedDatabaseItem] = []
+    ) {
         self.root = MacStorageLocation(title: NSLocalizedString("根目录", comment: ""), url: root, isRoot: true)
         other = MacStorageLocation(title: NSLocalizedString("其他文件", comment: ""), url: root, onlyOther: true)
         totalBytes = breakdown.totalSize; cacheBytes = breakdown.cacheSize; otherBytes = breakdown.otherSize
         total = StorageUtility.formatSize(totalBytes); cache = StorageUtility.formatSize(cacheBytes)
         orphanDescription = orphans.description; orphanCount = orphans.total
+        quarantinedItems = quarantined.map(MacQuarantinedDatabaseRow.init)
+        quarantinedCount = quarantined.count
+        quarantinedBytes = quarantined.reduce(0) { $0 + $1.totalBytes }
         categories = StorageCategory.allCases.map { category in
             Category(id: category.rawValue, title: category.displayName,
                 size: StorageUtility.formatSize(breakdown.categorySize[category] ?? 0), symbol: category.systemImage,
@@ -45,7 +80,16 @@ struct MacStorageOverview: Sendable {
     static func load() throws -> Self {
         let breakdown = StorageUtility.getStorageBreakdown()
         try Task.checkCancellation()
-        return Self(breakdown: breakdown, orphans: StorageUtility.countAllOrphanedData(), root: StorageUtility.documentsDirectory)
+        let orphans = StorageUtility.countAllOrphanedData()
+        try Task.checkCancellation()
+        let quarantined = Persistence.listQuarantinedDatabases()
+        try Task.checkCancellation()
+        return Self(
+            breakdown: breakdown,
+            orphans: orphans,
+            root: StorageUtility.documentsDirectory,
+            quarantined: quarantined
+        )
     }
 }
 

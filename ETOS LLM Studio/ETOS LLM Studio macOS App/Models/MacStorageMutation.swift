@@ -2,19 +2,65 @@ import ETOSCore
 import Foundation
 
 enum MacStorageMutation: Sendable {
-    case cache, orphans, files([MacStorageFile])
+    case cache
+    case orphans
+    case files([MacStorageFile])
+    case restoreQuarantine(id: String, kindName: String)
+    case deleteQuarantine(id: String, fileName: String)
 
     var kind: String {
-        switch self { case .cache: "cache"; case .orphans: "orphans"; case .files: "files" }
+        switch self {
+        case .cache: "cache"
+        case .orphans: "orphans"
+        case .files: "files"
+        case .restoreQuarantine: "restore_quarantine"
+        case .deleteQuarantine: "delete_quarantine"
+        }
     }
+
     var title: String {
         switch self {
         case .cache: NSLocalizedString("清理所有缓存", comment: "")
         case .orphans: NSLocalizedString("清理孤立数据", comment: "")
         case .files: NSLocalizedString("删除", comment: "")
+        case .restoreQuarantine: NSLocalizedString("恢复此数据库", comment: "")
+        case .deleteQuarantine: NSLocalizedString("删除隔离副本", comment: "")
         }
     }
-    var count: Int { if case .files(let files) = self { return files.count }; return 0 }
+
+    var isDestructive: Bool {
+        switch self {
+        case .restoreQuarantine:
+            false
+        case .cache, .orphans, .files, .deleteQuarantine:
+            true
+        }
+    }
+
+    var count: Int {
+        switch self {
+        case .files(let files):
+            files.count
+        case .restoreQuarantine, .deleteQuarantine:
+            1
+        case .cache, .orphans:
+            0
+        }
+    }
+
+    var confirmationNote: String {
+        switch self {
+        case .restoreQuarantine(_, let kindName):
+            String(
+                format: NSLocalizedString("将使用该隔离副本替换当前的%@。若当前数据库包含新记录，系统会先将其归档保留在隔离区。", comment: ""),
+                kindName
+            )
+        case .deleteQuarantine:
+            NSLocalizedString("将永久删除所选隔离数据库副本。此操作不可撤销。", comment: "")
+        case .cache, .orphans, .files:
+            NSLocalizedString("Mac 存储清理确认说明", comment: "")
+        }
+    }
 
     func apply(access: StorageFileAccess = .application()) throws -> String {
         switch self {
@@ -36,6 +82,18 @@ enum MacStorageMutation: Sendable {
             }
             let result = StorageUtility.deleteFiles(files.map { $0.item.url })
             return String(format: NSLocalizedString("成功删除 %d 个文件，%d 个失败。", comment: ""), result.success, result.failed)
+        case .restoreQuarantine(let id, _):
+            let result = try Persistence.restoreQuarantinedDatabase(id: id)
+            if result.archivedPreviousActiveDatabaseFileName != nil {
+                return String(
+                    format: NSLocalizedString("%@\n原活动数据库已自动归档保留在隔离区。", comment: ""),
+                    result.restoredMessage
+                )
+            }
+            return result.restoredMessage
+        case .deleteQuarantine(let id, _):
+            try Persistence.deleteQuarantinedDatabase(id: id)
+            return NSLocalizedString("已删除隔离数据库副本。", comment: "")
         }
     }
 }

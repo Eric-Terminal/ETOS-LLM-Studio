@@ -186,33 +186,11 @@ extension ContentView {
             get: { launchRecoveryNoticeMessage != nil },
             set: { if !$0 { launchRecoveryNoticeMessage = nil } }
         )) {
-            Button(NSLocalizedString("好的", comment: ""), role: .cancel) { }
+            Button(NSLocalizedString("好的", comment: ""), role: .cancel) {
+                launchRecoveryNoticeMessage = nil
+            }
         } message: {
             Text(launchRecoveryNoticeMessage ?? "")
-        }
-        .alert(NSLocalizedString("检测到数据库损坏", comment: ""), isPresented: Binding(
-            get: { launchRecoveryRequest != nil },
-            set: { if !$0 { launchRecoveryRequest = nil } }
-        )) {
-            Button(NSLocalizedString("稍后再说", comment: ""), role: .cancel) {
-                Persistence.dismissPendingLaunchRecoveryRequest()
-                launchRecoveryRequest = nil
-            }
-            Button(NSLocalizedString("从启动备份恢复", comment: "")) {
-                restoreLaunchBackupFromPrompt()
-            }
-        } message: {
-            Text(launchRecoveryRequest?.message ?? "")
-        }
-        .alert(NSLocalizedString("启动备份恢复失败", comment: ""), isPresented: Binding(
-            get: { launchRecoveryErrorMessage != nil },
-            set: { if !$0 { launchRecoveryErrorMessage = nil } }
-        )) {
-            Button(NSLocalizedString("好的", comment: ""), role: .cancel) {
-                launchRecoveryErrorMessage = nil
-            }
-        } message: {
-            Text(launchRecoveryErrorMessage ?? "")
         }
         .alert(NSLocalizedString("重写失败", comment: "Message rewrite failure alert title"), isPresented: Binding(
             get: { viewModel.messageRewriteErrorMessage != nil },
@@ -269,9 +247,22 @@ extension ContentView {
             guard canPresentDeviceMessage else { return }
             deviceMessages.presentIfPossible()
         }
+        .task(id: launchStateMachine.phase) {
+            guard launchStateMachine.phase == .ready else { return }
+            guard !Persistence.hasPendingLaunchRecoveryRequest() else { return }
+            let persistedNotice = await Task.detached(priority: .utility) {
+                Persistence.consumeLaunchRecoveryNotice()
+            }.value
+            var notices = queuedLaunchRecoveryNotices
+            queuedLaunchRecoveryNotices.removeAll()
+            if let persistedNotice, !persistedNotice.isEmpty, !notices.contains(persistedNotice) {
+                notices.append(persistedNotice)
+            }
+            if !notices.isEmpty {
+                launchRecoveryNoticeMessage = notices.joined(separator: "\n")
+            }
+        }
         .task {
-            launchRecoveryRequest = Persistence.currentLaunchRecoveryRequest()
-            launchRecoveryNoticeMessage = Persistence.consumeLaunchRecoveryNotice()
             await announcementManager.checkAnnouncement()
             await surveyManager.checkSurveys(canPresent: !announcementManager.shouldShowAlert)
             await deviceMessages.checkMessages()
@@ -409,7 +400,8 @@ extension ContentView {
     }
 
     var watchModalBlocksAskUserInputPresentation: Bool {
-        isSettingsPresented
+        launchStateMachine.phase != .ready
+            || isSettingsPresented
             || isSessionListPresented
             || isContextCompressionPresented
             || watchInputQuickActionDestination != nil
@@ -425,8 +417,6 @@ extension ContentView {
             || surveyManager.shouldShowSurvey
             || deviceMessages.currentMessage != nil
             || launchRecoveryNoticeMessage != nil
-            || launchRecoveryRequest != nil
-            || launchRecoveryErrorMessage != nil
             || viewModel.messageRewriteErrorMessage != nil
             || legacyJSONMigrationManager.isMigrationPromptPresented
             || legacyJSONMigrationManager.isMigrating
@@ -930,23 +920,6 @@ extension ContentView {
             }
         } else {
             EmptyView()
-        }
-    }
-
-    func restoreLaunchBackupFromPrompt() {
-        launchRecoveryRequest = nil
-        Task {
-            do {
-                let message = try await Task.detached(priority: .userInitiated) {
-                    try Persistence.restorePendingLaunchBackupRequest()
-                }.value
-                viewModel.reloadAfterSnapshotRestore()
-                _ = Persistence.consumeLaunchRecoveryNotice()
-                launchRecoveryNoticeMessage = message
-            } catch {
-                _ = Persistence.consumeLaunchRecoveryNotice()
-                launchRecoveryErrorMessage = error.localizedDescription
-            }
         }
     }
 

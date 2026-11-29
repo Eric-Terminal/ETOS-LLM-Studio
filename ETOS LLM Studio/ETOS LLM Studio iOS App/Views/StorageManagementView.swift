@@ -18,6 +18,9 @@ struct StorageManagementView: View {
     @State private var showClearCacheAlert = false
     @State private var showCleanAllOrphansAlert = false
     @State private var orphanedDataCount = StorageUtility.OrphanedDataCount(ghostSessions: 0, orphanedAudioFiles: 0, orphanedImageFiles: 0, orphanedAudioReferences: 0)
+    @State private var quarantinedDatabases: [QuarantinedDatabaseEntry] = []
+    @State private var quarantinedDatabaseBytes: Int64 = 0
+    @State private var isMutatingQuarantine = false
     @State private var cleanupResult: CleanupResult?
     
     struct CleanupResult: Identifiable {
@@ -30,6 +33,16 @@ struct StorageManagementView: View {
         List {
             // 存储概览
             storageOverviewSection
+
+            // 隔离的数据库（仅在存在隔离副本时展示）
+            QuarantinedDatabaseSectionView(
+                entries: quarantinedDatabases,
+                isMutating: $isMutatingQuarantine,
+                onRefresh: { await refreshData() },
+                onReport: { title, message in
+                    cleanupResult = CleanupResult(title: title, message: message)
+                }
+            )
             
             // 按类别浏览
             storageCategoriesSection
@@ -51,6 +64,8 @@ struct StorageManagementView: View {
                 .readOnly("cache_bytes", label: NSLocalizedString("缓存", comment: "向导设置字段"), value: { .int(Int(clamping: storageBreakdown.cacheSize)) }),
                 .readOnly("other_bytes", label: NSLocalizedString("其他文件", comment: "向导设置字段"), value: { .int(Int(clamping: storageBreakdown.otherSize)) }),
                 .readOnly("orphaned_item_count", label: NSLocalizedString("孤立数据", comment: "向导设置字段"), value: { .int(orphanedDataCount.total) }),
+                .readOnly("quarantined_database_count", label: NSLocalizedString("隔离数据库数量", comment: "向导设置字段"), value: { .int(quarantinedDatabases.count) }),
+                .readOnly("quarantined_database_bytes", label: NSLocalizedString("隔离数据库占用", comment: "向导设置字段"), value: { .int(Int(clamping: quarantinedDatabaseBytes)) }),
                 .readOnly("categories", label: NSLocalizedString("存储分类", comment: "向导设置字段"), value: {
                     .array(StorageCategory.allCases.map { category in
                         .dictionary([
@@ -195,6 +210,7 @@ struct StorageManagementView: View {
                     }
                 }
             }
+            .disabled(isMutatingQuarantine)
             
             // 清理缓存
             Button(role: .destructive) {
@@ -208,6 +224,7 @@ struct StorageManagementView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .disabled(isMutatingQuarantine)
         } header: {
             Text(NSLocalizedString("清理工具", comment: ""))
         } footer: {
@@ -233,18 +250,19 @@ struct StorageManagementView: View {
     private func refreshData() async {
         isLoading = true
         
-        // 在后台线程计算存储信息
-        let breakdown = await Task.detached(priority: .userInitiated) {
-            StorageUtility.getStorageBreakdown()
-        }.value
-        
-        let orphanedCount = await Task.detached(priority: .userInitiated) {
-            StorageUtility.countAllOrphanedData()
+        let (breakdown, orphanedCount, quarantineSnapshot) = await Task.detached(priority: .userInitiated) {
+            (
+                StorageUtility.getStorageBreakdown(),
+                StorageUtility.countAllOrphanedData(),
+                QuarantinedDatabaseEntry.loadSnapshot()
+            )
         }.value
         
         await MainActor.run {
             storageBreakdown = breakdown
             orphanedDataCount = orphanedCount
+            quarantinedDatabases = quarantineSnapshot.entries
+            quarantinedDatabaseBytes = quarantineSnapshot.totalBytes
             isLoading = false
         }
     }

@@ -19,6 +19,9 @@ public struct StorageManagementView: View {
     @State private var showClearCacheConfirmation = false
     @State private var showCleanAllOrphansConfirmation = false
     @State private var orphanedDataCount = StorageUtility.OrphanedDataCount()
+    @State private var quarantinedDatabases: [WatchQuarantinedDatabaseEntry] = []
+    @State private var quarantinedDatabaseBytes: Int64 = 0
+    @State private var isMutatingQuarantine = false
     @State private var cleanupAlert: CleanupAlert?
 
     struct CleanupAlert: Identifiable {
@@ -32,6 +35,14 @@ public struct StorageManagementView: View {
     public var body: some View {
         List {
             storageOverviewSection
+            WatchQuarantinedDatabaseSectionView(
+                entries: quarantinedDatabases,
+                isMutating: $isMutatingQuarantine,
+                onRefresh: { await refreshData() },
+                onReport: { title, message in
+                    cleanupAlert = CleanupAlert(title: title, message: message)
+                }
+            )
             storageCategoriesSection
             cleanupToolsSection
         }
@@ -45,6 +56,8 @@ public struct StorageManagementView: View {
                 .readOnly("total_bytes", label: NSLocalizedString("总使用空间", comment: "向导设置字段"), value: { .int(Int(clamping: storageBreakdown.totalSize)) }),
                 .readOnly("cache_bytes", label: NSLocalizedString("缓存", comment: "向导设置字段"), value: { .int(Int(clamping: storageBreakdown.cacheSize)) }),
                 .readOnly("orphaned_item_count", label: NSLocalizedString("孤立数据", comment: "向导设置字段"), value: { .int(orphanedDataCount.total) }),
+                .readOnly("quarantined_database_count", label: NSLocalizedString("隔离数据库数量", comment: "向导设置字段"), value: { .int(quarantinedDatabases.count) }),
+                .readOnly("quarantined_database_bytes", label: NSLocalizedString("隔离数据库占用", comment: "向导设置字段"), value: { .int(Int(clamping: quarantinedDatabaseBytes)) }),
                 .readOnly("categories", label: NSLocalizedString("存储分类", comment: "向导设置字段"), value: {
                     .array(StorageCategory.allCases.map { category in
                         .dictionary([
@@ -82,12 +95,18 @@ public struct StorageManagementView: View {
         } message: {
             Text(String(format: NSLocalizedString("将清理：%@。\n\n此操作不可撤销。", comment: ""), orphanedDataCount.description))
         }
-        .alert(item: $cleanupAlert) { alert in
-            Alert(
-                title: Text(alert.title),
-                message: Text(alert.message),
-                dismissButton: .default(Text(NSLocalizedString("好的", comment: "")))
+        .alert(
+            cleanupAlert?.title ?? "",
+            isPresented: Binding(
+                get: { cleanupAlert != nil },
+                set: { if !$0 { cleanupAlert = nil } }
             )
+        ) {
+            Button(NSLocalizedString("好的", comment: ""), role: .cancel) {
+                cleanupAlert = nil
+            }
+        } message: {
+            Text(cleanupAlert?.message ?? "")
         }
     }
 
@@ -180,6 +199,7 @@ public struct StorageManagementView: View {
                     }
                 }
             }
+            .disabled(isMutatingQuarantine)
 
             Button(role: .destructive) {
                 showClearCacheConfirmation = true
@@ -194,6 +214,7 @@ public struct StorageManagementView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            .disabled(isMutatingQuarantine)
         } header: {
             Text(NSLocalizedString("清理工具", comment: ""))
         } footer: {
@@ -206,17 +227,19 @@ public struct StorageManagementView: View {
     private func refreshData() async {
         isLoading = true
 
-        let breakdown = await Task.detached(priority: .userInitiated) {
-            StorageUtility.getStorageBreakdown()
-        }.value
-
-        let orphanedCount = await Task.detached(priority: .userInitiated) {
-            StorageUtility.countAllOrphanedData()
+        let (breakdown, orphanedCount, quarantineSnapshot) = await Task.detached(priority: .userInitiated) {
+            (
+                StorageUtility.getStorageBreakdown(),
+                StorageUtility.countAllOrphanedData(),
+                WatchQuarantinedDatabaseEntry.loadSnapshot()
+            )
         }.value
 
         await MainActor.run {
             storageBreakdown = breakdown
             orphanedDataCount = orphanedCount
+            quarantinedDatabases = quarantineSnapshot.entries
+            quarantinedDatabaseBytes = quarantineSnapshot.totalBytes
             isLoading = false
         }
     }

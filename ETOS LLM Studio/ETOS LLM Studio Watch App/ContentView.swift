@@ -62,8 +62,8 @@ struct ContentView: View {
     @State var automaticHistoryBoundaryBlockedAnchorID: UUID?
     @State var deferredAutomaticHistoryBoundaryRequest: WatchAutomaticHistoryLoadRequest?
     @State var launchRecoveryNoticeMessage: String?
-    @State var launchRecoveryRequest: Persistence.LaunchRecoveryRequest?
-    @State var launchRecoveryErrorMessage: String?
+    @State var retainedStartupOverlayMode: WatchDatabaseStartupOverlayView.Mode?
+    @State var queuedLaunchRecoveryNotices: [String] = []
     @Environment(\.sizeCategory) var sizeCategory
     @State var rootBodyFont: Font = .body
     @State var rootFontPreparationTask: Task<Void, Never>?
@@ -190,6 +190,34 @@ struct ContentView: View {
                     handleDatabaseUnlocked()
                 }
                 .zIndex(2_000)
+            } else if let overlayMode = activeStartupOverlayMode {
+                WatchDatabaseStartupOverlayView(
+                    mode: overlayMode,
+                    isCheckingPersistence: isCheckingPersistenceDuringOverlay,
+                    onRetry: {
+                        launchStateMachine.retryPersistenceStartup()
+                    },
+                    onResolved: { message in
+                        if !message.isEmpty, !queuedLaunchRecoveryNotices.contains(message) {
+                            queuedLaunchRecoveryNotices.append(message)
+                        }
+                        viewModel.reloadAfterSnapshotRestore()
+                        launchStateMachine.retryPersistenceStartup()
+                    }
+                )
+                .zIndex(2_000)
+            }
+        }
+        .onChange(of: launchStateMachine.phase) { _, newPhase in
+            switch newPhase {
+            case .persistenceUnavailable(let issue):
+                retainedStartupOverlayMode = .unavailable(issue)
+            case .waitingForDatabaseRecovery(let request):
+                retainedStartupOverlayMode = .recovery(request)
+            case .waitingForDatabaseUnlock, .ready:
+                retainedStartupOverlayMode = nil
+            case .idle, .preparingPersistence, .warmingServices:
+                break
             }
         }
         .copyCompletionNoticeAction {
@@ -340,6 +368,28 @@ struct ContentView: View {
         }
         .animation(.easeInOut(duration: 0.2), value: viewModel.memoryRetryStoppedNoticeMessage)
         .animation(.easeInOut(duration: 0.18), value: chatTransientNotice?.message)
+    }
+
+    private var activeStartupOverlayMode: WatchDatabaseStartupOverlayView.Mode? {
+        switch launchStateMachine.phase {
+        case .persistenceUnavailable(let issue):
+            return .unavailable(issue)
+        case .waitingForDatabaseRecovery(let request):
+            return .recovery(request)
+        case .idle, .preparingPersistence, .warmingServices:
+            return retainedStartupOverlayMode
+        case .waitingForDatabaseUnlock, .ready:
+            return nil
+        }
+    }
+
+    private var isCheckingPersistenceDuringOverlay: Bool {
+        switch launchStateMachine.phase {
+        case .preparingPersistence, .warmingServices:
+            return true
+        default:
+            return false
+        }
     }
 
     private func handleDatabaseUnlocked() {
