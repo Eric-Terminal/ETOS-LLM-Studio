@@ -34,7 +34,7 @@ public struct ContextCompressionSourceMessage: Hashable, Sendable {
 
         self.message = message
         self.semanticContent = Self.makeSemanticContent(
-            message: message,
+            message: ToolWidgetContextProjection.message(message),
             attachmentContents: attachmentContents
         )
     }
@@ -59,6 +59,10 @@ public struct ContextCompressionSourceMessage: Hashable, Sendable {
         }
 
         for toolCall in message.toolCalls ?? [] {
+            // 快照已在工具正文中表示。摘要里的第二份参数/结果会重新引入整页源码。
+            let isWidget = toolCall.toolName == AppToolKind.showWidget.toolName
+            if message.role == .tool, isWidget, !message.content.isEmpty,
+               toolCall.result == nil || toolCall.result == message.content { continue }
             var lines = [
                 "<tool_call id=\"\(toolCall.id)\" name=\"\(toolCall.toolName)\">",
                 "<arguments>",
@@ -66,7 +70,11 @@ public struct ContextCompressionSourceMessage: Hashable, Sendable {
                 "</arguments>"
             ]
             if let result = toolCall.result {
-                lines.append(contentsOf: ["<result>", result, "</result>"])
+                // 部分旧会话仅在助手调用上挂回结果；摘要仍要保留 ID、版本、查询结果和失败原因。
+                let receipt = message.role == .assistant && !message.isReceivingStream && isWidget
+                    ? ToolWidgetHistoryResolver.completedPayload(for: toolCall, messageID: message.id)
+                        .flatMap { try? ToolWidgetContextProjection.encode($0.receipt) } : nil
+                lines.append(contentsOf: ["<result>", receipt ?? result, "</result>"])
             }
             lines.append("</tool_call>")
             sections.append(lines.joined(separator: "\n"))

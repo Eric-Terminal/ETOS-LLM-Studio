@@ -29,6 +29,9 @@ extension AppToolKind {
                 "同步到支持内联展示的客户端时使用的首选画幅，格式为“宽:高”。宽和高必须是大于零的有限数值，不限制比例范围，例如 16:9、3:1 或 1:4。watchOS 本地全屏渲染会保留但忽略此值。",
                 comment: "Show widget inline aspect ratio parameter description on watchOS"
             )
+            #elseif os(macOS)
+            let widgetCodeDescription = NSLocalizedString("widget.schema.mac.source", value: "Responsive HTML fragment for the macOS Widget canvas. It may include style and script. Fill the host container without adding html, head, body or viewport elements.", comment: "桌面卡片源码")
+            let inlineAspectRatioDescription = NSLocalizedString("widget.schema.mac.ratio", value: "Preferred inline width:height on macOS, using two positive finite numbers.", comment: "桌面卡片画幅")
             #else
             let widgetCodeDescription = NSLocalizedString(
                 "iOS 聊天内联 Widget 的 HTML 片段，可包含 style/script。片段会被插入 App 提供的固定画幅宿主容器；不要包含 html、head、body 或 viewport meta，也不要修改宿主页面。顶层内容应使用 100% 宽高填满容器，并根据容器尺寸响应式布局。",
@@ -39,20 +42,43 @@ extension AppToolKind {
                 comment: "Show widget inline aspect ratio parameter description on iOS"
             )
             #endif
+            func field(_ type: String, _ description: String, choices: [String]? = nil) -> JSONValue {
+                var schema: [String: JSONValue] = ["type": .string(type), "description": .string(description)]
+                if let choices { schema["enum"] = .array(choices.map(JSONValue.string)) }
+                return .dictionary(schema)
+            }
             return JSONValue.dictionary([
                 "type": .string("object"),
                 "properties": .dictionary([
+                    "action": field("string", NSLocalizedString("widget.schema.action", value: "create (default) requires widget_code. edit requires widget_id and a change. read lists Widgets or reads one by ID.", comment: "操作"), choices: ["create", "edit", "read"]),
+                    "widget_id": field("string", NSLocalizedString("widget.schema.id", value: "Required for edit. On create, omit to generate an ID or reuse one for a full rewrite. On read, omit to list IDs and titles.", comment: "版本标识")),
+                    "presentation": field("string", NSLocalizedString("widget.schema.presentation", value: "inline (default) displays in chat. Use floating only when the user explicitly requests a floating window or live viewing while chatting. watchOS ignores floating.", comment: "展示方式"), choices: ["inline", "floating"]),
+                    "edits": .dictionary([
+                        "type": .string("array"),
+                        "description": .string(NSLocalizedString("widget.schema.edits", value: "Ordered exact replacements for edit. Preserve whitespace and line breaks. old_text must be nonempty and unique unless replace_all is true. Omit for metadata-only changes.", comment: "局部替换")),
+                        "items": .dictionary([
+                            "type": .string("object"),
+                            "properties": .dictionary([
+                                "old_text": .dictionary(["type": .string("string"), "minLength": .int(1)]),
+                                "new_text": .dictionary(["type": .string("string")]),
+                                "replace_all": .dictionary(["type": .string("boolean")])
+                            ]),
+                            "required": .array([.string("old_text"), .string("new_text")])
+                        ])
+                    ]),
+                    "start_line": field("integer", NSLocalizedString("widget.schema.start", value: "First source line to read with widget_id (inclusive, starts at 1).", comment: "起始行")),
+                    "end_line": field("integer", NSLocalizedString("widget.schema.end", value: "Last source line to read with widget_id (inclusive, defaults to the last line).", comment: "结束行")),
                     "title": .dictionary([
                         "type": .string("string"),
                         "description": .string(NSLocalizedString("Widget 标题（可选）。", comment: "Show widget tool title parameter description"))
                     ]),
                     "widget_code": .dictionary([
                         "type": .string("string"),
-                        "description": .string(widgetCodeDescription)
+                        "description": .string(NSLocalizedString("widget.schema.source", value: "Required for create. Use edits for partial changes.", comment: "源码约束") + " " + widgetCodeDescription)
                     ]),
                     "inline_aspect_ratio": .dictionary([
                         "type": .string("string"),
-                        "description": .string(inlineAspectRatioDescription)
+                        "description": .string(NSLocalizedString("widget.schema.ratio", value: "Defaults to 4:3 on create, inherited on edit.", comment: "默认画幅") + " " + inlineAspectRatioDescription)
                     ]),
                     "loading_messages": .dictionary([
                         "type": .string("array"),
@@ -62,7 +88,7 @@ extension AppToolKind {
                         ])
                     ])
                 ]),
-                "required": .array([.string("widget_code"), .string("inline_aspect_ratio")])
+                "required": .array([])
             ])
         case .askUserInput:
             return JSONValue.dictionary([

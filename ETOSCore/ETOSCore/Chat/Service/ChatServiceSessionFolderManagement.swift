@@ -126,7 +126,7 @@ extension ChatService {
         Persistence.flushPendingMessageWritesForSyncSnapshot()
         let reloadedMessages = Persistence.loadMessages(for: currentSession.id)
         storeRuntimeMessagesSnapshot(reloadedMessages, for: currentSession.id)
-        publishMessages(reloadedMessages)
+        publishMessagesIfCurrentSession(reloadedMessages, for: currentSession.id)
         logger.info("已从持久化层刷新当前会话消息: \(currentSession.id.uuidString)")
     }
 
@@ -161,7 +161,7 @@ extension ChatService {
             ? []
             : Persistence.loadMessages(for: resolvedCurrentSession.id)
         storeRuntimeMessagesSnapshot(resolvedMessages, for: resolvedCurrentSession.id)
-        publishMessages(resolvedMessages)
+        publishMessagesIfCurrentSession(resolvedMessages, for: resolvedCurrentSession.id)
 
         logger.info("JSON→SQLite 迁移后已刷新会话状态: sessions=\(persistedSessions.count), folders=\(persistedFolders.count), tags=\(persistedTags.count)")
     }
@@ -197,7 +197,7 @@ extension ChatService {
         if let session {
             storeRuntimeMessagesSnapshot(messages, for: session.id)
         }
-        publishMessages(messages)
+        publishMessagesIfCurrentSession(messages, for: session?.id)
         logger.info("已切换到会话: \(session?.name ?? "无")")
     }
 

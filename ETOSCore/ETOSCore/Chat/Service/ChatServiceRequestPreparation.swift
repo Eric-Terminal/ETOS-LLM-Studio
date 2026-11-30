@@ -216,7 +216,7 @@ extension ChatService {
         let visibleMessages = ChatResponseAttemptSupport.visibleMessages(from: messages)
         let end = visibleMessages.firstIndex { $0.id == loadingMessageID && $0.roleplayCharacterID != nil } ?? visibleMessages.endIndex
         let baseMessages = visibleMessages[..<end].filter { $0.role != .error && $0.id != loadingMessageID }
-        let normalizedMessages = normalizedMessagesForToolCallChain(baseMessages)
+        let normalizedMessages = normalizedMessagesForToolCallChain(baseMessages).map(ToolWidgetContextProjection.message)
         let messageRegexRules = MessageRegexRuleStore.currentRules()
         let isToolIsolationActive = session?.isToolContextIsolationActive == true
         let isMemoryIsolationActive = session?.isMemoryContextIsolationActive == true

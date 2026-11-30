@@ -142,6 +142,8 @@ public enum GuideDocumentCatalog {
             content: """
             当聊天消息里显示了酒馆角色卡的 HTML 界面（如状态栏、互动小剧场）或内置网页卡片（`app_show_widget`）时，可以把它的源码、可见文字、网页文件或当前画面图片提取出来。iPhone 与 Apple Watch 长按带卡片的消息，选「更多 → 内联内容」再挑要操作的卡片；网页卡片右上角的「…」按钮、Apple Watch 全屏网页右上角，以及 Mac 网页卡片的内联菜单也都能直接打开这些操作。
 
+            \(NSLocalizedString("widget.guide.versions", value: "Each Widget has an ID and a version. Ask the assistant to edit a specific part or rewrite the whole Widget. Earlier cards keep their own source and can still be exported. The assistant can list Widgets on the current branch or read their latest source by line range. On iPhone or Mac, open a card in a floating window to follow edits while chatting. Switching response branches updates the window to the version on that branch. Apple Watch opens the selected card full screen.", comment: "向导中的卡片版本与悬浮说明"))
+
             四种操作各自干什么：
             1. 查看与复制代码：拿到模型或角色卡生成的原始 HTML 代码，不会混入软件内部附加的适配脚本。
             2. 复制可见纯文本：只提取当前网页画面上看得见的文字（包含你在卡片里点按互动后的最新文字），不会把隐藏文字、CSS 样式或 JS 脚本源码一起拷出来。由于 Apple Watch 没有系统剪贴板，点复制会把文字直接填进聊天输入框。

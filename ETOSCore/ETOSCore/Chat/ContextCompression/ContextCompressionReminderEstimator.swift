@@ -87,13 +87,17 @@ public enum ContextCompressionReminderEstimator {
         return (asciiByteCount + 3) / 4 + (nonASCIIByteCount + 2) / 3
     }
 
-    private static func estimate(message: ChatMessage) -> Int {
+    private static func estimate(message original: ChatMessage) -> Int {
+        let message = ToolWidgetContextProjection.message(original)
         var total = messageProtocolOverhead + estimate(text: message.content)
         for toolCall in message.toolCalls ?? [] {
             total += toolCallProtocolOverhead
             total += estimate(text: toolCall.toolName)
+            // Widget 参数只由助手发送，工具侧的本地副本与助手挂载的结果均不进入请求。
+            let isWidget = toolCall.toolName == AppToolKind.showWidget.toolName
+            if isWidget && message.role == .tool { continue }
             total += estimate(text: toolCall.arguments)
-            if let result = toolCall.result {
+            if let result = toolCall.result, !(isWidget && message.role == .assistant) {
                 total += estimate(text: result)
             }
         }

@@ -556,13 +556,14 @@ extension SyncDeltaEngine {
         guard !removed.isTemporary else { return false }
 
         Persistence.deleteSessionArtifacts(sessionID: sessionID)
+        chatService.sessionMessageUpdates.send((sessionID, []))
         Persistence.saveChatSessions(sessions)
         chatService.chatSessionsSubject.send(sessions)
 
         if let current = chatService.currentSessionSubject.value, current.id == sessionID {
             if let replacement = sessions.first {
                 chatService.currentSessionSubject.send(replacement)
-                chatService.messagesForSessionSubject.send(Persistence.loadMessages(for: replacement.id))
+                chatService.publishMessagesIfCurrentSession(Persistence.loadMessages(for: replacement.id), for: replacement.id)
             } else {
                 let temp = ChatSession(
                     id: UUID(),
@@ -572,7 +573,7 @@ extension SyncDeltaEngine {
                 sessions.insert(temp, at: 0)
                 chatService.chatSessionsSubject.send(sessions)
                 chatService.currentSessionSubject.send(temp)
-                chatService.messagesForSessionSubject.send([])
+                chatService.publishMessagesIfCurrentSession([], for: temp.id)
             }
         }
 

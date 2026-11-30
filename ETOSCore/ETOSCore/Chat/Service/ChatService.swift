@@ -95,6 +95,8 @@ public class ChatService {
     public let sessionTagsSubject: CurrentValueSubject<[SessionTag], Never>
     public let currentSessionSubject: CurrentValueSubject<ChatSession?, Never>
     public let messagesForSessionSubject: CurrentValueSubject<[ChatMessage], Never>
+    /// 独立窗口可在聊天列表切换后继续订阅原会话；每次发布均绑定写入时的会话身份。
+    let sessionMessageUpdates = PassthroughSubject<(sessionID: UUID, messages: [ChatMessage]), Never>()
     
     public let providersSubject: CurrentValueSubject<[Provider], Never>
     public let selectedModelSubject: CurrentValueSubject<RunnableModel?, Never>
@@ -528,15 +530,6 @@ public class ChatService {
         withRequestStateLock {
             Set(requestContextBySessionID.keys)
         }
-    }
-
-    func publishMessagesIfCurrentSession(
-        _ messages: [ChatMessage],
-        for sessionID: UUID,
-        keepingSpeedSamplesFor preferredMessageID: UUID? = nil
-    ) {
-        guard currentSessionSubject.value?.id == sessionID else { return }
-        publishMessages(messages, keepingSpeedSamplesFor: preferredMessageID)
     }
 
     func persistAndPublishMessages(

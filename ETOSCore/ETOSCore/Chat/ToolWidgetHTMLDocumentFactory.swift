@@ -90,16 +90,7 @@ public struct CompletedToolWidget: Identifiable, Sendable {
 
     /// 只显示已完成工具的结果；审批中的参数和失败结果不能提前执行网页脚本。
     public init?(message: ChatMessage) {
-        guard message.role == .tool, !message.isReceivingStream else { return nil }
-        let result: String
-        if let call = message.toolCalls?.first {
-            guard call.toolName == AppToolKind.showWidget.toolName,
-                  call.resultDisposition == nil || call.resultDisposition == .completed else { return nil }
-            result = call.result ?? message.content
-        } else {
-            result = message.content
-        }
-        guard let payload = ToolWidgetPayloadParser.parse(from: result) else { return nil }
+        guard let payload = ToolWidgetHistoryResolver.completedPayload(in: message) else { return nil }
         self.payload = payload
         html = ToolWidgetHTMLDocumentFactory.document(widgetCode: payload.widgetCode)
     }

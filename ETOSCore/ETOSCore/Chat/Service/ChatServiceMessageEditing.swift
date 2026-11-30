@@ -20,7 +20,7 @@ extension ChatService {
         guard currentSessionSubject.value?.id == session.id, messagesForSessionSubject.value == messages else {
             throw MessageToolCallEditingError.messageChanged
         }
-        publishMessages(updated)
+        publishMessagesIfCurrentSession(updated, for: session.id)
         persistMessages(updated, for: session.id)
         // 图片相册也使用编辑事务；只清理已经没有任何会话引用的旧附件。
         if original.imageFileNames != edited.imageFileNames {

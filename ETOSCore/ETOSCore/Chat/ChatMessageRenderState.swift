@@ -17,6 +17,8 @@ public final class ChatMessageRenderState: ObservableObject, Identifiable {
     public private(set) var isUserContentTruncated = false
     public private(set) var textFontSnapshot: ETTextFontSnapshot?
     @Published public private(set) var roleplayHTML: RoleplayHTMLExtraction?
+    @Published public private(set) var toolResults = ChatMessageToolResults()
+    private(set) var widgetPreparationTask: Task<Void, Never>?
     public private(set) var layoutRevision: UInt = 0
     public private(set) var rendererHandoffRevision: UInt = 0
     public private(set) var lastRendererHandoffAt: Date?
@@ -46,9 +48,11 @@ public final class ChatMessageRenderState: ObservableObject, Identifiable {
         self.retainsStreamingAssistantWidth = Self.isAssistantLoadingPlaceholder(message)
         self.streamingMarkdownState = ETStreamingMarkdownRenderState()
         prepareToolCallDisplayTitles()
+        prepareToolResults(previous: nil)
     }
 
     deinit {
+        widgetPreparationTask?.cancel()
         toolCallTitlePreparationTask?.cancel()
     }
     
@@ -64,14 +68,42 @@ public final class ChatMessageRenderState: ObservableObject, Identifiable {
             }
         }
         objectWillChange.send()
+        let previous = self.message
         self.message = message
+        prepareToolResults(previous: previous)
         layoutRevision &+= 1
     }
 
     /// 流式纯文本增长只更新业务真值，由独立 Markdown 状态负责局部刷新。
     public func updateWithoutPublishing(with message: ChatMessage) {
         guard self.message != message else { return }
+        let previous = self.message
         self.message = message
+        prepareToolResults(previous: previous)
+    }
+
+    private func prepareToolResults(previous: ChatMessage?) {
+        guard message.role != previous?.role || message.isReceivingStream != previous?.isReceivingStream
+                || message.toolCalls != previous?.toolCalls || (message.role == .tool && message.content != previous?.content) else { return }
+        widgetPreparationTask?.cancel()
+        widgetPreparationTask = nil
+        // 同一调用可能在回复版本切换时复用 ID。立即撤下旧结果，再异步解析新来源。
+        if toolResults.hasResults { toolResults = ChatMessageToolResults() }
+        guard !message.isReceivingStream, message.role == .tool || (message.role == .assistant && message.toolCalls?.isEmpty == false) else { return }
+        let source = message
+        widgetPreparationTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let result = ChatMessageToolResults(message: source)
+            await MainActor.run { [weak self] in
+                guard let self, !Task.isCancelled, result.hasResults else { return }
+                self.layoutRevision &+= 1
+                self.toolResults = result
+            }
+        }
+    }
+
+    /// 离屏导出只绘制一次；在测量气泡高度之前等待同一份后台快照。
+    public func waitForToolResults() async {
+        await widgetPreparationTask?.value
     }
 
     public func updateVisualMessage(

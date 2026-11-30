@@ -46,7 +46,7 @@ extension ChatService {
             try Persistence.loadConversationContinuationContext(for: sourceSessionID)
         }.value
         let effectiveMessages = inheritedContext.map {
-            ContextCompressionPromptBuilder.continuationRequestMessages($0)
+            ContextCompressionPromptBuilder.continuationSourceMessages($0)
         } ?? []
         let preparedSourceMessages = try await prepareContextCompressionSourceMessages(
             effectiveMessages + sourceMessages,
@@ -126,7 +126,7 @@ extension ChatService {
             // 桌面窗口须在持久化结束后核对锁定与来源，再决定是否切换。
             if activate {
                 self.currentSessionSubject.send(childSession)
-                self.publishMessages([])
+                self.publishMessagesIfCurrentSession([], for: childSession.id)
             }
             self.logger.info("已创建上下文压缩续聊会话: \(childSession.id.uuidString)")
         }

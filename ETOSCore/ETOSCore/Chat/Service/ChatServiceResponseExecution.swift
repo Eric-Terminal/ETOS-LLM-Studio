@@ -46,10 +46,13 @@ extension ChatService {
         }
     }
 
-    func publishMessages(
+    func publishMessagesIfCurrentSession(
         _ messages: [ChatMessage],
+        for sessionID: UUID?,
         keepingSpeedSamplesFor preferredMessageID: UUID? = nil
     ) {
+        if let sessionID { sessionMessageUpdates.send((sessionID, messages)) }
+        guard currentSessionSubject.value?.id == sessionID else { return }
         let normalized = normalizedMessagesForRuntime(messages, keepingSpeedSamplesFor: preferredMessageID)
         messagesForSessionSubject.send(normalized)
     }

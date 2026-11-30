@@ -40,6 +40,8 @@ struct ToolInteractionPresentationTests {
         let rendered = try #require(CompletedToolWidget(message: ChatMessage(role: .tool, content: result, toolCalls: [call])))
         #expect(rendered.payload.widgetCode == "<p>已完成</p>")
         #expect(!rendered.html.contains("unapproved()"))
-        #expect(CompletedToolWidget(message: ChatMessage(role: .tool, content: result))?.payload == rendered.payload)
+        let orphan = ChatMessage(role: .tool, content: result)
+        #expect(rendered.payload.widgetID == call.id)
+        #expect(CompletedToolWidget(message: orphan)?.payload == ToolWidgetPayloadParser.parse(from: result, fallbackWidgetID: orphan.id.uuidString))
     }
 }

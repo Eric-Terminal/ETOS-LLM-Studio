@@ -436,7 +436,7 @@ public enum ChatMergedProcessSupport {
     }
 
     public static func isShowWidgetToolCall(_ call: InternalToolCall) -> Bool {
-        call.toolName == AppToolKind.showWidget.toolName
+        call.toolName == AppToolKind.showWidget.toolName && !ToolWidgetHistoryResolver.isRead(call.arguments)
     }
 
     public static func nonWidgetToolCalls(in message: ChatMessage) -> [InternalToolCall] {

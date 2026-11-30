@@ -9,42 +9,24 @@
 import Foundation
 
 extension AppToolManager {
-    func executeShowWidget(argumentsJSON: String) throws -> String {
-        struct ShowWidgetArgs: Decodable {
-            let title: String?
-            let widget_code: String
-            let loading_messages: [String]?
-            let inline_aspect_ratio: String?
+    func executeShowWidget(argumentsJSON: String, sourceSessionID: UUID?, sourceMessageID: UUID?) async throws -> String {
+        let result = try await Task.detached(priority: .userInitiated) {
+            let messages = try sourceSessionID.map { id in
+                // 续聊只继承当前会话保存的最近原文，不追溯来源会话或其其他回复分支。
+                let retained = try Persistence.loadConversationContinuationContext(for: id)?.retainedMessages ?? []
+                return retained + (ChatService.shared.runtimeMessagesSnapshot(for: id) ?? ChatService.shared.messagesSnapshot(for: id))
+            } ?? []
+            return try ToolWidgetEngine.execute(argumentsJSON, messages: messages)
+        }.value
+        if let payload = result.snapshot, payload.presentation == .floating, let sourceSessionID {
+            let request = ToolWidgetFloatingRequest(sessionID: sourceSessionID, sourceMessageID: sourceMessageID, payload: payload)
+            #if os(iOS) || os(macOS)
+            ToolWidgetFloatingController.shared.observe(ChatService.shared)
+            ToolWidgetFloatingController.shared.requestPresentation(request)
+            #endif
+            NotificationCenter.default.post(name: .toolWidgetFloatingRequested, object: request)
         }
-
-        guard let argsData = argumentsJSON.data(using: .utf8),
-              let args = try? JSONDecoder().decode(ShowWidgetArgs.self, from: argsData) else {
-            throw AppToolExecutionError.invalidArguments(
-                NSLocalizedString("错误：无法解析 show_widget 的参数，请提供 widget_code。", comment: "Show widget tool invalid arguments")
-            )
-        }
-
-        let widgetCode = args.widget_code.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !widgetCode.isEmpty else {
-            throw AppToolExecutionError.invalidArguments(
-                NSLocalizedString("错误：show_widget 的 widget_code 不能为空。", comment: "Show widget tool empty widget code")
-            )
-        }
-
-        let normalizedTitle = args.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedAspectRatio = args.inline_aspect_ratio
-            .flatMap(ToolWidgetAspectRatio.init(rawValue:)) ?? .standard
-        let normalizedLoadingMessages = (args.loading_messages ?? [])
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-
-        let payload: [String: Any] = [
-            "title": normalizedTitle as Any,
-            "widget_code": widgetCode,
-            "inline_aspect_ratio": normalizedAspectRatio.rawValue,
-            "loading_messages": normalizedLoadingMessages
-        ]
-        return prettyPrintedJSONString(from: payload)
+        return result.json
     }
 
     func executeAskUserInput(

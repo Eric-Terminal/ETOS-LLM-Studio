@@ -12,17 +12,11 @@ extension AppToolKind {
     public var toolDescription: String {
         switch self {
         case .showWidget:
-            #if os(watchOS)
             return NSLocalizedString(
-                "在 watchOS 中把传入的 HTML Widget 打开为独立全屏网页。App 会将 widget_code 作为 HTML 片段插入宿主管理的页面；不要包含 html、head、body 或 viewport meta，也不要修改宿主页面。请让内容填满可用区域，并针对手表的小尺寸圆角屏幕使用响应式布局。inline_aspect_ratio 必填，用于把结果同步到支持内联展示的客户端；watchOS 会保留但不使用它控制本地全屏尺寸。title 和 loading_messages 可选，widget_code 必填。",
-                comment: "Show widget tool description sent to model on watchOS"
+                "widget.protocol.description",
+                value: "Create, edit or read an HTML Widget on the visible conversation branch. create (default) requires widget_code. Reuse widget_id for a full rewrite. edit requires widget_id and exact-text edits or changed metadata. read without an ID lists Widgets; read with an ID returns the latest source, optionally by line range. Use responsive HTML fragments inside the provided host. Use floating only on explicit user request. Apple Watch opens Widgets full screen.",
+                comment: "发送给模型的版本化网页卡片协议"
             )
-            #else
-            return NSLocalizedString(
-                "在 iOS 聊天中把传入的 HTML Widget 渲染为固定画幅的内联网页卡片。App 会将 widget_code 作为 HTML 片段插入宿主管理的容器，并根据气泡可用宽度与 inline_aspect_ratio 计算卡片高度；不要包含 html、head、body 或 viewport meta，也不要修改宿主页面。请让顶层内容使用 100% 宽高填满容器，并根据容器尺寸响应式布局。inline_aspect_ratio 和 widget_code 必填，title 和 loading_messages 可选。",
-                comment: "Show widget tool description sent to model on iOS"
-            )
-            #endif
         case .askUserInput:
             return NSLocalizedString(
                 "向用户展示结构化问答面板。支持 single_select / multi_select、可选的“其他输入”、必填校验与自定义提交按钮文案。此工具用于在回答前收集关键信息，调用后应等待用户补充。",

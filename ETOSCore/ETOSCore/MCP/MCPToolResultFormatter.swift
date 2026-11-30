@@ -74,7 +74,20 @@ public struct ToolWidgetAspectRatio: Equatable, Sendable {
 }
 
 /// Widget 工具的可渲染载荷。
+public enum ToolWidgetPresentation: String, Codable, Sendable {
+    case inline, floating
+}
+
+public enum ToolWidgetAction: String, Codable, Sendable {
+    case create, edit, read
+}
+
 public struct ToolWidgetPayload: Equatable, Sendable {
+    public let widgetID: String
+    public let version: Int
+    public let action: ToolWidgetAction
+    public let presentation: ToolWidgetPresentation
+    public let appliedEdits: Int?
     public let title: String?
     public let widgetCode: String
     public let loadingMessages: [String]
@@ -84,49 +97,74 @@ public struct ToolWidgetPayload: Equatable, Sendable {
         title: String?,
         widgetCode: String,
         loadingMessages: [String] = [],
-        inlineAspectRatio: ToolWidgetAspectRatio = .standard
+        inlineAspectRatio: ToolWidgetAspectRatio = .standard,
+        widgetID: String = "",
+        version: Int = 1,
+        action: ToolWidgetAction = .create,
+        presentation: ToolWidgetPresentation = .inline,
+        appliedEdits: Int? = nil
     ) {
         self.title = title
         self.widgetCode = widgetCode
         self.loadingMessages = loadingMessages
         self.inlineAspectRatio = inlineAspectRatio
+        self.widgetID = widgetID
+        self.version = version
+        self.action = action
+        self.presentation = presentation
+        self.appliedEdits = appliedEdits
+    }
+
+    public var resolvedTitle: String {
+        if let trimmed = title?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty {
+            return trimmed
+        }
+        return NSLocalizedString("可视化 Widget", comment: "网页卡片默认标题")
+    }
+
+    public var versionBadgeText: String {
+        String(
+            format: NSLocalizedString("widget.version.badge", value: "v%ld", comment: "网页卡片紧凑版本号角标"),
+            version
+        )
+    }
+
+    public var versionedTitle: String {
+        String(format: NSLocalizedString("%@ · v%ld", comment: "网页卡片标题及版本"), resolvedTitle, version)
     }
 }
 
 /// 从工具参数或工具结果中提取 Widget 载荷。
 public enum ToolWidgetPayloadParser {
-    public static func parse(from rawText: String) -> ToolWidgetPayload? {
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        guard let data = trimmed.data(using: .utf8) else { return nil }
-        do {
-            let value = try JSONDecoder().decode(JSONValue.self, from: data)
-            return parse(from: value)
-        } catch {
-            return nil
-        }
-    }
-
-    private static func parse(from value: JSONValue) -> ToolWidgetPayload? {
-        guard case .dictionary(let dictionary) = value else {
-            return nil
-        }
-
-        if let payload = payload(from: dictionary) {
+    public static func parse(from rawText: String, fallbackWidgetID: String? = nil) -> ToolWidgetPayload? {
+        guard let dictionary = try? JSONDecoder().decode([String: JSONValue].self, from: Data(rawText.utf8)),
+              dictionary["action"] != .string("read") else { return nil }
+        if let payload = payload(from: dictionary, fallbackWidgetID: fallbackWidgetID) {
             return payload
         }
 
         if case .dictionary(let input)? = dictionary["input"],
-           let payload = payload(from: input) {
+           let payload = payload(from: input, fallbackWidgetID: fallbackWidgetID) {
             return payload
         }
 
         return nil
     }
 
-    private static func payload(from dictionary: [String: JSONValue]) -> ToolWidgetPayload? {
+    private static func payload(from dictionary: [String: JSONValue], fallbackWidgetID: String?) -> ToolWidgetPayload? {
+        let action: ToolWidgetAction
+        if let field = dictionary["action"] {
+            guard case .string(let name) = field, let parsed = ToolWidgetAction(rawValue: name), parsed != .read else { return nil }
+            action = parsed
+        } else {
+            action = .create
+        }
         let widgetCodeKeys = ["widget_code", "widgetCode", "widget_html", "widgetHtml", "html"]
-        guard let widgetCode = firstNonEmptyString(for: widgetCodeKeys, in: dictionary) else {
+        guard let widgetCode = widgetCodeKeys.lazy.compactMap({ key -> String? in
+            guard case .string(let code)? = dictionary[key],
+                  action == .edit || !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return code
+        }).first else {
             return nil
         }
 
@@ -137,11 +175,20 @@ public enum ToolWidgetPayloadParser {
             in: dictionary
         ).flatMap(ToolWidgetAspectRatio.init(rawValue:)) ?? .standard
 
+        let version: Int
+        if case .int(let number)? = dictionary["version"], number > 0 { version = number } else { version = 1 }
+        let appliedEdits: Int?
+        if case .int(let count)? = dictionary["applied_edits"] { appliedEdits = count } else { appliedEdits = nil }
         return ToolWidgetPayload(
             title: title,
             widgetCode: widgetCode,
             loadingMessages: loadingMessages,
-            inlineAspectRatio: inlineAspectRatio
+            inlineAspectRatio: inlineAspectRatio,
+            widgetID: firstNonEmptyString(for: ["widget_id"], in: dictionary) ?? fallbackWidgetID ?? "",
+            version: version,
+            action: action,
+            presentation: firstNonEmptyString(for: ["presentation"], in: dictionary).flatMap(ToolWidgetPresentation.init(rawValue:)) ?? .inline,
+            appliedEdits: appliedEdits
         )
     }
 

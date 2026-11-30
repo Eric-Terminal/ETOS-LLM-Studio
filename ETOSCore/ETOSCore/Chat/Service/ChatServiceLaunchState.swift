@@ -146,7 +146,7 @@ extension ChatService {
                     self.sessionTagsSubject.send(launchState.sessionTags)
                     self.chatSessionsSubject.send(launchState.loadedSessions)
                     self.currentSessionSubject.send(launchState.initialSession)
-                    self.messagesForSessionSubject.send(launchState.initialMessages)
+                    self.publishMessagesIfCurrentSession(launchState.initialMessages, for: launchState.initialSession.id)
                     self.logger.info("启动持久化状态已异步加载完成。")
                 } else {
                     self.logger.info("启动持久化状态已加载，但检测到前台状态已变更，已跳过覆盖。")

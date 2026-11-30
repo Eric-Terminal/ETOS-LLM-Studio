@@ -42,6 +42,11 @@ enum ContextCompressionPromptBuilder {
     static func continuationRequestMessages(
         _ context: ConversationContinuationContext
     ) -> [ChatMessage] {
+        continuationSourceMessages(context).map(ToolWidgetContextProjection.message)
+    }
+
+    /// 再次压缩续聊时仍以完整的上一份留存快照归档，轻量回执只进入模型输入。
+    static func continuationSourceMessages(_ context: ConversationContinuationContext) -> [ChatMessage] {
         let handoff = BuiltInPromptStore.render(
             .conversationContinuation,
             variables: [

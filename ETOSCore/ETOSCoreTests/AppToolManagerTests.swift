@@ -82,20 +82,18 @@ struct AppToolManagerTests {
             return
         }
 
-        #expect(required.contains(.string("widget_code")))
-        #expect(required.contains(.string("inline_aspect_ratio")))
+        #expect(required.isEmpty)
+        #expect(properties["edits"] != nil)
+        #expect(properties["widget_id"] != nil)
         let toolDescription = AppToolKind.showWidget.toolDescription
+        #expect(["create", "edit", "read"].allSatisfy { toolDescription.contains($0) })
         #if os(watchOS)
-        #expect(toolDescription.contains("watchOS"))
         #expect(widgetCodeDescription.contains("watchOS"))
         #expect(inlineAspectRatioDescription.contains("watchOS"))
-        #expect(!toolDescription.contains("iOS"))
         #expect(!widgetCodeDescription.contains("iOS"))
         #elseif os(iOS)
-        #expect(toolDescription.contains("iOS"))
         #expect(widgetCodeDescription.contains("iOS"))
         #expect(inlineAspectRatioDescription.contains("iOS"))
-        #expect(!toolDescription.contains("watchOS"))
         #expect(!widgetCodeDescription.contains("watchOS"))
         #else
         #expect(!toolDescription.isEmpty)

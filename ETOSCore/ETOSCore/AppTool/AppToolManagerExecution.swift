@@ -18,7 +18,7 @@ extension AppToolManager {
     ) async throws -> String {
         switch kind {
         case .showWidget:
-            return try current.executeShowWidget(argumentsJSON: argumentsJSON)
+            return try await current.executeShowWidget(argumentsJSON: argumentsJSON, sourceSessionID: sourceSessionID, sourceMessageID: sourceMessageID)
         case .getSystemTime:
             return SystemTimeContextFormatter.description()
         case .askUserInput:

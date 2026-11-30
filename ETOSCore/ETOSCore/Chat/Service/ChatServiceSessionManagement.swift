@@ -210,7 +210,7 @@ extension ChatService {
                 if currentSessionSubject.value?.id == target.id {
                     let messages = messagesForSessionActivation(target.id)
                     storeRuntimeMessagesSnapshot(messages, for: target.id)
-                    publishMessages(messages)
+                    publishMessagesIfCurrentSession(messages, for: target.id)
                 } else {
                     setCurrentSession(target)
                 }
@@ -229,7 +229,7 @@ extension ChatService {
         inheritLocalAgentMode(from: sourceSessionID, to: newSession.id)
         currentSessionSubject.send(newSession)
         storeRuntimeMessagesSnapshot([], for: newSession.id)
-        publishMessages([])
+        publishMessagesIfCurrentSession([], for: newSession.id)
         logger.info("创建了新的临时会话。")
     }
 
@@ -274,7 +274,7 @@ extension ChatService {
         storeRuntimeMessagesSnapshot(initialMessages, for: newSession.id)
         if activate {
             currentSessionSubject.send(newSession)
-            publishMessages(initialMessages)
+            publishMessagesIfCurrentSession(initialMessages, for: newSession.id)
         }
         persistMessages(initialMessages, for: newSession.id)
         Persistence.saveChatSessions(updatedSessions)
@@ -318,6 +318,7 @@ extension ChatService {
                 cancelRequestForSessionDeletion(containedSessionID)
                 prepareConversationRuntimeForSessionDeletion(containedSessionID)
                 clearRuntimeMessagesSnapshot(for: containedSessionID)
+                sessionMessageUpdates.send((containedSessionID, []))
                 clearLocalLLMKVCache(for: containedSessionID)
                 deletedSessionMessages.append(contentsOf: Persistence.loadMessages(for: containedSessionID))
             }
@@ -334,6 +335,7 @@ extension ChatService {
             deletedSessionMessages.append(contentsOf: messages)
 
             Persistence.deleteSessionArtifacts(sessionID: session.id)
+            sessionMessageUpdates.send((session.id, []))
             periodicTimeLandmarkLastInjectedAtBySessionID.removeValue(forKey: session.id)
             logger.info("删除了会话的数据文件: \(session.name)")
         }
@@ -554,9 +556,7 @@ extension ChatService {
                 retainedMessages: messages
             )
             logger.info("删除了会话的最后一条消息: \(session.name)")
-            if session.id == currentSessionSubject.value?.id {
-                publishMessages(messages)
-            }
+            publishMessagesIfCurrentSession(messages, for: session.id)
         }
     }
 
@@ -660,7 +660,7 @@ extension ChatService {
         var messages = messagesForSessionSubject.value
         guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return }
         messages[index].content = newContent
-        publishMessages(messages)
+        publishMessagesIfCurrentSession(messages, for: currentSession.id)
         persistMessages(messages, for: currentSession.id)
         logger.info("已更新消息内容: \(message.id.uuidString)")
     }
@@ -674,7 +674,7 @@ extension ChatService {
             index...index,
             with: ChatMessageAtomicContentSupport.atomized(updatedMessage)
         )
-        publishMessages(messages)
+        publishMessagesIfCurrentSession(messages, for: currentSession.id)
         persistMessages(messages, for: currentSession.id)
         logger.info("已更新消息: \(updatedMessage.id.uuidString)")
     }
