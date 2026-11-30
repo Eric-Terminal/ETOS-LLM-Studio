@@ -784,6 +784,15 @@ extension ChatView {
                     .zIndex(25)
                 }
 
+                ToolWidgetFloatingHost(
+                    sessionID: viewModel.currentSession?.id,
+                    containerSize: chatViewportSize,
+                    topPadding: (usesSystemChatToolbar ? 0 : navBarHeight) + 12,
+                    bottomPadding: max(16, chatInputBarHeight + 16),
+                    isLiquidGlassEnabled: isLiquidGlassEnabled
+                )
+                .zIndex(26)
+
                 VStack {
                     Spacer()
                     TTSFloatingController()

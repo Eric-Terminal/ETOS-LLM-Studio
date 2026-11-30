@@ -631,7 +631,7 @@ struct ChatBubble: View {
             .contentShape(Rectangle())
         } else if let merged = messageState.mergedProcess {
             let isErrorVersion = message.role == .error
-            let inlineWidgets = (message.toolCalls ?? []).compactMap(showWidgetPayload(for:))
+            let inlineWidgets = messageState.toolResults.inlineCards
             let content = VStack(alignment: .leading, spacing: 8) {
                 if let leadingGroup = merged.leadingGroup {
                     watchMergedProcessGroupView(leadingGroup)
@@ -641,8 +641,8 @@ struct ChatBubble: View {
                     Divider().background(Color.gray)
                 }
 
-                ForEach(Array(inlineWidgets.enumerated()), id: \.offset) { _, payload in
-                    widgetInlineSummaryView(payload: payload)
+                ForEach(inlineWidgets) { card in
+                    widgetInlineSummaryView(payload: card.payload)
                 }
 
                 if hasNonPlaceholderText {

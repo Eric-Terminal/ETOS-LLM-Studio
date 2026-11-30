@@ -302,6 +302,8 @@ struct ChatView: View {
     }
     var body: some View {
         applyPresentationModifiers(to: adaptiveChatLayout)
+            .environment(\.floatingWidgetSessionID, viewModel.currentSession?.id)
+            .task { ToolWidgetFloatingController.shared.observe(viewModel.chatService) }
             .copyCompletionNoticeAction {
                 showChatTransientNotice(.copyCompleted, duration: .seconds(1.4))
             }

@@ -80,17 +80,48 @@ struct WatchInlineWidgetCard: View {
         Button {
             onOpen(WatchWebHTMLPageItem(title: content.title, html: content.html, inlineContent: content))
         } label: {
-            HStack {
-                Text(payload.title ?? NSLocalizedString("可视化 Widget", comment: ""))
-                    .font(.caption)
-                Spacer()
-                Image(systemName: "chevron.forward")
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles.rectangle.stack")
+                    .etFont(.caption.weight(.semibold))
+                    .foregroundStyle(.tint)
+
+                Text(payload.resolvedTitle)
+                    .etFont(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Text(payload.versionBadgeText)
+                    .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .contentTransition(.numericText())
+
+                if isPrepared {
+                    Image(systemName: "chevron.forward")
+                        .etFont(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                } else {
+                    ProgressView()
+                        .controlSize(.mini)
+                }
             }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.secondary.opacity(colorScheme == .dark ? 0.18 : 0.12))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(!isPrepared)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(payload.versionedTitle)
         .task(id: PreparationID(payload: payload, dark: colorScheme == .dark, version: versionIndex)) {
+            isPrepared = false
             let payload = payload
             let dark = colorScheme == .dark
             let html = await Task.detached(priority: .utility) {
@@ -99,7 +130,7 @@ struct WatchInlineWidgetCard: View {
             guard !Task.isCancelled else { return }
             content.messageID = messageID
             content.versionIndex = versionIndex
-            content.title = payload.title ?? NSLocalizedString("可视化 Widget", comment: "")
+            content.title = payload.versionedTitle
             content.code = payload.widgetCode
             content.html = html
             InlineHTMLContentRegistry.shared.register(content)

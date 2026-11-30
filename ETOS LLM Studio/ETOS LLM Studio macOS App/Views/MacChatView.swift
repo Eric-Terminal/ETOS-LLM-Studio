@@ -246,6 +246,7 @@ struct MacChatView: View {
 
     var body: some View {
         interactiveConversation
+        .task(id: workspace.phase) { MacToolWidgetPanels.shared.observe(workspace.service) }
         .guideSettingsPageContext(
             id: GuidePageID(rawValue: "mac-chat-\(workspace.currentSession?.id.uuidString ?? "none")"),
             title: NSLocalizedString("对话", comment: ""),
@@ -709,7 +710,7 @@ private struct MacMessageRow: View {
                 Text(retry).font(.caption).monospacedDigit().foregroundStyle(.secondary)
             }
             if configuration.enableExperimentalToolResultDisplay, let widget = row.widget {
-                MacToolWidgetView(widget: widget, messageID: row.id)
+                MacToolWidgetView(widget: widget, messageID: row.id, sessionID: workspace.currentSession?.id)
             } else if hasVisibleText || !row.roleplayDocuments.isEmpty || !row.suppressesInlineProcess {
                 Group {
                     if row.message.role == .tool {

@@ -73,6 +73,8 @@ enum ChatTranscriptSwiftUIImageRenderer {
             includeReasoning: includeReasoning
         )
 
+        for row in rows { await row.state.waitForToolResults() }
+        try Task.checkCancellation()
         let canvas = ChatTranscriptExportCanvas(
             rows: rows,
             continuationContext: preparedExport.continuationContext,

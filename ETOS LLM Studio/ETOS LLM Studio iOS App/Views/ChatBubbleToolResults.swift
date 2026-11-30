@@ -116,6 +116,7 @@ struct ToolPermissionInlineView: View {
 }
 
 struct ToolResultsDisclosureView: View, Equatable {
+    @ObservedObject var messageState: ChatMessageRenderState
     let toolCalls: [InternalToolCall]
     let resultText: String
     @Binding var isExpanded: Bool
@@ -125,7 +126,7 @@ struct ToolResultsDisclosureView: View, Equatable {
     let customTextColor: Color?
 
     static func == (lhs: ToolResultsDisclosureView, rhs: ToolResultsDisclosureView) -> Bool {
-        lhs.toolCalls.map(\.id) == rhs.toolCalls.map(\.id)
+        lhs.messageState === rhs.messageState && lhs.toolCalls == rhs.toolCalls
             && lhs.isExpanded == rhs.isExpanded
             && lhs.isOutgoing == rhs.isOutgoing
             && lhs.resultText == rhs.resultText
@@ -284,20 +285,8 @@ struct ToolResultsDisclosureView: View, Equatable {
     }
 
     private func widgetPayload(for call: InternalToolCall) -> ToolWidgetPayload? {
-        if let payload = ToolWidgetPayloadParser.parse(from: call.arguments) {
-            return payload
-        }
-
-        let resolved = resolvedResult(for: call)
-        if let payload = ToolWidgetPayloadParser.parse(from: resolved) {
-            return payload
-        }
-
-        if let payload = ToolWidgetPayloadParser.parse(from: resultText) {
-            return payload
-        }
-
-        return nil
+        guard !isPending, call.resultDisposition != .failed, call.resultDisposition != .rejected else { return nil }
+        return messageState.toolResults.widgetsByCallID[call.id]
     }
 
     @ViewBuilder
@@ -311,6 +300,7 @@ struct ToolResultsDisclosureView: View, Equatable {
                 Text(label)
                     .etFont(.caption.weight(.semibold))
                 ToolWidgetRendererCard(payload: payload)
+                    .environment(\.floatingWidgetSessionID, nil)
                 if display.shouldShowRawSection {
                     Divider()
                         .background(sectionBackgroundColor.opacity(0.7))

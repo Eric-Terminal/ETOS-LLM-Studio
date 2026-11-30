@@ -85,6 +85,20 @@ struct WatchWebHTMLPage: View {
                     }
                 }
             }
+            .guideSettingsPageContext(
+                id: GuidePageID(rawValue: "watch-web-html-\(item.id.uuidString)"),
+                title: item.title,
+                documents: item.inlineContent != nil
+                    ? [GuideDocumentReference(id: "inline-html-actions", title: NSLocalizedString("内联内容", comment: ""))]
+                    : [],
+                settings: [
+                    .readOnly(
+                        "title",
+                        label: NSLocalizedString("widget.meta.title", value: "Title", comment: "手表全屏网页标题只读字段"),
+                        value: { .string(item.title) }
+                    )
+                ]
+            )
     }
 }
 

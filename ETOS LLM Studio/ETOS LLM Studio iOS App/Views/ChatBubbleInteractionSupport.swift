@@ -54,9 +54,8 @@ extension ChatBubble {
             mergedProcessGroupView(leadingGroup)
         }
 
-        let inlineWidgets = (message.toolCalls ?? []).compactMap(showWidgetPayload(for:))
-        ForEach(Array(inlineWidgets.enumerated()), id: \.offset) { _, payload in
-            ToolWidgetRendererCard(payload: payload)
+        ForEach(messageState.toolResults.inlineCards) { card in
+            ToolWidgetRendererCard(payload: card.payload)
         }
 
         if let standaloneShowWidgetPayload {

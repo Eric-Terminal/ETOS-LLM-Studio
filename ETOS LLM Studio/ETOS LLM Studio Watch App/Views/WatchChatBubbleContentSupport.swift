@@ -509,7 +509,7 @@ extension ChatBubble {
         let summaries: [String] = enableExperimentalToolResultDisplay
             ? toolCalls
                 .map { call -> String in
-                    if let payload = toolWidgetPayload(for: call, resultText: resultText) {
+                    if let payload = messageState.toolResults.widgetsByCallID[call.id] {
                         if let title = payload.title,
                            !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         return String(format: NSLocalizedString("可视化 Widget · %@", comment: ""), title)
@@ -576,26 +576,17 @@ extension ChatBubble {
 
     @ViewBuilder
     func toolResultContent(for toolCall: InternalToolCall, resultText: String) -> some View {
-        if let payload = toolWidgetPayload(for: toolCall, resultText: resultText) {
-            widgetToolResultContent(for: toolCall, payload: payload, resultText: resultText)
+        if let payload = messageState.toolResults.widgetsByCallID[toolCall.id] {
+            if toolCall.toolName == AppToolKind.showWidget.toolName {
+                widgetInlineSummaryView(payload: payload)
+            } else {
+                widgetToolResultContent(for: toolCall, payload: payload, resultText: resultText)
+            }
         } else if enableExperimentalToolResultDisplay {
             experimentalToolResultContent(for: toolCall, resultText: resultText)
         } else {
             legacyToolResultContent(for: toolCall, resultText: resultText)
         }
-    }
-
-    func toolWidgetPayload(for toolCall: InternalToolCall, resultText: String) -> ToolWidgetPayload? {
-        if let payload = ToolWidgetPayloadParser.parse(from: toolCall.arguments) {
-            return payload
-        }
-
-        let rawResult = (toolCall.result ?? resultText).trimmingCharacters(in: .whitespacesAndNewlines)
-        if let payload = ToolWidgetPayloadParser.parse(from: rawResult) {
-            return payload
-        }
-
-        return ToolWidgetPayloadParser.parse(from: resultText)
     }
 
     func widgetToolResultContent(

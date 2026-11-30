@@ -298,49 +298,16 @@ extension ChatBubble {
     }
 
     var hasToolResults: Bool {
-        let hasWidgetPayload = message.toolCalls?.contains { call in
-            ToolWidgetPayloadParser.parse(from: call.arguments) != nil
-        } ?? false
-        let hasCallResults = message.toolCalls?.contains { call in
-            !(call.result ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        } ?? false
-        if message.role == .tool {
-            let hasContent = !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            return hasCallResults || hasContent || hasWidgetPayload
-        }
-        return hasCallResults || hasWidgetPayload
-    }
-
-    func isShowWidgetToolCall(_ call: InternalToolCall) -> Bool {
-        call.toolName == AppToolKind.showWidget.toolName
+        messageState.toolResults.hasResults
     }
 
     func showWidgetPayload(for call: InternalToolCall) -> ToolWidgetPayload? {
-        guard isShowWidgetToolCall(call) else { return nil }
-
-        if let payload = ToolWidgetPayloadParser.parse(from: call.arguments) {
-            return payload
-        }
-
-        let resolved = resolvedToolResultText(for: call)
-        if let payload = ToolWidgetPayloadParser.parse(from: resolved) {
-            return payload
-        }
-
-        if message.role == .tool,
-           let payload = ToolWidgetPayloadParser.parse(from: message.content) {
-            return payload
-        }
-
-        return nil
+        guard call.toolName == AppToolKind.showWidget.toolName else { return nil }
+        return messageState.toolResults.widgetsByCallID[call.id]
     }
 
     var standaloneShowWidgetPayload: ToolWidgetPayload? {
-        guard message.role == .tool,
-              (message.toolCalls?.isEmpty ?? true) else {
-            return nil
-        }
-        return ToolWidgetPayloadParser.parse(from: message.content)
+        messageState.toolResults.standaloneWidget
     }
 
     var hasPendingToolResults: Bool {

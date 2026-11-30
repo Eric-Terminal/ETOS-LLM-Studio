@@ -67,6 +67,8 @@ enum WatchChatTranscriptImageRenderer {
         try Task.checkCancellation()
 
         let rows = preparedRows.map(WatchChatTranscriptRenderRow.init)
+        for row in rows { await row.messageState.waitForToolResults() }
+        try Task.checkCancellation()
         let rootFont = await AppFontAdapter.adaptedFont(from: .body, sizeCategory: configuration.sizeCategory)
         let fontPreparation = ETFontExportPreparation()
         let canvas = WatchChatTranscriptCanvas(
