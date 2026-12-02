@@ -11,7 +11,7 @@ import Foundation
 extension AppToolManager {
     func executeShowWidget(argumentsJSON: String, sourceSessionID: UUID?, sourceMessageID: UUID?) async throws -> String {
         let result = try await Task.detached(priority: .userInitiated) {
-            let messages = try sourceSessionID.map { id in
+            let messages: [ChatMessage] = try sourceSessionID.map { id in
                 // 续聊只继承当前会话保存的最近原文，不追溯来源会话或其其他回复分支。
                 let retained = try Persistence.loadConversationContinuationContext(for: id)?.retainedMessages ?? []
                 return retained + (ChatService.shared.runtimeMessagesSnapshot(for: id) ?? ChatService.shared.messagesSnapshot(for: id))
