@@ -392,7 +392,7 @@ private struct ToolWidgetMiniWindowView<HeaderGesture: Gesture>: View {
                 .accessibilityLabel(payload.versionedTitle)
                 .accessibilityHint(NSLocalizedString("widget.floating.header.hint", value: "Drag to reposition, tap to expand", comment: "悬浮小窗顶栏无障碍操作提示"))
                 .accessibilityAddTraits(.isButton)
-                .accessibilityAction(onExpand)
+                .accessibilityAction(.default, onExpand)
 
                 HStack(spacing: 2) {
                     miniHeaderActionButton(

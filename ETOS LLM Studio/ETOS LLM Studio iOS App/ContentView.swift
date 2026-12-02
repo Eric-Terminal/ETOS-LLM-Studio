@@ -61,7 +61,7 @@ struct ContentView: View {
 
     init(
         launchRecoveryNoticeMessage: Binding<String?> = .constant(nil),
-        quarantineRecovery: QuarantineAutoRecoveryCoordinator = QuarantineAutoRecoveryCoordinator()
+        quarantineRecovery: QuarantineAutoRecoveryCoordinator
     ) {
         self._launchRecoveryNoticeMessage = launchRecoveryNoticeMessage
         self.quarantineRecovery = quarantineRecovery

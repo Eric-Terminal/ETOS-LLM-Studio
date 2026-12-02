@@ -50,11 +50,12 @@ extension ChatBubble {
 
     @ViewBuilder
     private func mergedTextContentStack(_ merged: ChatHostMergedProcessPresentation) -> some View {
+        let inlineCards = messageState.toolResults.inlineCards
         if let leadingGroup = merged.leadingGroup {
             mergedProcessGroupView(leadingGroup)
         }
 
-        ForEach(messageState.toolResults.inlineCards) { card in
+        ForEach(inlineCards) { card in
             ToolWidgetRendererCard(payload: card.payload)
         }
 
@@ -80,7 +81,7 @@ extension ChatBubble {
             )
         } else if message.role == .assistant,
                   merged.allGroups.isEmpty,
-                  inlineWidgets.isEmpty {
+                  inlineCards.isEmpty {
             Group {
                 if shouldShimmerThinkingPlaceholder {
                     ShimmeringText(
