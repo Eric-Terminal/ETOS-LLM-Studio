@@ -35,11 +35,12 @@ public actor TTSConfigurationLibrary {
             AppConfigLegacyUserDefaultsMigration.migrateStandardUserDefaults()
             guard let store = Persistence.activeAuxiliaryStore(kind: .config) else { throw TTSConfigurationError.unavailable }
             let rows = try store.read { try TTSConfigurationStore.rows($0) }
-            let settings = TTSConfigurationStore.settings(rows)
+            var settings = TTSConfigurationStore.settings(rows)
             let raw = rows[AppConfigKey.ttsServiceConfiguration.rawValue]?.text ?? ""
             // 损坏的已有 JSON 不能作为空配置重新写入，否则一次打开设置页就会丢失服务密钥。
             try TTSConfigurationStore.validatePayload(raw)
             let loaded = TTSServiceStore.loadPayload(from: raw, legacySettings: settings)
+            settings.systemVoiceIdentifier = loaded.payload.systemVoiceIdentifier ?? ""
             var snapshot = TTSConfigurationSnapshot(settings: settings, services: loaded.payload.services,
                 selectedServiceID: loaded.payload.selectedServiceID, revision: rows)
             if loaded.needsPersistence {
@@ -138,7 +139,8 @@ enum TTSConfigurationStore {
     static func save(_ draft: TTSConfigurationSnapshot, replacing original: TTSConfigurationSnapshot, in db: Database) throws -> TTSConfigurationSnapshot {
         guard try rows(db) == original.revision else { throw TTSConfigurationError.changed }
         let payload = TTSServiceStore.normalizedPayload(.init(services: draft.services,
-            selectedServiceID: draft.selectedServiceID, didMigrateLegacyModel: true))
+            selectedServiceID: draft.selectedServiceID, didMigrateLegacyModel: true,
+            systemVoiceIdentifier: draft.settings.systemVoiceIdentifier))
         for service in payload.services where original.services.first(where: { $0.id == service.id }) != service {
             guard service.isReady else { throw TTSConfigurationError.invalidService }
         }
@@ -163,7 +165,9 @@ enum TTSConfigurationStore {
         let now = Date().timeIntervalSince1970
         for (key, value) in values { try write(value, key: key, updatedAt: now, in: db) }
         let savedRows = try rows(db)
-        return TTSConfigurationSnapshot(settings: self.settings(savedRows), services: payload.services,
+        var savedSettings = self.settings(savedRows)
+        savedSettings.systemVoiceIdentifier = draft.settings.systemVoiceIdentifier
+        return TTSConfigurationSnapshot(settings: savedSettings, services: payload.services,
             selectedServiceID: payload.selectedServiceID, revision: savedRows)
     }
 
@@ -179,6 +183,13 @@ enum TTSConfigurationStore {
 
     static func notifyChange(serviceJSON: String) {
         AppConfigStore.publishPersistedValue(.text(serviceJSON), for: .ttsServiceConfiguration)
+        Task { @MainActor in
+            // 桌面草稿直接提交数据库；同进程的快捷指令播放器也应收到最新配置。
+            let config = AppConfigStore.shared
+            guard AppConfigStore.textValue(for: .ttsServiceConfiguration) == serviceJSON,
+                  config.ttsServiceConfiguration != serviceJSON else { return }
+            config.ttsServiceConfiguration = serviceJSON
+        }
         WatchDatabaseSyncService.markDatabaseChanged(.config)
         NotificationCenter.default.post(name: .cloudSyncLocalDataDidChange, object: nil)
     }

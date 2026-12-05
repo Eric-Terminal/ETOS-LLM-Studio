@@ -8,6 +8,7 @@ struct TTSSettingsView: View {
     @ObservedObject private var appConfig = AppConfigStore.shared
     @ObservedObject private var ttsManager = TTSManager.shared
     @State private var isAddingService = false
+    @StateObject private var systemVoices = TTSSystemVoicePickerModel()
 
     private var numberFormatter: NumberFormatter {
         let formatter = NumberFormatter()
@@ -20,6 +21,39 @@ struct TTSSettingsView: View {
         List {
             Section { settingsIntroCard }
             playbackSection
+            if usesSystemPlayback {
+                TTSSystemVoiceSection(
+                    model: systemVoices,
+                    identifier: systemVoiceBinding,
+                    appLanguage: appConfig.appLanguage,
+                    isSpeaking: ttsManager.isSpeaking,
+                    onTogglePreview: toggleSystemVoicePreview
+                ) {
+                    TTSSystemVoicePickerView(
+                        model: systemVoices,
+                        identifier: systemVoiceBinding,
+                        appLanguage: appConfig.appLanguage,
+                        isSpeaking: ttsManager.isSpeaking,
+                        onTogglePreview: toggleSystemVoicePreview
+                    )
+                    .guideSettingsPageContext(
+                        id: "watch-settings-tts-system-voice",
+                        title: TTSSystemVoicePickerModel.pageTitle,
+                        documents: [GuideDocumentReference(id: "tts", title: "Text to Speech")],
+                        settings: systemVoices.guideSettings(identifier: systemVoiceBinding)
+                    )
+                    .watchGuideEntry(actions: [
+                        WatchPageAction(
+                            title: ttsManager.isSpeaking
+                                ? NSLocalizedString("停止试听", value: "Stop Preview", comment: "停止系统音色试听")
+                                : NSLocalizedString("tts.voice.preview", value: "Preview system voice", comment: "使用当前系统音色试听"),
+                            systemImage: ttsManager.isSpeaking ? "stop.circle" : "speaker.wave.2",
+                            perform: toggleSystemVoicePreview
+                        )
+                    ])
+                }
+                .disabled(!serviceStore.isConfigurationLoaded)
+            }
             cloudServicesSection
 
             behaviorSection
@@ -43,7 +77,7 @@ struct TTSSettingsView: View {
     }
 
     private var guideSettings: [GuidePageSetting] {
-        [
+        var settings: [GuidePageSetting] = [
             .string("playback_mode", label: NSLocalizedString("模式", comment: "向导设置字段"), allowedValues: TTSPlaybackMode.allCases.map(\.rawValue), get: { settingsStore.playbackMode.rawValue }, set: { settingsStore.playbackMode = TTSPlaybackMode(rawValue: $0) ?? settingsStore.playbackMode }),
             .string("selected_service_id", label: NSLocalizedString("当前服务", comment: "向导设置字段"), allowedValues: [""] + serviceStore.services.map { $0.id.uuidString }, get: { serviceStore.selectedServiceID?.uuidString ?? "" }, set: { serviceStore.select(UUID(uuidString: $0)) }),
             .bool("continue_in_background", label: NSLocalizedString("后台继续朗读", comment: "向导设置字段"), get: { appConfig.continueTTSPlaybackInBackground }, set: { appConfig.continueTTSPlaybackInBackground = $0 }),
@@ -72,6 +106,14 @@ struct TTSSettingsView: View {
             }),
             .readOnly("playback_status", label: NSLocalizedString("播放状态", comment: "向导设置字段"), value: { .string(ttsManager.playbackState.status.rawValue) })
         ]
+        if usesSystemPlayback && serviceStore.isConfigurationLoaded {
+            settings += systemVoices.guideSettings(identifier: systemVoiceBinding)
+        }
+        return settings
+    }
+
+    private var systemVoiceBinding: Binding<String> {
+        Binding(get: { settingsStore.systemVoiceIdentifier }, set: { settingsStore.selectSystemVoice($0) })
     }
 
     private var playbackSection: some View {
@@ -82,15 +124,17 @@ struct TTSSettingsView: View {
                 Text(NSLocalizedString("自动", comment: "")).tag(TTSPlaybackMode.auto)
             }
 
-            Button(action: togglePreview) {
-                Label(
-                    ttsManager.isSpeaking
-                        ? NSLocalizedString("停止试听", comment: "")
-                        : NSLocalizedString("试听当前设置", comment: "TTS settings preview button"),
-                    systemImage: ttsManager.isSpeaking ? "stop.circle" : "speaker.wave.2"
-                )
+            if settingsStore.playbackMode != .system {
+                Button(action: togglePreview) {
+                    Label(
+                        ttsManager.isSpeaking
+                            ? NSLocalizedString("停止试听", comment: "")
+                            : NSLocalizedString("试听当前设置", comment: "TTS settings preview button"),
+                        systemImage: ttsManager.isSpeaking ? "stop.circle" : "speaker.wave.2"
+                    )
+                }
+                .disabled(!canPreview && !ttsManager.isSpeaking)
             }
-            .disabled(!canPreview)
 
             if ttsManager.playbackState.status == .error,
                let errorMessage = ttsManager.playbackState.errorMessage {
@@ -306,6 +350,18 @@ struct TTSSettingsView: View {
             return
         }
         ttsManager.speak(NSLocalizedString("这是 TTS 试听。", comment: "TTS preview sample"), flush: true)
+    }
+
+    private func toggleSystemVoicePreview() {
+        if ttsManager.isSpeaking {
+            ttsManager.stop()
+            return
+        }
+        ttsManager.speak(
+            NSLocalizedString("这是 TTS 试听。", value: "This is a TTS preview.", comment: "系统音色试听示例"),
+            playbackModeOverride: .system,
+            settingsOverride: settingsStore.snapshot
+        )
     }
 
     private func deleteServices(at offsets: IndexSet) {

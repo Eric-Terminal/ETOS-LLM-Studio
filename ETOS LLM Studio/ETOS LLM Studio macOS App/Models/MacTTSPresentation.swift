@@ -1,4 +1,3 @@
-import AVFoundation
 import ETOSCore
 import Foundation
 
@@ -7,11 +6,6 @@ struct MacTTSServiceRow: Identifiable, Sendable {
     let title: String
     let kind: String
     let ready: Bool
-}
-
-struct MacTTSVoiceRow: Identifiable, Sendable {
-    let id: String
-    let title: String
 }
 
 struct MacTTSPresentation: Sendable {
@@ -29,11 +23,6 @@ struct MacTTSPresentation: Sendable {
             selected: snapshot.selectedService, guideValue: .array(rows.map {
                 .dictionary(["id": .string($0.id.uuidString), "name": .string($0.title), "provider": .string($0.kind), "ready": .bool($0.ready)])
             }), identifiers: rows.map { $0.id.uuidString })
-    }
-
-    static func voices() -> [MacTTSVoiceRow] {
-        AVSpeechSynthesisVoice.speechVoices().map { .init(id: $0.identifier, title: "\($0.name) (\($0.language))") }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 }
 

@@ -8,7 +8,6 @@ import UniformTypeIdentifiers
 final class MacTTSModel: ObservableObject {
     @Published var draft = TTSSettingsSnapshot.defaultValue
     @Published private(set) var presentation: MacTTSPresentation?
-    @Published private(set) var voices: [MacTTSVoiceRow] = []
     @Published private(set) var epoch = UUID()
     @Published private(set) var isLoading = false
     @Published private(set) var isSaving = false
@@ -34,12 +33,10 @@ final class MacTTSModel: ObservableObject {
     private var stopID = UUID()
     private let loadSnapshot: @Sendable () async throws -> TTSConfigurationSnapshot
     private let saveSnapshot: @Sendable (TTSConfigurationSnapshot, TTSConfigurationSnapshot) async throws -> TTSConfigurationSnapshot
-    private let loadVoices: @Sendable () -> [MacTTSVoiceRow]
 
     init(loadSnapshot: @escaping @Sendable () async throws -> TTSConfigurationSnapshot = { try TTSConfigurationLibrary.shared.snapshot() },
-         saveSnapshot: @escaping @Sendable (TTSConfigurationSnapshot, TTSConfigurationSnapshot) async throws -> TTSConfigurationSnapshot = { try TTSConfigurationLibrary.shared.save($0, replacing: $1) },
-         loadVoices: @escaping @Sendable () -> [MacTTSVoiceRow] = { MacTTSPresentation.voices() }) {
-        self.loadSnapshot = loadSnapshot; self.saveSnapshot = saveSnapshot; self.loadVoices = loadVoices
+         saveSnapshot: @escaping @Sendable (TTSConfigurationSnapshot, TTSConfigurationSnapshot) async throws -> TTSConfigurationSnapshot = { try TTSConfigurationLibrary.shared.save($0, replacing: $1) }) {
+        self.loadSnapshot = loadSnapshot; self.saveSnapshot = saveSnapshot
     }
 
     lazy var player = TTSManager(settingsProvider: { [weak self] in
@@ -76,7 +73,7 @@ final class MacTTSModel: ObservableObject {
         guard !isSuspended, !isSaving, !isStopping, AppLockManager.shared.state != .locked else { return }
         let previous = loading
         previous?.cancel(); epoch = UUID()
-        let epoch = epoch, loadSnapshot = loadSnapshot, loadVoices = loadVoices
+        let epoch = epoch, loadSnapshot = loadSnapshot
         isLoading = true; error = nil
         loading = Task { [weak self] in
             await previous?.value
@@ -84,11 +81,11 @@ final class MacTTSModel: ObservableObject {
             do {
                 let preparation = Task.detached(priority: .userInitiated) {
                     let snapshot = try await loadSnapshot()
-                    return (MacTTSPresentation.prepare(snapshot), loadVoices())
+                    return MacTTSPresentation.prepare(snapshot)
                 }
-                let (prepared, voices) = try await withTaskCancellationHandler { try await preparation.value } onCancel: { preparation.cancel() }
+                let prepared = try await withTaskCancellationHandler { try await preparation.value } onCancel: { preparation.cancel() }
                 guard let self, !Task.isCancelled, self.epoch == epoch, !isSuspended else { return }
-                presentation = prepared; draft = prepared.snapshot.settings; self.voices = voices; isLoading = false
+                presentation = prepared; draft = prepared.snapshot.settings; isLoading = false
             } catch {
                 guard let self, !Task.isCancelled, self.epoch == epoch else { return }
                 self.error = error.localizedDescription; isLoading = false
@@ -193,6 +190,13 @@ final class MacTTSModel: ObservableObject {
             settings: settings, service: service, owner: owner)
     }
 
+    func previewSystemVoice(owner: UUID) {
+        // 在自动模式下也只试听本机音色，不保存草稿或向云服务发送试听文本。
+        var sample = draft
+        sample.playbackMode = .system
+        preview(settings: sample, service: nil, owner: owner)
+    }
+
     private func prepareRead(_ text: String, messageID: UUID?, settings: TTSSettingsSnapshot? = nil,
                              service: TTSServiceConfiguration? = nil, owner: UUID? = nil) {
         readID = UUID(); reading?.cancel()
@@ -227,7 +231,7 @@ final class MacTTSModel: ObservableObject {
         isSuspended = true; epoch = UUID(); sessionContext = UUID()
         loading?.cancel(); events?.cancel(); stop()
         exportPanel?.cancel(nil); exportPanel = nil; isExportPanelOpen = false
-        isLoading = false; presentation = nil; draft = .defaultValue; voices = []; error = nil
+        isLoading = false; presentation = nil; draft = .defaultValue; error = nil
         drainPlayback()
     }
 

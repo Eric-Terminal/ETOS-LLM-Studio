@@ -16,6 +16,7 @@ public final class TTSManager: NSObject, ObservableObject {
 
     let logger = Logger(subsystem: "com.ETOS.LLM.Studio", category: "TTSManager")
     private let settingsProvider: @MainActor () -> TTSSettingsSnapshot
+    let usesStoredSettings: Bool
     let serviceProvider: @MainActor () -> TTSServiceConfiguration?
     nonisolated let urlSession: URLSession
     var settings: TTSSettingsSnapshot { settingsProvider() }
@@ -109,6 +110,7 @@ public final class TTSManager: NSObject, ObservableObject {
         serviceProvider: (@MainActor () -> TTSServiceConfiguration?)? = nil
     ) {
         self.urlSession = urlSession
+        self.usesStoredSettings = settingsProvider == nil
         self.settingsProvider = settingsProvider ?? { TTSSettingsStore.shared.snapshot }
         self.serviceProvider = serviceProvider ?? { TTSServiceStore.shared.selectedService }
 #if canImport(AVFoundation)
@@ -122,6 +124,7 @@ public final class TTSManager: NSObject, ObservableObject {
          serviceProvider: @escaping @MainActor () -> TTSServiceConfiguration?,
          makeAudioPlayback: @escaping @Sendable () -> any TTSCloudAudioPlayback) {
         self.urlSession = urlSession; self.settingsProvider = settingsProvider
+        self.usesStoredSettings = false
         self.serviceProvider = serviceProvider; self.makeAudioPlayback = makeAudioPlayback
         super.init()
     }

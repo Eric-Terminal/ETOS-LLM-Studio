@@ -86,6 +86,32 @@ struct MacTTSTests {
         model.suspend(); await model.waitForPendingOperations()
     }
 
+    @Test("Mac 音色只改草稿，保存后重新载入，明确跟随系统不改写旧云端音色")
+    @MainActor
+    func systemVoiceDraftRoundTrip() async {
+        let store = MacTTSStoreStub()
+        let model = makeModel(store)
+        model.resume()
+        await model.waitForPendingOperations()
+        model.draft.systemVoiceIdentifier = "voice.on.another.mac"
+        #expect(model.presentation?.snapshot.settings.systemVoiceIdentifier == "")
+        #expect(await store.writeCount == 0)
+
+        model.saveSettings()
+        await model.waitForPendingOperations()
+        model.reload()
+        await model.waitForPendingOperations()
+        #expect(model.draft.systemVoiceIdentifier == "voice.on.another.mac")
+        model.draft.systemVoiceIdentifier = ""
+        model.saveSettings()
+        await model.waitForPendingOperations()
+        let saved = await store.load()
+        #expect(saved.settings.systemVoiceIdentifier == "")
+        #expect(saved.settings.voice == "alloy")
+        model.suspend()
+        await model.waitForPendingOperations()
+    }
+
     @Test("切换协议同步更新草稿和可用字段，后台保存限制用户输入的音频整数范围")
     @MainActor
     func protocolDraft() async {
@@ -113,7 +139,7 @@ struct MacTTSTests {
 
     @MainActor
     private func makeModel(_ store: MacTTSStoreStub) -> MacTTSModel {
-        MacTTSModel(loadSnapshot: { await store.load() }, saveSnapshot: { candidate, _ in await store.save(candidate) }, loadVoices: { [] })
+        MacTTSModel(loadSnapshot: { await store.load() }, saveSnapshot: { candidate, _ in await store.save(candidate) })
     }
 }
 

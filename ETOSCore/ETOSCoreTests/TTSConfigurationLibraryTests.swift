@@ -28,6 +28,7 @@ struct TTSConfigurationLibraryTests {
         draft.settings.playbackMode = .cloud; draft.settings.autoPlayAfterAssistantResponse = true
         draft.settings.watchUseLightweightPreprocess = false; draft.settings.watchSpeechMaxCharacters = 3_000
         draft.settings.pitch = 1.3; draft.settings.playbackSpeed = 1.5
+        draft.settings.systemVoiceIdentifier = "voice.from.another.device"
         var first = service(.qwenAudio), second = service(.miniMax)
         first.advanced?.workspaceID = "workspace"; second.advanced?.pronunciationDictionary = ["重/chong2"]
         draft.services = [first, second]; draft.selectedServiceID = second.id
@@ -40,6 +41,8 @@ struct TTSConfigurationLibraryTests {
         let raw = try #require(saved.revision[AppConfigKey.ttsServiceConfiguration.rawValue]?.text)
         let payload = try JSONDecoder().decode(TTSServiceStore.Payload.self, from: Data(raw.utf8))
         #expect(payload.didMigrateLegacyModel); #expect(payload.services == saved.services)
+        #expect(payload.systemVoiceIdentifier == draft.settings.systemVoiceIdentifier)
+        #expect(saved.settings.voice == "alloy")
         #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM app_config WHERE key LIKE 'tts.%'") } == 14)
         #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(DISTINCT updated_at) FROM app_config WHERE key LIKE 'tts.%'") } == 1)
         #expect(try db.read { try String.fetchOne($0, sql: "SELECT value_text FROM app_config WHERE key = 'unrelated'") } == "keep")

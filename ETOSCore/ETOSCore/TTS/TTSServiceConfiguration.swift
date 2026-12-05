@@ -233,6 +233,7 @@ public final class TTSServiceStore: ObservableObject {
 
     @Published public private(set) var services: [TTSServiceConfiguration] = []
     @Published public private(set) var selectedServiceID: UUID?
+    @Published public private(set) var isConfigurationLoaded = false
 
     public var selectedService: TTSServiceConfiguration? {
         guard let selectedServiceID else { return nil }
@@ -243,6 +244,8 @@ public final class TTSServiceStore: ObservableObject {
         var services: [TTSServiceConfiguration]
         var selectedServiceID: UUID?
         var didMigrateLegacyModel: Bool
+        // 旧配置缺少字段，显式空串表示用户已经选择跟随系统。
+        var systemVoiceIdentifier: String?
     }
 
     struct LoadedPayload: Sendable {
@@ -253,22 +256,24 @@ public final class TTSServiceStore: ObservableObject {
     private let appConfig: AppConfigStore
     private var configurationCancellable: AnyCancellable?
     private var reloadTask: Task<Void, Never>?
+    private var persistenceTask: Task<Void, Never>?
     private var persistenceRevision = 0
+    private var locallyPublishedValue: String?
 
     private init() {
         let appConfig = AppConfigStore.shared
         self.appConfig = appConfig
         configurationCancellable = appConfig.$ttsServiceConfiguration
             .removeDuplicates()
-            .sink { [weak self] rawValue in
-                Task { @MainActor [weak self] in
-                    self?.reload(from: rawValue)
-                }
+            .combineLatest(appConfig.$didLoadPersistentStore.removeDuplicates())
+            .sink { [weak self] rawValue, ready in
+                if ready { self?.reload(from: rawValue) }
             }
     }
 
     deinit {
         reloadTask?.cancel()
+        persistenceTask?.cancel()
         configurationCancellable?.cancel()
     }
 
@@ -279,6 +284,23 @@ public final class TTSServiceStore: ObservableObject {
         guard selectedServiceID != validID else { return }
         selectedServiceID = validID
         persistCurrentState(didMigrateLegacyModel: true)
+    }
+
+    func waitForConfiguration() async {
+        if isConfigurationLoaded { return }
+        for await ready in $isConfigurationLoaded.values where ready { return }
+    }
+
+    func flushPendingWrites() async {
+        await persistenceTask?.value
+        await appConfig.flushPendingWrites()
+    }
+
+    func selectSystemVoice(_ identifier: String) {
+        guard isConfigurationLoaded else { return }
+        TTSSettingsStore.shared.systemVoiceIdentifier = identifier
+        persist(Payload(services: services, selectedServiceID: selectedServiceID,
+                        didMigrateLegacyModel: true, systemVoiceIdentifier: identifier))
     }
 
     public func upsert(_ service: TTSServiceConfiguration, selectAfterSaving: Bool = false) {
@@ -317,14 +339,22 @@ public final class TTSServiceStore: ObservableObject {
     }
 
     private func reload(from rawValue: String) {
+        // 本地草稿已经生效。忽略自身写回的回声，快速连选或立即试听时无需等待再次解码。
+        if rawValue == locallyPublishedValue {
+            locallyPublishedValue = nil
+            return
+        }
         reloadTask?.cancel()
-        let legacySettings = TTSSettingsStore.shared.snapshot
+        persistenceRevision &+= 1
+        isConfigurationLoaded = false
         reloadTask = Task { [weak self] in
+            let legacySettings = TTSSettingsStore.shared.snapshot
             let loaded = await Task.detached(priority: .userInitiated) {
                 Self.loadPayload(from: rawValue, legacySettings: legacySettings)
             }.value
             guard let self, !Task.isCancelled else { return }
             self.apply(loaded.payload)
+            self.isConfigurationLoaded = true
             if loaded.needsPersistence {
                 self.persistCurrentState(didMigrateLegacyModel: true)
             }
@@ -332,42 +362,57 @@ public final class TTSServiceStore: ObservableObject {
     }
 
     private func apply(_ payload: Payload) {
-        let normalized = Self.normalizedPayload(payload)
-        services = normalized.services
-        selectedServiceID = normalized.selectedServiceID
+        services = payload.services
+        selectedServiceID = payload.selectedServiceID
+        let identifier = payload.systemVoiceIdentifier ?? ""
+        if TTSSettingsStore.shared.systemVoiceIdentifier != identifier {
+            TTSSettingsStore.shared.systemVoiceIdentifier = identifier
+        }
     }
 
     private func persistCurrentState(didMigrateLegacyModel: Bool) {
         let payload = Self.normalizedPayload(Payload(
             services: services,
             selectedServiceID: selectedServiceID,
-            didMigrateLegacyModel: didMigrateLegacyModel
+            didMigrateLegacyModel: didMigrateLegacyModel,
+            systemVoiceIdentifier: TTSSettingsStore.shared.systemVoiceIdentifier
         ))
         apply(payload)
+        persist(payload)
+    }
+
+    private func persist(_ payload: Payload) {
         persistenceRevision &+= 1
         let revision = persistenceRevision
 
-        Task { [weak self] in
+        persistenceTask?.cancel()
+        persistenceTask = Task { [weak self] in
             let rawValue = await Task.detached(priority: .utility) {
                 guard let data = try? JSONEncoder().encode(payload) else { return nil as String? }
                 return String(data: data, encoding: .utf8)
             }.value
             guard let self,
+                  !Task.isCancelled,
                   revision == self.persistenceRevision,
                   let rawValue,
                   rawValue != self.appConfig.ttsServiceConfiguration else { return }
+            self.locallyPublishedValue = rawValue
             self.appConfig.ttsServiceConfiguration = rawValue
         }
     }
 
     nonisolated static func loadPayload(
         from rawValue: String,
-        legacySettings: TTSSettingsSnapshot
+        legacySettings: TTSSettingsSnapshot,
+        legacyVoiceIsInstalled: (String) -> Bool = { TTSSystemVoiceCatalog.installedVoice(identifier: $0) != nil }
     ) -> LoadedPayload {
         let decoded = rawValue.data(using: .utf8)
             .flatMap { try? JSONDecoder().decode(Payload.self, from: $0) }
             ?? Payload(services: [], selectedServiceID: nil, didMigrateLegacyModel: false)
         var payload = normalizedPayload(decoded)
+        if payload.systemVoiceIdentifier == nil, legacyVoiceIsInstalled(legacySettings.voice) {
+            payload.systemVoiceIdentifier = legacySettings.voice
+        }
         var needsPersistence = payload != decoded
 
         guard !payload.didMigrateLegacyModel else {
@@ -412,7 +457,8 @@ public final class TTSServiceStore: ObservableObject {
         return Payload(
             services: normalizedServices,
             selectedServiceID: selectedID,
-            didMigrateLegacyModel: payload.didMigrateLegacyModel
+            didMigrateLegacyModel: payload.didMigrateLegacyModel,
+            systemVoiceIdentifier: payload.systemVoiceIdentifier
         )
     }
 }

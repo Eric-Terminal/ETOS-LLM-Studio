@@ -129,7 +129,9 @@ public struct TTSSettingsSnapshot: Equatable, Sendable {
     public var speechRate: Float
     public var pitch: Float
     public var playbackSpeed: Float
+    /// 旧云端模型迁移仍读取 voice，设备朗读只读取独立的系统音色标识。
     public var voice: String
+    public var systemVoiceIdentifier: String
     public var responseFormat: String
     public var languageType: String
     public var miniMaxEmotion: String
@@ -145,6 +147,7 @@ public struct TTSSettingsSnapshot: Equatable, Sendable {
         pitch: Float,
         playbackSpeed: Float,
         voice: String,
+        systemVoiceIdentifier: String = "",
         responseFormat: String,
         languageType: String,
         miniMaxEmotion: String
@@ -159,6 +162,7 @@ public struct TTSSettingsSnapshot: Equatable, Sendable {
         self.pitch = pitch
         self.playbackSpeed = playbackSpeed
         self.voice = voice
+        self.systemVoiceIdentifier = systemVoiceIdentifier
         self.responseFormat = responseFormat
         self.languageType = languageType
         self.miniMaxEmotion = miniMaxEmotion
@@ -255,6 +259,12 @@ public final class TTSSettingsStore: ObservableObject {
         didSet { Self.save(voice, forKey: Keys.voice, defaults: defaults) }
     }
 
+    @Published public internal(set) var systemVoiceIdentifier = ""
+
+    public func selectSystemVoice(_ identifier: String) {
+        TTSServiceStore.shared.selectSystemVoice(identifier)
+    }
+
     @Published public var responseFormat: String {
         didSet { Self.save(responseFormat, forKey: Keys.responseFormat, defaults: defaults) }
     }
@@ -279,6 +289,7 @@ public final class TTSSettingsStore: ObservableObject {
             pitch: pitch,
             playbackSpeed: playbackSpeed,
             voice: voice,
+            systemVoiceIdentifier: systemVoiceIdentifier,
             responseFormat: responseFormat,
             languageType: languageType,
             miniMaxEmotion: miniMaxEmotion

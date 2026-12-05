@@ -37,6 +37,11 @@ extension TTSManager {
             playbackState.status = .buffering
             playbackState.errorMessage = nil
 
+            // 冷启动直接朗读时，等数据库快照就绪，首段也应使用用户的音色。
+            if usesStoredSettings && item.settingsOverride == nil {
+                await TTSServiceStore.shared.waitForConfiguration()
+                guard !Task.isCancelled, generation == workerGeneration else { break }
+            }
             let settings = item.settingsOverride ?? self.settings
 
             do {
@@ -203,17 +208,17 @@ extension TTSManager {
 
         logger.info("系统 TTS 开始：文本长度=\(text.count, privacy: .public)")
 
+        let voice = await Task.detached {
+            TTSSystemVoiceCatalog.installedVoice(identifier: settings.systemVoiceIdentifier)
+        }.value
+        try Task.checkCancellation()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             speechContinuation = continuation
             speechDidStart = false
             let utterance = AVSpeechUtterance(string: text)
             utterance.rate = settings.speechRate.ttsClamped(to: 0.1...0.6)
             utterance.pitchMultiplier = settings.pitch.ttsClamped(to: 0.5...2.0)
-            if !settings.voice.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if let exact = AVSpeechSynthesisVoice(identifier: settings.voice) {
-                    utterance.voice = exact
-                }
-            }
+            utterance.voice = voice
             activeSpeechUtterance = utterance
             speechSynthesizer.speak(utterance)
 #if os(iOS) || os(watchOS)

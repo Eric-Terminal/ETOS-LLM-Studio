@@ -141,6 +141,7 @@ struct TTSServiceConfigurationTests {
             pitch: 1,
             playbackSpeed: 1,
             voice: "nova",
+            systemVoiceIdentifier: "voice.from.this.device",
             responseFormat: "mp3",
             languageType: "Auto",
             miniMaxEmotion: "calm"
