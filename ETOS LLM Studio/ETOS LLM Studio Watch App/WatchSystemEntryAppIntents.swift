@@ -69,10 +69,10 @@ struct StartWatchETOSAgentTaskIntent: AudioPlaybackIntent {
     static var title: LocalizedStringResource = "新建 Agent 任务"
     static var description = IntentDescription("在手表的新会话中交给 ETOS Agent 处理。", searchKeywords: ["ETOS"])
 
-    @Parameter(title: "任务", inputConnectionBehavior: .connectToPreviousIntentResult) var prompt: String
+    @Parameter(title: "任务", inputConnectionBehavior: .connectToPreviousIntentResult) var prompt: String?
     @Parameter(title: "标题") var taskTitle: String?
     @Parameter(title: "模型") var model: ShortcutModelEntity?
-    @Parameter(title: "附件", supportedTypeIdentifiers: ["public.image", "public.movie", "public.data"],
+    @Parameter(title: "附件", supportedTypeIdentifiers: ["public.image", "public.audio", "public.movie", "public.data"],
                inputConnectionBehavior: .connectToPreviousIntentResult)
     var files: [IntentFile]?
     @Parameter(title: "等待结果", description: "开启后，可将回复内容传给下一步。", default: false) var waitForResult: Bool
@@ -92,7 +92,7 @@ struct StartWatchETOSAgentTaskIntent: AudioPlaybackIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<WatchETOSSessionEntity> {
         let result = try await SystemChatShortcuts.submit(
-            prompt, sessionID: nil, mode: .agent, title: taskTitle, attachments: files ?? [], modelID: model?.id,
+            prompt ?? "", sessionID: nil, mode: .agent, title: taskTitle, attachments: files ?? [], modelID: model?.id,
             waitForResult: waitForResult, sendNotifications: sendNotifications, readAloud: readAloud,
             requestID: requestID.flatMap(UUID.init(uuidString:)) ?? UUID()
         )
@@ -106,8 +106,8 @@ struct ContinueWatchETOSSessionIntent: AudioPlaybackIntent {
     static var description = IntentDescription("把新消息发送到手表上的指定 ETOS 会话。", searchKeywords: ["ETOS", "继续指定会话"])
 
     @Parameter(title: "会话") var session: WatchETOSSessionEntity
-    @Parameter(title: "快捷指令提示词", inputConnectionBehavior: .connectToPreviousIntentResult) var prompt: String
-    @Parameter(title: "附件", supportedTypeIdentifiers: ["public.image", "public.movie", "public.data"],
+    @Parameter(title: "快捷指令提示词", inputConnectionBehavior: .connectToPreviousIntentResult) var prompt: String?
+    @Parameter(title: "附件", supportedTypeIdentifiers: ["public.image", "public.audio", "public.movie", "public.data"],
                inputConnectionBehavior: .connectToPreviousIntentResult)
     var files: [IntentFile]?
     @Parameter(title: "等待结果", description: "开启后，可将回复内容传给下一步。", default: false) var waitForResult: Bool
@@ -126,7 +126,7 @@ struct ContinueWatchETOSSessionIntent: AudioPlaybackIntent {
 
     func perform() async throws -> some IntentResult & ProvidesDialog & ReturnsValue<WatchETOSSessionEntity> {
         let result = try await SystemChatShortcuts.submit(
-            prompt, sessionID: session.id, attachments: files ?? [], waitForResult: waitForResult,
+            prompt ?? "", sessionID: session.id, attachments: files ?? [], waitForResult: waitForResult,
             sendNotifications: sendNotifications, readAloud: readAloud,
             requestID: requestID.flatMap(UUID.init(uuidString:)) ?? UUID())
         let entity = WatchETOSSessionEntity(id: result.session.id, name: result.session.name, response: result.response)

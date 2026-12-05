@@ -441,10 +441,10 @@ extension ChatService {
             if let currentAudio = currentAudioAttachment,
                msg.id == userMessage?.id,
                msg.audioFileName != nil {
-                audioAttachments[msg.id] = currentAudio
+                audioAttachments[msg.id] = currentAudio.withCanonicalMIMEType
             } else if let audioFileName = msg.audioFileName,
                       let attachment = loadAudioAttachmentFromStorage(fileName: audioFileName) {
-                audioAttachments[msg.id] = attachment
+                audioAttachments[msg.id] = attachment.withCanonicalMIMEType
                 logger.info("已加载历史音频: \(audioFileName) 用于消息 \(msg.id)")
             }
         }
@@ -525,9 +525,10 @@ extension ChatService {
         messagesToSend = imagePreprocessing.messages
         imageAttachments = imagePreprocessing.imageAttachments
 
-        let filePreprocessing = preprocessFileAttachmentsForText(
+        let filePreprocessing = preprocessDocumentAttachments(
             messages: messagesToSend,
-            fileAttachments: videoPreprocessing.documentAttachments
+            fileAttachments: videoPreprocessing.documentAttachments,
+            audioAttachments: &audioAttachments
         )
         if let errorMessage = filePreprocessing.errorMessage {
             addErrorMessage(errorMessage, sessionID: currentSessionID)

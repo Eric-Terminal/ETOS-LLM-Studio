@@ -236,26 +236,35 @@ extension ChatService {
         """
     }
 
-    func preprocessFileAttachmentsForText(
+    func preprocessDocumentAttachments(
         messages: [ChatMessage],
-        fileAttachments: [UUID: [FileAttachment]]
+        fileAttachments: [UUID: [FileAttachment]],
+        audioAttachments: inout [UUID: AudioAttachment]
     ) -> FileAttachmentTextPreprocessingResult {
         guard !fileAttachments.isEmpty else {
             return FileAttachmentTextPreprocessingResult(messages: messages, fileAttachments: fileAttachments, errorMessage: nil)
         }
 
-        var updatedMessages = messages
-        let orderedMessageIDs = updatedMessages.map(\.id)
-        let sortedPairs = fileAttachments.sorted { lhs, rhs in
-            let lhsIndex = orderedMessageIDs.firstIndex(of: lhs.key) ?? Int.max
-            let rhsIndex = orderedMessageIDs.firstIndex(of: rhs.key) ?? Int.max
-            return lhsIndex < rhsIndex
-        }
-
-        for (messageID, attachments) in sortedPairs {
-            guard let messageIndex = updatedMessages.firstIndex(where: { $0.id == messageID }) else { continue }
+        var updatedMessages: [ChatMessage] = []
+        for var message in messages {
+            guard let attachments = fileAttachments[message.id] else {
+                updatedMessages.append(message)
+                continue
+            }
+            var extraRecordings: [ChatMessage] = []
             var fileBlocks: [(fileName: String, text: String)] = []
             for attachment in attachments {
+                if let audio = AudioAttachment(importing: attachment) {
+                    if audioAttachments[message.id] == nil {
+                        audioAttachments[message.id] = audio
+                    } else {
+                        // 旧消息可能合存多段录音；请求中使用相邻消息保留每段音频及原有顺序。
+                        let extra = ChatMessage(role: message.role, content: "")
+                        audioAttachments[extra.id] = audio
+                        extraRecordings.append(extra)
+                    }
+                    continue
+                }
                 do {
                     let text = try fileAttachmentTextExtractor.extractText(from: attachment)
                     fileBlocks.append((fileName: attachment.fileName, text: text))
@@ -271,16 +280,18 @@ extension ChatService {
                 }
             }
 
-            guard !fileBlocks.isEmpty else { continue }
-            let appendixText = makeFileAttachmentAppendixText(fileBlocks)
-            if updatedMessages[messageIndex].content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                updatedMessages[messageIndex].content = appendixText
-            } else {
-                updatedMessages[messageIndex].content += "\n\n\(appendixText)"
+            if !fileBlocks.isEmpty {
+                let appendixText = makeFileAttachmentAppendixText(fileBlocks)
+                if message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    message.content = appendixText
+                } else {
+                    message.content += "\n\n\(appendixText)"
+                }
             }
+            updatedMessages.append(message)
+            updatedMessages.append(contentsOf: extraRecordings)
         }
 
-        logger.info("已将文件附件转换为纯文本并附加到消息正文。")
         return FileAttachmentTextPreprocessingResult(messages: updatedMessages, fileAttachments: [:], errorMessage: nil)
     }
 

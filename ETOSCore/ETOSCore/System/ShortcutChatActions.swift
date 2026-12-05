@@ -50,6 +50,63 @@ enum ShortcutChatCompletionPoint: Sendable {
     }
 }
 
+struct ShortcutChatInput: Sendable {
+    let prompt: String
+    private(set) var audio: AudioAttachment?
+    private(set) var images: [ImageAttachment] = []
+    private(set) var files: [FileAttachment] = []
+
+    init(_ prompt: String, attachments: [IntentFile]) throws {
+        self.prompt = prompt
+        for attachment in attachments {
+            let name = attachment.filename
+            let nameType = UTType(filenameExtension: (name as NSString).pathExtension)
+            let type: UTType?
+            switch attachment.type {
+            case nil, .data, .item, .content: type = nameType ?? attachment.type
+            default: type = attachment.type
+            }
+            let mime = type?.preferredMIMEType ?? nameType?.preferredMIMEType ?? "application/octet-stream"
+            if type?.conforms(to: .image) == true {
+                images.append(ImageAttachment(data: attachment.data, mimeType: mime, fileName: name))
+                continue
+            }
+            let file = FileAttachment(data: attachment.data, mimeType: mime, fileName: name)
+            if let recording = AudioAttachment(importing: file, contentType: type) {
+                if audio == nil {
+                    audio = recording
+                } else {
+                    // 额外录音沿用文件来源身份，发送准备时各自生成一条语音消息。
+                    files.append(FileAttachment(data: recording.data, mimeType: recording.mimeType, fileName: name))
+                }
+            } else if type?.conforms(to: .audio) == true,
+                      !VideoAttachmentSupport.isVideo(file) {
+                throw NSError(domain: "Shortcuts", code: 2, userInfo: [
+                    NSLocalizedDescriptionKey: String(format: NSLocalizedString(
+                        "无法识别录音“%@”的格式。", value: "The format of the recording “%@” could not be identified.",
+                        comment: "快捷指令传入没有可识别格式的录音"), name)
+                ])
+            } else {
+                files.append(file)
+            }
+        }
+    }
+
+    @MainActor
+    func send(using coordinator: SystemEntryCoordinator, sessionID: UUID?, mode: LocalAgentMode,
+              title: String?, readAloud: Bool, submission: ShortcutChatSubmission) async throws -> ETOSSystemEntryTaskResult {
+        if let sessionID {
+            return try await coordinator.continueTask(
+                sessionID: sessionID, prompt: prompt, requestID: submission.id, shortcutReadAloud: readAloud,
+                shortcutSubmission: submission, fileAttachments: files, imageAttachments: images, audioAttachment: audio)
+        }
+        return try await coordinator.startTask(
+            prompt: prompt, mode: mode, title: title, requestID: submission.id, activate: false,
+            shortcutReadAloud: readAloud, shortcutSubmission: submission, fileAttachments: files,
+            imageAttachments: images, audioAttachment: audio)
+    }
+}
+
 extension SystemChatShortcuts {
     @concurrent
     public static func modelChoices() async throws -> [(id: String, name: String)] {
@@ -81,17 +138,7 @@ extension SystemChatShortcuts {
                 NSLocalizedDescriptionKey: NSLocalizedString("错误: 没有选中的可用模型。请在设置中激活一个模型。", comment: "")
             ])
         }
-        var images: [ImageAttachment] = []
-        var files: [FileAttachment] = []
-        for attachment in attachments {
-            let type = attachment.type ?? UTType(filenameExtension: (attachment.filename as NSString).pathExtension)
-            let mime = type?.preferredMIMEType ?? "application/octet-stream"
-            if type?.conforms(to: .image) == true {
-                images.append(ImageAttachment(data: attachment.data, mimeType: mime, fileName: attachment.filename))
-            } else {
-                files.append(FileAttachment(data: attachment.data, mimeType: mime, fileName: attachment.filename))
-            }
-        }
+        let input = try ShortcutChatInput(prompt, attachments: attachments)
         let speaks: Bool
         if let readAloud { speaks = readAloud }
         else { speaks = try await TTSConfigurationLibrary.shared.snapshot().settings.autoPlayAfterAssistantResponse }
@@ -101,23 +148,14 @@ extension SystemChatShortcuts {
         let submission = ShortcutChatSubmission(id: requestID, modelID: modelID, sendsNotifications: sendNotifications) { target in
             if completionPoint == .acceptance { output.yield(ShortcutChatResult(session: target, response: nil)) }
         }
-        let worker = Task { @MainActor [images, files] in
+        let worker = Task { @MainActor in
 #if os(iOS)
             defer { backgroundTask.end() }
 #endif
             do {
                 let result = try await ShortcutReplySpeech.withPlayback(enabled: speaks, requestID: requestID) {
-                    let coordinator = SystemEntryCoordinator.shared
-                    let receipt: ETOSSystemEntryTaskResult
-                    if let sessionID {
-                        receipt = try await coordinator.continueTask(
-                            sessionID: sessionID, prompt: prompt, requestID: requestID, shortcutReadAloud: speaks,
-                            shortcutSubmission: submission, fileAttachments: files, imageAttachments: images)
-                    } else {
-                        receipt = try await coordinator.startTask(
-                            prompt: prompt, mode: mode, title: title, requestID: requestID, activate: false,
-                            shortcutReadAloud: speaks, shortcutSubmission: submission, fileAttachments: files, imageAttachments: images)
-                    }
+                    let receipt = try await input.send(using: .shared, sessionID: sessionID, mode: mode, title: title,
+                                                       readAloud: speaks, submission: submission)
                     await submission.startNotification?.value
                     let result = try await shortcutResult(receipt, requestID: requestID,
                                                           waitForResult: waitForResult, sendNotifications: sendNotifications)

@@ -1,10 +1,46 @@
+import AppIntents
 import Combine
 import Foundation
 import Testing
+import UniformTypeIdentifiers
 @testable import ETOSCore
 
 @Suite("聊天快捷指令")
 struct SystemChatShortcutsTests {
+    @Test("通用数据类型的录音仍按文件扩展名识别", arguments: ["m4a", "wav", "mp3", "aac", "caf", "flac", "ogg", "opus", "amr"])
+    func audioFileExtensions(format: String) throws {
+        let file = IntentFile(data: Data([0xff, 0, 0xfe]), filename: "录音.\(format.uppercased())", type: .data)
+        let input = try ShortcutChatInput("", attachments: [file])
+        let audio = try #require(input.audio)
+        #expect(audio.format == format)
+        #expect(audio.data == file.data)
+        #expect(input.files.isEmpty && input.images.isEmpty)
+    }
+
+    @Test("视频容器不会因音频 MIME 转成录音，图片和文档各自保留")
+    func mixedAttachments() throws {
+        let data = Data([1, 2, 3])
+        let input = try ShortcutChatInput("", attachments: [
+            IntentFile(data: data, filename: "相片.png", type: .data),
+            IntentFile(data: data, filename: "影片.mov", type: .quickTimeMovie),
+            IntentFile(data: data, filename: "影片.mp4", type: .mpeg4Audio),
+            IntentFile(data: data, filename: "说明.txt", type: .plainText)
+        ])
+        #expect(input.audio == nil)
+        #expect(input.images.map(\.fileName) == ["相片.png"])
+        #expect(input.files.map(\.fileName) == ["影片.mov", "影片.mp4", "说明.txt"])
+    }
+
+    @Test("无扩展名录音使用具体音频类型或录音容器标记")
+    func extensionlessRecordings() throws {
+        let typed = IntentFile(data: Data([0xff, 0]), filename: "备忘", type: .mpeg4Audio)
+        let m4a = try #require(try ShortcutChatInput("", attachments: [typed]).audio)
+        #expect(m4a.format == "m4a" && m4a.mimeType == "audio/m4a")
+        let generic = IntentFile(data: Data("caff".utf8), filename: "录音", type: .audio)
+        let caf = try #require(try ShortcutChatInput("", attachments: [generic]).audio)
+        #expect(caf.format == "caf" && caf.mimeType == "audio/x-caf")
+    }
+
     @Test("明确要求朗读时等到声音完成，静音或沿用全局配置时保留原有的文本交接时机", arguments: [false, true])
     func spokenFollowUpWaitsForPlayback(waitForResult: Bool) {
         #expect(ShortcutChatCompletionPoint(waitForResult: waitForResult, readAloud: true) == .speech)
@@ -54,6 +90,53 @@ struct SystemChatShortcutsTests {
 }
 
 extension ChatServiceTests {
+    @MainActor
+    @Test("仅传 M4A 可新建聊天和 Agent 任务，跟进时可带提示词或仅传 WAV", arguments: [LocalAgentMode.chat, .agent])
+    func shortcutRecordingRoundTrip(mode: LocalAgentMode) async throws {
+        await cleanup()
+        setupMockResponsesForChatAndTitle()
+        let config = AppConfigStore.shared
+        await config.waitForPersistentStoreLoaded()
+        let streaming = config.enableStreaming
+        let localLinux = config.localLinuxEnabled
+        config.enableStreaming = false
+        config.localLinuxEnabled = false
+        defer {
+            config.enableStreaming = streaming
+            config.localLinuxEnabled = localLinux
+        }
+        let entry = SystemEntryCoordinator(chatService: chatService, memoryManager: memoryManager)
+        let m4a = IntentFile(data: Data([0xff, 0, 1]), filename: "会议录音.m4a", type: .data)
+        let wav = IntentFile(data: Data([0xff, 0, 2]), filename: "追问.wav", type: .wav)
+
+        let start = try await ShortcutChatInput("", attachments: [m4a]).send(
+            using: entry, sessionID: nil, mode: mode, title: nil, readAloud: false,
+            submission: ShortcutChatSubmission(id: UUID(), modelID: nil) { _ in })
+        #expect(Persistence.localAgentMode(sessionID: start.sessionID) == mode)
+        #expect(Persistence.loadChatSession(id: start.sessionID)?.name == m4a.filename)
+        let first = try #require(chatService.messagesSnapshot(for: start.sessionID).first { $0.role == .user })
+        #expect(first.audioFileName != nil && first.fileFileNames == nil)
+        let firstAudio = try #require(mockAdapter.receivedAudioAttachments?[first.id])
+        #expect(firstAudio.data == m4a.data && firstAudio.format == "m4a" && firstAudio.mimeType == "audio/m4a")
+
+        for prompt in ["", "请比较两段录音"] {
+            let continued = try await ShortcutChatInput(prompt, attachments: [wav]).send(
+                using: entry, sessionID: start.sessionID, mode: .chat, title: nil, readAloud: false,
+                submission: ShortcutChatSubmission(id: UUID(), modelID: nil) { _ in })
+            #expect(continued.sessionID == start.sessionID)
+            let messages = chatService.messagesSnapshot(for: start.sessionID)
+            let latestAudio = try #require(messages.last { $0.role == .user && $0.audioFileName != nil })
+            #expect(latestAudio.id != first.id && latestAudio.fileFileNames == nil)
+            let audio = try #require(mockAdapter.receivedAudioAttachments?[latestAudio.id])
+            #expect(audio.data == wav.data && audio.format == "wav" && audio.mimeType == "audio/wav")
+            #expect(mockAdapter.receivedFileAttachments?.isEmpty == true)
+            #expect(messages.last?.content == "聊天回复")
+            if !prompt.isEmpty {
+                #expect(mockAdapter.receivedMessages?.contains { $0.role == .user && $0.content == prompt } == true)
+            }
+        }
+    }
+
     @MainActor
     @Test("快捷指令在新的 Chat 会话中发送，保留前台会话并可继续追问")
     func shortcutChatRoundTrip() async throws {

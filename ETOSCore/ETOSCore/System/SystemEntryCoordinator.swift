@@ -93,19 +93,20 @@ public final class SystemEntryCoordinator {
         shortcutReadAloud: Bool? = nil,
         shortcutSubmission: ShortcutChatSubmission? = nil,
         fileAttachments: [FileAttachment] = [],
-        imageAttachments: [ImageAttachment] = []
+        imageAttachments: [ImageAttachment] = [],
+        audioAttachment: AudioAttachment? = nil
     ) async throws -> ETOSSystemEntryTaskResult {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !fileAttachments.isEmpty || !imageAttachments.isEmpty else {
+        guard !trimmed.isEmpty || audioAttachment != nil || !fileAttachments.isEmpty || !imageAttachments.isEmpty else {
             throw ETOSSystemEntryError.emptyPrompt
         }
 
         // 先等冷启动加载完毕，再合并新会话，避免启动快照覆盖刚发布的会话。
         await chatService.waitForInitialPersistenceStateIfNeeded()
         await AppConfigStore.shared.waitForPersistentStoreLoaded()
-        let session = ChatSession(
-            id: UUID(), name: resolvedTitle(title, prompt: trimmed), systemPrompt: AppConfigStore.shared.systemPrompt
-        )
+        let attachmentName = audioAttachment?.fileName ?? imageAttachments.first?.fileName ?? fileAttachments.first?.fileName
+        let session = ChatSession(id: UUID(), name: resolvedTitle(title, prompt: trimmed, attachmentName: attachmentName),
+                                  systemPrompt: AppConfigStore.shared.systemPrompt)
         let result = try await Task.detached(priority: .userInitiated) {
             try Persistence.insertSystemEntrySession(session, mode: mode, requestID: requestID, kind: kind)
         }.value
@@ -117,7 +118,7 @@ public final class SystemEntryCoordinator {
             await chatService.selectSession(session)
         }
         await send(trimmed, to: session.id, shortcutReadAloud: shortcutReadAloud, shortcutSubmission: shortcutSubmission,
-                   fileAttachments: fileAttachments, imageAttachments: imageAttachments)
+                   fileAttachments: fileAttachments, imageAttachments: imageAttachments, audioAttachment: audioAttachment)
         return result
     }
 
@@ -129,10 +130,11 @@ public final class SystemEntryCoordinator {
         shortcutReadAloud: Bool? = nil,
         shortcutSubmission: ShortcutChatSubmission? = nil,
         fileAttachments: [FileAttachment] = [],
-        imageAttachments: [ImageAttachment] = []
+        imageAttachments: [ImageAttachment] = [],
+        audioAttachment: AudioAttachment? = nil
     ) async throws -> ETOSSystemEntryTaskResult {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || !fileAttachments.isEmpty || !imageAttachments.isEmpty else {
+        guard !trimmed.isEmpty || audioAttachment != nil || !fileAttachments.isEmpty || !imageAttachments.isEmpty else {
             throw ETOSSystemEntryError.emptyPrompt
         }
         let sessionExists = await Task.detached(priority: .userInitiated) {
@@ -160,7 +162,8 @@ public final class SystemEntryCoordinator {
             shortcutReadAloud: shortcutReadAloud,
             shortcutSubmission: shortcutSubmission,
             fileAttachments: fileAttachments,
-            imageAttachments: imageAttachments
+            imageAttachments: imageAttachments,
+            audioAttachment: audioAttachment
         )
         return ETOSSystemEntryTaskResult(sessionID: sessionID, wasAlreadyHandled: false)
     }
@@ -231,8 +234,9 @@ public final class SystemEntryCoordinator {
         to sessionID: UUID,
         shortcutReadAloud: Bool?,
         shortcutSubmission: ShortcutChatSubmission?,
-        fileAttachments: [FileAttachment] = [],
-        imageAttachments: [ImageAttachment] = []
+        fileAttachments: [FileAttachment],
+        imageAttachments: [ImageAttachment],
+        audioAttachment: AudioAttachment?
     ) async {
         let config = AppConfigStore.shared
         await config.waitForPersistentStoreLoaded()
@@ -252,6 +256,7 @@ public final class SystemEntryCoordinator {
             enablePeriodicTimeLandmark: config.enablePeriodicTimeLandmark,
             periodicTimeLandmarkIntervalMinutes: config.periodicTimeLandmarkIntervalMinutes,
             enableResponseSpeedMetrics: config.enableResponseSpeedMetrics,
+            audioAttachment: audioAttachment,
             imageAttachments: imageAttachments,
             fileAttachments: fileAttachments,
             targetSessionID: sessionID,
@@ -260,14 +265,17 @@ public final class SystemEntryCoordinator {
         )
     }
 
-    private func resolvedTitle(_ title: String?, prompt: String) -> String {
+    private func resolvedTitle(_ title: String?, prompt: String, attachmentName: String?) -> String {
         if let title = title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             return String(title.prefix(80))
         }
-        let firstLine = prompt.split(whereSeparator: \Character.isNewline).first.map(String.init) ?? ""
-        return firstLine.isEmpty
-            ? NSLocalizedString("新的 Agent 任务", comment: "Default external Agent task title")
-            : String(firstLine.prefix(80))
+        if let firstLine = prompt.split(whereSeparator: \Character.isNewline).first {
+            return String(firstLine.prefix(80))
+        }
+        if let name = attachmentName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return String((name as NSString).lastPathComponent.prefix(80))
+        }
+        return NSLocalizedString("新的 Agent 任务", comment: "Default external Agent task title")
     }
 
     private func snapshotStatus(_ status: ConversationRunStatus?, isRunning: Bool) -> ETOSTaskSnapshotStatus {

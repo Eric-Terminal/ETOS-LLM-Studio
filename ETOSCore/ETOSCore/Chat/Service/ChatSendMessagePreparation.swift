@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 import os.log
 
 /// 后台准备仅接收值，不接触 ChatService 的会话状态、发布器或 UI 回执。
@@ -27,26 +28,34 @@ struct ChatSendMessagePreparation: Sendable {
             trimmedContent, rules: MessageRegexRuleStore.currentRules(), scope: .user, mode: .persist
         )
         let requestTimestamp = Date()
-        var savedAudioFileName: String?
         var savedImages: [(fileName: String, source: ChatSendPresentationSource)] = []
         var savedFiles: [(fileName: String, isVideo: Bool, source: ChatSendPresentationSource)] = []
         var messages: [ChatMessage] = []
         var primaryMessage: ChatMessage?
         var messageIDsBySource: [ChatSendPresentationSource: UUID] = [:]
 
-        if let audioAttachment {
+        func appendAudio(_ recording: AudioAttachment, source: ChatSendPresentationSource) {
+            // 同一秒内可能有多段同格式录音，每条消息都须拥有独立的音频文件。
             let dateFormatter = DateFormatter()
             dateFormatter.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-            let timestamp = dateFormatter.string(from: Date())
+            let timestamp = dateFormatter.string(from: requestTimestamp)
             let audioFileName = String(
                 format: NSLocalizedString("语音_%@.%@", comment: "Generated audio attachment file name"),
-                timestamp,
-                audioAttachment.format
+                "\(timestamp)_\(UUID().uuidString)", recording.format
             )
-            if Persistence.saveAudio(audioAttachment.data, fileName: audioFileName) != nil {
-                savedAudioFileName = audioFileName
-                logger.info("音频文件已保存: \(audioFileName)")
-            }
+            guard Persistence.saveAudio(recording.data, fileName: audioFileName) != nil else { return }
+            let message = ChatMessage(
+                role: .user, content: placeholders.audio, requestedAt: requestTimestamp,
+                audioFileName: audioFileName, authorKind: authorKind,
+                sourceSessionID: sourceSessionID, sourceMessageID: sourceMessageID,
+                conversationEventID: conversationEventID
+            )
+            messages.append(message)
+            messageIDsBySource[source] = message.id
+        }
+
+        if let audioAttachment {
+            appendAudio(audioAttachment, source: .audio(audioAttachment.id))
         }
         for image in imageAttachments {
             if Persistence.saveImage(image.data, fileName: image.fileName) != nil {
@@ -55,24 +64,25 @@ struct ChatSendMessagePreparation: Sendable {
             }
         }
         for file in fileAttachments {
-            let originalName = (file.fileName as NSString).lastPathComponent
+            if let recording = AudioAttachment(importing: file) {
+                appendAudio(recording, source: .file(file.id))
+                continue
+            }
+            var originalName = (file.fileName as NSString).lastPathComponent
+            let isVideo = VideoAttachmentSupport.isVideo(file)
+            // 历史文件只按名称恢复 MIME，避免带有音频后缀的视频在下一轮被提升为录音。
+            if isVideo, !VideoAttachmentSupport.isVideo(fileName: originalName),
+               let ext = UTType(mimeType: file.mimeType, conformingTo: .movie)?.preferredFilenameExtension,
+               (originalName as NSString).pathExtension.lowercased() != ext {
+                originalName += ".\(ext)"
+            }
             if let targetName = Persistence.saveFileDeduplicatingByName(file.data, preferredFileName: originalName) {
-                savedFiles.append((targetName, VideoAttachmentSupport.isVideo(file), .file(file.id)))
+                savedFiles.append((targetName, isVideo, .file(file.id)))
                 logger.info("文件附件已保存或复用: \(targetName)")
             }
         }
 
         // 保存与消息发布的分组顺序保持一致；同名复用仍按每个来源身份分别建消息。
-        if let savedAudioFileName, let audioAttachment {
-            let message = ChatMessage(
-                role: .user, content: placeholders.audio, requestedAt: requestTimestamp,
-                audioFileName: savedAudioFileName, authorKind: authorKind,
-                sourceSessionID: sourceSessionID, sourceMessageID: sourceMessageID,
-                conversationEventID: conversationEventID
-            )
-            messages.append(message)
-            messageIDsBySource[.audio(audioAttachment.id)] = message.id
-        }
         for image in savedImages {
             let message = ChatMessage(
                 role: .user, content: placeholders.image, requestedAt: requestTimestamp,

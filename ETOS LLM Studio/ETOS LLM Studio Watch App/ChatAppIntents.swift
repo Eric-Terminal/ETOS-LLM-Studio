@@ -33,9 +33,9 @@ struct SendETOSChatMessageIntent: AudioPlaybackIntent {
     static var description = IntentDescription("留空会话以新建聊天，或在所选会话中继续。返回收到消息的会话。", searchKeywords: ["ETOS", "发送聊天消息"])
 
     @Parameter(title: "快捷指令提示词", inputConnectionBehavior: .connectToPreviousIntentResult)
-    var prompt: String
+    var prompt: String?
     @Parameter(title: "会话") var session: WatchETOSSessionEntity?
-    @Parameter(title: "附件", supportedTypeIdentifiers: ["public.image", "public.movie", "public.data"],
+    @Parameter(title: "附件", supportedTypeIdentifiers: ["public.image", "public.audio", "public.movie", "public.data"],
                inputConnectionBehavior: .connectToPreviousIntentResult)
     var files: [IntentFile]?
     @Parameter(title: "模型") var model: ShortcutModelEntity?
@@ -55,7 +55,7 @@ struct SendETOSChatMessageIntent: AudioPlaybackIntent {
 
     func perform() async throws -> some IntentResult & ReturnsValue<WatchETOSSessionEntity> & ProvidesDialog {
         let result = try await SystemChatShortcuts.submit(
-            prompt, sessionID: session?.id, attachments: files ?? [], modelID: model?.id,
+            prompt ?? "", sessionID: session?.id, attachments: files ?? [], modelID: model?.id,
             waitForResult: waitForResult, sendNotifications: sendNotifications, readAloud: readAloud)
         let entity = WatchETOSSessionEntity(id: result.session.id, name: result.session.name, response: result.response)
         return .result(value: entity, dialog: IntentDialog(stringLiteral: result.dialogText))
