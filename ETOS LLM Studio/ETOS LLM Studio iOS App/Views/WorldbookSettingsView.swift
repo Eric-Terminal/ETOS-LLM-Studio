@@ -23,6 +23,7 @@ struct WorldbookSettingsView: View {
     @State private var importReport: WorldbookImportReport?
     @State private var showImportReportAlert = false
     @State private var worldbookToDelete: Worldbook?
+    @State private var pendingExportID: UUID?
     @State private var exportDocument: WorldbookExportDocument?
     @State private var exportFileName: String = "worldbook.lorebook.json"
     @State private var isURLImportSheetPresented = false
@@ -157,7 +158,7 @@ struct WorldbookSettingsView: View {
                         }
                         .contextMenu {
                             Button {
-                                exportWorldbook(book.id)
+                                pendingExportID = book.id
                             } label: {
                                 Label(NSLocalizedString("导出", comment: "Export"), systemImage: "square.and.arrow.up")
                             }
@@ -187,6 +188,10 @@ struct WorldbookSettingsView: View {
             }
         }
         .onAppear(perform: reloadWorldbooks)
+        .task(id: pendingExportID) {
+            if let id = pendingExportID { await exportWorldbook(id) }
+        }
+        .onDisappear { pendingExportID = nil }
         .sheet(isPresented: $isURLImportSheetPresented) {
             NavigationStack {
                 Form {
@@ -494,15 +499,20 @@ struct WorldbookSettingsView: View {
         worldbooks = reordered
     }
 
-    private func exportWorldbook(_ id: UUID) {
+    private func exportWorldbook(_ id: UUID) async {
         do {
-            let output = try ChatService.shared.exportWorldbook(id: id)
-            exportDocument = WorldbookExportDocument(data: output.data)
+            let output = try await Task.detached(priority: .userInitiated) {
+                try ChatService.shared.exportWorldbook(id: id)
+            }.value
+            guard !Task.isCancelled, pendingExportID == id else { return }
             exportFileName = output.suggestedFileName
+            exportDocument = WorldbookExportDocument(data: output.data)
             exportError = nil
         } catch {
+            guard !Task.isCancelled, pendingExportID == id else { return }
             exportError = error.localizedDescription
         }
+        pendingExportID = nil
     }
 
     private func handleImportResult(_ result: Result<[URL], Error>) {

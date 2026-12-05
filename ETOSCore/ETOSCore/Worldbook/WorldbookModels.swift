@@ -124,6 +124,8 @@ public enum WorldbookMetadataKey {
     public static let etosSecondaryKeysEnabled = "etosSecondaryKeysEnabled"
     public static let sillyTavernSecondaryKeys = "keysecondary"
     public static let characterBookSecondaryKeys = "secondary_keys"
+    /// 仅当前一轮模板渲染有效，不能随文件导入或导出。
+    static let promptTemplateActivated = "__etos_prompt_template_activated"
 }
 
 public struct WorldbookSettings: Codable, Hashable, Sendable {
@@ -204,10 +206,10 @@ public struct WorldbookEntry: Codable, Identifiable, Hashable, Sendable {
     public var metadata: [String: JSONValue]
 
     public var secondaryKeysEnabled: Bool {
-        if let explicit = metadata.boolValue(for: WorldbookMetadataKey.etosSecondaryKeysEnabled) {
+        if let explicit = metadata[WorldbookMetadataKey.etosSecondaryKeysEnabled]?.worldbookBoolValue {
             return explicit
         }
-        if let selective = metadata.boolValue(for: WorldbookMetadataKey.selective) {
+        if let selective = metadata[WorldbookMetadataKey.selective]?.worldbookBoolValue {
             return selective
         }
         if metadata[WorldbookMetadataKey.sillyTavernSecondaryKeys] != nil ||
@@ -256,7 +258,7 @@ public struct WorldbookEntry: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var recursionDelayLevel: Int {
-        compatibilityMetadataValue(camel: "delayUntilRecursion", snake: "delay_until_recursion")?.integerValue
+        compatibilityMetadataValue(camel: "delayUntilRecursion", snake: "delay_until_recursion")?.worldbookIntegerValue
             ?? (delayUntilRecursion ? 1 : 0)
     }
 
@@ -571,19 +573,19 @@ public extension Worldbook {
 
     private func metadataCompatibilityInteger(_ keys: String...) -> Int? {
         for key in keys {
-            if let value = metadata[key]?.integerValue { return value }
+            if let value = metadata[key]?.worldbookIntegerValue { return value }
         }
         if case .dictionary(let nested) = metadata["settings"] {
             for key in keys {
-                if let value = nested[key]?.integerValue { return value }
+                if let value = nested[key]?.worldbookIntegerValue { return value }
             }
         }
         return nil
     }
 }
 
-private extension JSONValue {
-    var boolValue: Bool? {
+extension JSONValue {
+    fileprivate var boolValue: Bool? {
         switch self {
         case .bool(let value): return value
         case .int(let value): return value != 0
@@ -596,10 +598,10 @@ private extension JSONValue {
         }
     }
 
-    var integerValue: Int? {
+    var worldbookIntegerValue: Int? {
         switch self {
         case .int(let value): return value
-        case .double(let value): return Int(value)
+        case .double(let value): return Int(exactly: value.rounded(.towardZero))
         case .string(let value): return Int(value)
         case .bool(let value): return value ? 1 : 0
         default: return nil
@@ -649,9 +651,9 @@ private func normalizeWorldbookContent(_ text: String) -> String {
         .lowercased()
 }
 
-private extension Dictionary where Key == String, Value == JSONValue {
-    func boolValue(for key: String) -> Bool? {
-        switch self[key] {
+extension JSONValue {
+    var worldbookBoolValue: Bool? {
+        switch self {
         case .bool(let value):
             return value
         case .int(let value):

@@ -41,7 +41,6 @@ enum RoleplayPromptTemplateRenderer {
         "@@initial_variables", "@@always_enabled", "@@only_preload", "@@iframe",
         "@@preprocessing"
     ]
-    private static let activationMetadataKey = "__etos_prompt_template_activated"
     private static let logger = Logger(
         subsystem: "com.ETOS.LLM.Studio",
         category: "RoleplayPromptTemplate"
@@ -293,7 +292,7 @@ enum RoleplayPromptTemplateRenderer {
 
             var entry = worldbooks[bookIndex].entries[entryIndex]
             entry.isEnabled = true
-            entry.metadata[activationMetadataKey] = .bool(true)
+            entry.metadata[WorldbookMetadataKey.promptTemplateActivated] = .bool(true)
             if activation.force {
                 entry.constant = true
                 entry.cooldown = 0

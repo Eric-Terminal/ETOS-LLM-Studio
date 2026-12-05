@@ -420,10 +420,14 @@ public struct WorldbookImportService {
                 intValue(nestedSettings?["maxInjectedCharacters"]) ??
                 intValue(nestedSettings?["max_injected_characters"]) ??
                 WorldbookSettings.unlimitedInjectedCharacters,
-            fallbackPosition: positionFromRaw(root["position"] ?? nestedSettings?["fallbackPosition"])
+            fallbackPosition: positionFromRaw(root["position"] ?? root["fallbackPosition"] ?? nestedSettings?["fallbackPosition"])
         )
 
-        let metadata = jsonDictionary(from: root)
+        var metadata = WorldbookInterchangeMetadata.book.imported(from: root)
+        if settings.maxInjectedEntries == 64 {
+            // 旧库迁移需要区分用户显式设置的 64 和历史默认值。
+            metadata["etosExplicitMaxInjectedEntries"] = .bool(true)
+        }
         return ParsedBook(
             name: name,
             description: description,
@@ -454,7 +458,7 @@ public struct WorldbookImportService {
             "after"
         let position = positionFromRaw(rawPositionValue)
 
-        let order = intValue(dict["priority"]) ?? intValue(dict["order"]) ?? 100
+        let order = intValue(dict["priority"]) ?? intValue(dict["order"]) ?? intValue(dict["insertion_order"]) ?? 100
         let probabilityRaw = doubleValue(dict["probability"]) ?? doubleValue(extensionDict?["probability"]) ?? 100
         let probability = probabilityRaw <= 1 ? probabilityRaw * 100 : probabilityRaw
         let outletName =
@@ -489,14 +493,6 @@ public struct WorldbookImportService {
             enabled = true
         }
 
-        var metadata = jsonDictionary(from: dict)
-        if !dedupSecondary.isEmpty,
-           metadata[WorldbookMetadataKey.etosSecondaryKeysEnabled] == nil {
-            let usesSillyTavernSecondaryKeys = dict[WorldbookMetadataKey.sillyTavernSecondaryKeys] != nil ||
-                dict[WorldbookMetadataKey.characterBookSecondaryKeys] != nil
-            let secondaryKeysEnabled = boolValue(dict[WorldbookMetadataKey.selective]) ?? !usesSillyTavernSecondaryKeys
-            metadata[WorldbookMetadataKey.etosSecondaryKeysEnabled] = .bool(secondaryKeysEnabled)
-        }
         let rawRole =
             stringValue(dict["role"]) ??
             stringValue(extensionDict?["role"]) ??
@@ -519,7 +515,7 @@ public struct WorldbookImportService {
         return WorldbookEntry(
             id: UUID(),
             uid: uidHint ?? intValue(dict["uid"]) ?? intValue(dict["id"]),
-            comment: stringValue(dict["comment"]) ?? stringValue(dict["memo"]) ?? stringValue(dict["name"]) ?? "",
+            comment: stringValue(dict["comment"]) ?? stringValue(dict["memo"]) ?? stringValue(dict["name"]) ?? stringValue(dict["displayName"]) ?? "",
             content: trimmedContent,
             keys: dedupPrimary,
             secondaryKeys: dedupSecondary,
@@ -547,7 +543,7 @@ public struct WorldbookImportService {
             excludeRecursion: boolValue(dict["excludeRecursion"]) ?? boolValue(extensionDict?["exclude_recursion"]) ?? false,
             preventRecursion: boolValue(dict["preventRecursion"]) ?? boolValue(extensionDict?["prevent_recursion"]) ?? false,
             delayUntilRecursion: boolValue(dict["delayUntilRecursion"]) ?? boolValue(extensionDict?["delay_until_recursion"]) ?? false,
-            metadata: metadata
+            metadata: WorldbookInterchangeMetadata.entry.imported(from: dict)
         )
     }
 }

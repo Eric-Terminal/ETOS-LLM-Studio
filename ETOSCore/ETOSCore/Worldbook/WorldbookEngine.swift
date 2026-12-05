@@ -340,7 +340,7 @@ public struct WorldbookEngine {
                 if !entry.isEnabled { continue }
                 let state = runtimeStore.state(for: context.sessionID, worldbookID: item.book.id, entryID: entry.id)
                 let promptTemplateActivated: Bool
-                if case .bool(true) = entry.metadata["__etos_prompt_template_activated"] {
+                if case .bool(true) = entry.metadata[WorldbookMetadataKey.promptTemplateActivated] {
                     promptTemplateActivated = true
                 } else {
                     promptTemplateActivated = false

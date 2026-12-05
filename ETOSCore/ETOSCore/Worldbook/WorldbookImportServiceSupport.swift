@@ -141,35 +141,15 @@ extension WorldbookImportService {
         }
     }
 
-    func jsonDictionary(from source: [String: Any]) -> [String: JSONValue] {
-        var result: [String: JSONValue] = [:]
-        for (key, value) in source {
-            if let jsonValue = jsonValue(from: value) {
-                result[key] = jsonValue
-            }
-        }
-        return result
-    }
-
-    func jsonValue(from any: Any) -> JSONValue? {
+    static func jsonValue(from any: Any) -> JSONValue? {
         switch any {
         case let value as String:
             return .string(value)
-        case let value as Int:
-            return .int(value)
-        case let value as Double:
-            return .double(value)
-        case let value as Float:
-            return .double(Double(value))
-        case let value as Bool:
-            return .bool(value)
         case let value as NSNumber:
             if CFGetTypeID(value) == CFBooleanGetTypeID() {
                 return .bool(value.boolValue)
             }
-            if value.doubleValue.rounded(.towardZero) == value.doubleValue {
-                return .int(value.intValue)
-            }
+            if let integer = value as? Int { return .int(integer) }
             return .double(value.doubleValue)
         case let value as [String: Any]:
             var dict: [String: JSONValue] = [:]

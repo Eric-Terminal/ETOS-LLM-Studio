@@ -35,7 +35,13 @@ public struct WorldbookExportService {
     public init() {}
 
     public func exportWorldbook(_ worldbook: Worldbook) throws -> Data {
-        let envelope = WorldbookExportEnvelope(data: worldbook)
+        // 旧库里的来源快照也在导出边界处理，用户无需重新导入或改写原书。
+        var book = worldbook
+        book.metadata = WorldbookInterchangeMetadata.book.compacted(book.metadata)
+        for index in book.entries.indices {
+            book.entries[index].metadata = WorldbookInterchangeMetadata.entry.compacted(book.entries[index].metadata)
+        }
+        let envelope = WorldbookExportEnvelope(data: book)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
