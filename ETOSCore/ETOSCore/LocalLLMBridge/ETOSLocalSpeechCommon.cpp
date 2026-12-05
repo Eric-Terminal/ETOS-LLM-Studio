@@ -793,10 +793,10 @@ void throw_if_cancelled(const transcription_options & options) {
     }
 }
 
-void clear_speech_model_cache() {
-    clear_sense_voice_cache();
-    clear_paraformer_cache();
-    clear_fun_asr_nano_cache();
+void clear_speech_model_cache(const char * keep_path) {
+    clear_sense_voice_cache(keep_path);
+    clear_paraformer_cache(keep_path);
+    clear_fun_asr_nano_cache(keep_path);
 }
 
 } // namespace etos_local_speech

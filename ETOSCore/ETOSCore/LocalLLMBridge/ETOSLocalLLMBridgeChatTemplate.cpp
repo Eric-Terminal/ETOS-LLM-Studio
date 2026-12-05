@@ -333,9 +333,10 @@ int32_t parse_chat_response(
 
     initialize_backend();
 
-    llama_model_params model_params = llama_model_default_params();
+    llama_model_params model_params = platform_model_params(0);
+    model_params.vocab_only = true;
     model_params.no_alloc = true;
-    model_params.n_gpu_layers = 0;
+    model_params.use_extra_bufts = false;
 
     std::string model_load_log;
     llama_model_shared_handle model = load_model(model_path, model_params, false, &model_load_log);

@@ -8,7 +8,6 @@
 
 import Foundation
 import Darwin
-import Dispatch
 
 public struct LocalLLMGenerationOptions: Hashable, Sendable {
     public var mmprojPath: String?
@@ -216,8 +215,7 @@ public final class LocalLLMEngine: @unchecked Sendable {
             throw LocalLLMEngineError.modelFileMissing(modelURL.lastPathComponent)
         }
 
-        let cancellationState = LocalLLMCancellationState()
-        let task = Task.detached(priority: .userInitiated) {
+        return try await LocalLLMExecutor.inference.run { cancellationState in
             try LocalLLMBridge.generateChat(
                 messages: messages,
                 tools: tools,
@@ -225,12 +223,6 @@ public final class LocalLLMEngine: @unchecked Sendable {
                 options: options,
                 cancellationState: cancellationState
             )
-        }
-        return try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            cancellationState.cancel()
-            task.cancel()
         }
     }
 
@@ -244,8 +236,7 @@ public final class LocalLLMEngine: @unchecked Sendable {
             throw LocalLLMEngineError.modelFileMissing(modelURL.lastPathComponent)
         }
 
-        let cancellationState = LocalLLMCancellationState()
-        let task = Task.detached(priority: .userInitiated) {
+        return try await LocalLLMExecutor.inference.run { cancellationState in
             try LocalLLMBridge.generateChatResponse(
                 messages: messages,
                 tools: tools,
@@ -253,12 +244,6 @@ public final class LocalLLMEngine: @unchecked Sendable {
                 options: options,
                 cancellationState: cancellationState
             )
-        }
-        return try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            cancellationState.cancel()
-            task.cancel()
         }
     }
 
@@ -332,7 +317,7 @@ public final class LocalLLMEngine: @unchecked Sendable {
         guard !messages.isEmpty else {
             throw LocalLLMEngineError.generationFailed(NSLocalizedString("本地对话消息为空。", comment: "Local LLM empty messages"))
         }
-        return try await Task.detached(priority: .userInitiated) {
+        return try await LocalLLMExecutor.auxiliary.run { _ in
             try LocalLLMBridge.parseChatResponse(
                 generatedText: generatedText,
                 isPartial: isPartial,
@@ -340,7 +325,7 @@ public final class LocalLLMEngine: @unchecked Sendable {
                 tools: tools,
                 modelPath: modelURL.path
             )
-        }.value
+        }
     }
 
     public func embed(
@@ -364,13 +349,13 @@ public final class LocalLLMEngine: @unchecked Sendable {
             throw LocalLLMEngineError.modelFileMissing(modelURL.lastPathComponent)
         }
 
-        return try await Task.detached(priority: .userInitiated) {
+        return try await LocalLLMExecutor.inference.run { _ in
             try LocalLLMBridge.embed(
                 inputs: inputs,
                 modelPath: modelURL.path,
                 options: options
             )
-        }.value
+        }
     }
 
     public func clearModelCache() {
@@ -379,16 +364,6 @@ public final class LocalLLMEngine: @unchecked Sendable {
 
     public func clearKVCache(for cacheKey: String? = nil) {
         LocalLLMBridge.clearKVCache(for: cacheKey)
-    }
-}
-
-private enum LocalLLMExecutionGate {
-    private static let semaphore = DispatchSemaphore(value: 1)
-
-    static func withExclusiveAccess<Result>(_ operation: () throws -> Result) rethrows -> Result {
-        semaphore.wait()
-        defer { semaphore.signal() }
-        return try operation()
     }
 }
 
@@ -428,21 +403,19 @@ private enum LocalLLMBridge {
         let payload = try LocalLLMChatTemplatePayload(messages: messages, tools: tools)
         let preparedConfig = try PreparedLocalLLMGenerationConfig(generationConfig, mediaAttachments: payload.mediaAttachments)
         let statePointer = Unmanaged.passUnretained(cancellationState).toOpaque()
-        let status = LocalLLMExecutionGate.withExclusiveAccess {
-            modelPath.withCString { modelPathCString in
-                payload.withUnsafeCStrings { messagesJSON, toolsJSON in
-                    preparedConfig.withUnsafePointer { configPointer in
-                        etos_local_llm_generate_chat(
-                            modelPathCString,
-                            messagesJSON,
-                            toolsJSON,
-                            configPointer,
-                            localLLMGenerationShouldCancel,
-                            statePointer,
-                            &outputPointer,
-                            &errorPointer
-                        )
-                    }
+        let status = modelPath.withCString { modelPathCString in
+            payload.withUnsafeCStrings { messagesJSON, toolsJSON in
+                preparedConfig.withUnsafePointer { configPointer in
+                    etos_local_llm_generate_chat(
+                        modelPathCString,
+                        messagesJSON,
+                        toolsJSON,
+                        configPointer,
+                        localLLMGenerationShouldCancel,
+                        statePointer,
+                        &outputPointer,
+                        &errorPointer
+                    )
                 }
             }
         }
@@ -482,21 +455,19 @@ private enum LocalLLMBridge {
         let payload = try LocalLLMChatTemplatePayload(messages: messages, tools: tools)
         let preparedConfig = try PreparedLocalLLMGenerationConfig(generationConfig, mediaAttachments: payload.mediaAttachments)
         let statePointer = Unmanaged.passUnretained(cancellationState).toOpaque()
-        let status = LocalLLMExecutionGate.withExclusiveAccess {
-            modelPath.withCString { modelPathCString in
-                payload.withUnsafeCStrings { messagesJSON, toolsJSON in
-                    preparedConfig.withUnsafePointer { configPointer in
-                        etos_local_llm_generate_chat_response(
-                            modelPathCString,
-                            messagesJSON,
-                            toolsJSON,
-                            configPointer,
-                            localLLMGenerationShouldCancel,
-                            statePointer,
-                            &outputPointer,
-                            &errorPointer
-                        )
-                    }
+        let status = modelPath.withCString { modelPathCString in
+            payload.withUnsafeCStrings { messagesJSON, toolsJSON in
+                preparedConfig.withUnsafePointer { configPointer in
+                    etos_local_llm_generate_chat_response(
+                        modelPathCString,
+                        messagesJSON,
+                        toolsJSON,
+                        configPointer,
+                        localLLMGenerationShouldCancel,
+                        statePointer,
+                        &outputPointer,
+                        &errorPointer
+                    )
                 }
             }
         }
@@ -540,7 +511,8 @@ private enum LocalLLMBridge {
                 state.cancel()
             }
 
-            Task.detached(priority: .userInitiated) {
+            LocalLLMExecutor.inference.submit {
+                guard !state.isCancelled() else { return }
                 let statePointer = Unmanaged.passRetained(state).toOpaque()
                 defer {
                     Unmanaged<LocalLLMStreamState>.fromOpaque(statePointer).release()
@@ -550,21 +522,19 @@ private enum LocalLLMBridge {
                 do {
                     let payload = try LocalLLMChatTemplatePayload(messages: messages, tools: tools)
                     let preparedConfig = try PreparedLocalLLMGenerationConfig(generationConfig, mediaAttachments: payload.mediaAttachments)
-                    let status = LocalLLMExecutionGate.withExclusiveAccess {
-                        modelPath.withCString { modelPathCString in
-                            payload.withUnsafeCStrings { messagesJSON, toolsJSON in
-                                preparedConfig.withUnsafePointer { configPointer in
-                                    etos_local_llm_generate_chat_stream(
-                                        modelPathCString,
-                                        messagesJSON,
-                                        toolsJSON,
-                                        configPointer,
-                                        localLLMStreamCallback,
-                                        localLLMStreamShouldCancel,
-                                        statePointer,
-                                        &errorPointer
-                                    )
-                                }
+                    let status = modelPath.withCString { modelPathCString in
+                        payload.withUnsafeCStrings { messagesJSON, toolsJSON in
+                            preparedConfig.withUnsafePointer { configPointer in
+                                etos_local_llm_generate_chat_stream(
+                                    modelPathCString,
+                                    messagesJSON,
+                                    toolsJSON,
+                                    configPointer,
+                                    localLLMStreamCallback,
+                                    localLLMStreamShouldCancel,
+                                    statePointer,
+                                    &errorPointer
+                                )
                             }
                         }
                     }
@@ -612,7 +582,8 @@ private enum LocalLLMBridge {
                 state.cancel()
             }
 
-            Task.detached(priority: .userInitiated) {
+            LocalLLMExecutor.inference.submit {
+                guard !state.isCancelled() else { return }
                 let statePointer = Unmanaged.passRetained(state).toOpaque()
                 defer {
                     Unmanaged<LocalLLMParsedStreamState>.fromOpaque(statePointer).release()
@@ -622,21 +593,19 @@ private enum LocalLLMBridge {
                 do {
                     let payload = try LocalLLMChatTemplatePayload(messages: messages, tools: tools)
                     let preparedConfig = try PreparedLocalLLMGenerationConfig(generationConfig, mediaAttachments: payload.mediaAttachments)
-                    let status = LocalLLMExecutionGate.withExclusiveAccess {
-                        modelPath.withCString { modelPathCString in
-                            payload.withUnsafeCStrings { messagesJSON, toolsJSON in
-                                preparedConfig.withUnsafePointer { configPointer in
-                                    etos_local_llm_generate_chat_response_stream(
-                                        modelPathCString,
-                                        messagesJSON,
-                                        toolsJSON,
-                                        configPointer,
-                                        localLLMParsedStreamCallback,
-                                        localLLMParsedStreamShouldCancel,
-                                        statePointer,
-                                        &errorPointer
-                                    )
-                                }
+                    let status = modelPath.withCString { modelPathCString in
+                        payload.withUnsafeCStrings { messagesJSON, toolsJSON in
+                            preparedConfig.withUnsafePointer { configPointer in
+                                etos_local_llm_generate_chat_response_stream(
+                                    modelPathCString,
+                                    messagesJSON,
+                                    toolsJSON,
+                                    configPointer,
+                                    localLLMParsedStreamCallback,
+                                    localLLMParsedStreamShouldCancel,
+                                    statePointer,
+                                    &errorPointer
+                                )
                             }
                         }
                     }
@@ -771,21 +740,19 @@ private enum LocalLLMBridge {
         var errorPointer: UnsafeMutablePointer<CChar>?
         var embeddingCount: Int32 = 0
         var embeddingDimension: Int32 = 0
-        let status = LocalLLMExecutionGate.withExclusiveAccess {
-            modelPath.withCString { modelPathCString in
-                bridgedTextPointers.withUnsafeBufferPointer { textsPointer in
-                    preparedConfig.withUnsafePointer { configPointer in
-                        etos_local_llm_embed(
-                            modelPathCString,
-                            textsPointer.baseAddress,
-                            Int32(textsPointer.count),
-                            configPointer,
-                            &outputPointer,
-                            &embeddingCount,
-                            &embeddingDimension,
-                            &errorPointer
-                        )
-                    }
+        let status = modelPath.withCString { modelPathCString in
+            bridgedTextPointers.withUnsafeBufferPointer { textsPointer in
+                preparedConfig.withUnsafePointer { configPointer in
+                    etos_local_llm_embed(
+                        modelPathCString,
+                        textsPointer.baseAddress,
+                        Int32(textsPointer.count),
+                        configPointer,
+                        &outputPointer,
+                        &embeddingCount,
+                        &embeddingDimension,
+                        &errorPointer
+                    )
                 }
             }
         }
@@ -1218,24 +1185,6 @@ private final class PreparedLocalLLMEmbeddingConfig {
             throw LocalLLMEngineError.generationFailed(NSLocalizedString("本地多模态图片内存分配失败。", comment: "Local LLM media allocation failed"))
         }
         return pointer
-    }
-}
-
-private final class LocalLLMCancellationState: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = false
-
-    func cancel() {
-        lock.lock()
-        cancelled = true
-        lock.unlock()
-    }
-
-    func isCancelled() -> Bool {
-        lock.lock()
-        let value = cancelled
-        lock.unlock()
-        return value
     }
 }
 

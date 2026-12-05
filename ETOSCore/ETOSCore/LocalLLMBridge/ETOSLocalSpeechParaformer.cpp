@@ -904,8 +904,9 @@ std::string transcribe_paraformer(
     return result;
 }
 
-void clear_paraformer_cache() {
+void clear_paraformer_cache(const char * keep_path) {
     std::lock_guard<std::mutex> lock(cache_mutex);
+    if (keep_path && cached_path == keep_path) { return; }
     cached_model.reset();
     cached_path.clear();
 }

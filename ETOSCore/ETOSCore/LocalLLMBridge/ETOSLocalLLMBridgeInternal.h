@@ -126,11 +126,23 @@ int32_t fail(const std::string & message, char ** error_message);
 int32_t cancelled(char ** error_message);
 bool should_cancel(etos_local_llm_cancel_callback cancel_callback, void * user_data);
 int32_t thread_count();
+inline llama_model_params platform_model_params(int32_t gpu_layers) {
+    llama_model_params params = llama_model_default_params();
+    params.n_gpu_layers = TARGET_OS_WATCH ? 0 : gpu_layers;
+#if TARGET_OS_WATCH
+    // 保留可回收的文件映射页；ARM 权重重排会把量化权重复制到匿名内存。
+    params.use_mmap = true;
+    params.use_extra_bufts = false;
+#endif
+    return params;
+}
+
 llama_model_shared_handle load_model(
     const char * model_path,
     const llama_model_params & model_params,
     bool use_model_cache,
-    std::string * diagnostic_log = nullptr
+    std::string * diagnostic_log = nullptr,
+    llama_model_shared_handle reusable_model = nullptr
 );
 
 struct local_generation_params {
@@ -294,7 +306,7 @@ int32_t embed(
     int32_t * embedding_dimension,
     char ** error_message
 );
-void clear_model_cache();
+void clear_model_cache(const char * keep_path = nullptr);
 void clear_kv_cache(const char * expected_cache_key);
 
 } // namespace etos_local_llm_bridge

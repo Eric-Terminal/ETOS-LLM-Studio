@@ -7,6 +7,10 @@
 // ============================================================================
 
 #include "ETOSLocalLLMBridgeInternal.h"
+#include "ETOSLocalLLMBatchSizes.h"
+#if TARGET_OS_WATCH
+#include "ETOSLocalSpeechInternal.h"
+#endif
 
 #include <limits>
 #include <sstream>
@@ -14,8 +18,6 @@
 namespace etos_local_llm_bridge {
 
 namespace {
-
-constexpr int32_t default_prompt_batch_size = 128;
 
 std::string context_creation_failure_message(
     const llama_context_params & ctx_params,
@@ -88,18 +90,10 @@ std::mutex text_kv_cache_mutex;
 text_kv_cache_state text_kv_cache;
 
 void reset_text_kv_cache() {
+    // 上下文和适配器引用模型，必须先析构；随后一并归还 token 向量的容量。
     text_kv_cache.context.reset();
     text_kv_cache.lora_adapter.reset();
-    text_kv_cache.model.reset();
-    text_kv_cache.decoded_tokens.clear();
-    text_kv_cache.cache_key.clear();
-    text_kv_cache.model_path.clear();
-    text_kv_cache.lora_path.clear();
-    text_kv_cache.lora_scale = 1.0f;
-    text_kv_cache.gpu_layers = std::numeric_limits<int32_t>::min();
-    text_kv_cache.context_size = 0;
-    text_kv_cache.batch_size = 0;
-    text_kv_cache.ubatch_size = 0;
+    text_kv_cache = {};
 }
 
 bool text_kv_cache_matches(
@@ -153,52 +147,71 @@ bool should_cancel(etos_local_llm_cancel_callback cancel_callback, void * user_d
 
 int32_t thread_count() {
     const int processors = static_cast<int>(std::thread::hardware_concurrency());
-    return static_cast<int32_t>(std::max(1, std::min(8, processors > 2 ? processors - 2 : processors)));
+    const int limit = TARGET_OS_WATCH ? 2 : 8;
+    return std::max(1, std::min(limit, processors > 2 ? processors - 2 : processors));
 }
 
 llama_model_shared_handle make_model_handle(llama_model * model) {
     return llama_model_shared_handle(model, llama_model_deleter());
 }
 
+static void reset_model_cache() {
+    cached_model.reset();
+    cached_model_path.clear();
+    cached_model_gpu_layers = std::numeric_limits<int32_t>::min();
+}
+
 llama_model_shared_handle load_model(
     const char * model_path,
     const llama_model_params & model_params,
     bool use_model_cache,
-    std::string * diagnostic_log
+    std::string * diagnostic_log,
+    llama_model_shared_handle reusable_model
 ) {
-    if (!use_model_cache) {
+#if TARGET_OS_WATCH
+    if (model_params.vocab_only) {
+        // 单独解析回复时可借用现有词表，避免再装一份 Qwen 的大词表。
+        std::lock_guard<std::mutex> lock(text_kv_cache_mutex);
+        if (text_kv_cache.model_path == model_path) {
+            reusable_model = text_kv_cache.model;
+        } else {
+            reset_text_kv_cache();
+        }
+    }
+#endif
+    std::unique_lock<std::mutex> lock(model_cache_mutex, std::defer_lock);
+    if (use_model_cache || TARGET_OS_WATCH) {
+        lock.lock();
+        if ((use_model_cache || model_params.vocab_only)
+            && cached_model && cached_model_path == model_path
+            && cached_model_gpu_layers == model_params.n_gpu_layers) {
+            return cached_model;
+        }
+#if TARGET_OS_WATCH
+        reset_model_cache();
+#endif
+    }
+    if (!reusable_model) {
         native_log_capture capture;
-        llama_model_shared_handle loaded_model = make_model_handle(llama_model_load_from_file(model_path, model_params));
-        if (!loaded_model && diagnostic_log) {
+        reusable_model = make_model_handle(llama_model_load_from_file(model_path, model_params));
+        if (!reusable_model && diagnostic_log) {
             *diagnostic_log = capture.text();
         }
-        return loaded_model;
     }
-
-    std::lock_guard<std::mutex> lock(model_cache_mutex);
-    if (cached_model
-        && cached_model_path == model_path
-        && cached_model_gpu_layers == model_params.n_gpu_layers) {
-        return cached_model;
-    }
-
-    native_log_capture capture;
-    llama_model_shared_handle loaded_model = make_model_handle(llama_model_load_from_file(model_path, model_params));
-    if (loaded_model) {
-        cached_model = loaded_model;
+    if (use_model_cache && reusable_model) {
+        cached_model = reusable_model;
         cached_model_path = model_path;
         cached_model_gpu_layers = model_params.n_gpu_layers;
-    } else if (diagnostic_log) {
-        *diagnostic_log = capture.text();
     }
-    return loaded_model;
+    return reusable_model;
 }
 
-void clear_model_cache() {
+void clear_model_cache(const char * keep_path) {
     std::lock_guard<std::mutex> lock(model_cache_mutex);
-    cached_model.reset();
-    cached_model_path.clear();
-    cached_model_gpu_layers = std::numeric_limits<int32_t>::min();
+    if (keep_path && cached_model_path == keep_path) {
+        return;
+    }
+    reset_model_cache();
 }
 
 void clear_kv_cache(const char * expected_cache_key) {
@@ -263,11 +276,41 @@ int32_t generate(
 
     initialize_backend();
 
-    llama_model_params model_params = llama_model_default_params();
-#if TARGET_OS_WATCH || TARGET_OS_SIMULATOR
-    model_params.n_gpu_layers = 0;
-#else
-    model_params.n_gpu_layers = generation_params.gpu_layers < 0 ? 999 : generation_params.gpu_layers;
+    const auto model_params = platform_model_params(
+        TARGET_OS_SIMULATOR ? 0 : (generation_params.gpu_layers < 0 ? 999 : generation_params.gpu_layers)
+    );
+    const int32_t requested_context = std::max<int32_t>(1, generation_params.context_size);
+    const bool wants_text_kv_cache = generation_params.reuse_kv_cache
+        && !generation_params.kv_cache_key.empty();
+    llama_context_params ctx_params = llama_context_default_params();
+    ctx_params.n_ctx = requested_context;
+    const auto batches = resolve_generation_batch_sizes(
+        ctx_params.n_ctx, generation_params.batch_size, generation_params.ubatch_size,
+        ctx_params.n_ubatch, TARGET_OS_WATCH
+    );
+    ctx_params.n_batch = batches.batch;
+    ctx_params.n_ubatch = batches.ubatch;
+    ctx_params.n_threads = thread_count();
+    ctx_params.n_threads_batch = ctx_params.n_threads;
+    ctx_params.offload_kqv = generation_params.kv_offload;
+    ctx_params.flash_attn_type = static_cast<llama_flash_attn_type>(generation_params.flash_attention);
+
+    llama_model_shared_handle reusable_model;
+#if TARGET_OS_WATCH
+    etos_local_speech::clear_speech_model_cache();
+    {
+        std::lock_guard<std::mutex> lock(text_kv_cache_mutex);
+        // 即使关闭了权重缓存，可复用的 KV 上下文也已经持有一份完整模型。
+        if (wants_text_kv_cache && generation_params.media_attachments.empty()
+            && text_kv_cache_matches(
+                generation_params.kv_cache_key, model_path, generation_params.lora_path,
+                generation_params.lora_scale, model_params.n_gpu_layers, ctx_params
+            )) {
+            reusable_model = text_kv_cache.model;
+        } else {
+            reset_text_kv_cache();
+        }
+    }
 #endif
 
     std::string model_load_log;
@@ -275,7 +318,8 @@ int32_t generate(
         model_path,
         model_params,
         generation_params.use_model_cache,
-        &model_load_log
+        &model_load_log,
+        std::move(reusable_model)
     );
     if (!model) {
         return fail(
@@ -290,7 +334,6 @@ int32_t generate(
     native_log_capture runtime_log_capture;
 
     const llama_vocab * vocab = llama_model_get_vocab(model.get());
-    const int32_t requested_context = std::max<int32_t>(1, generation_params.context_size);
     const int32_t requested_output = std::max<int32_t>(1, generation_params.max_output_tokens);
 
     local_chat_template_result chat_template;
@@ -423,32 +466,11 @@ int32_t generate(
         requested_context - static_cast<int32_t>(prompt_position_count)
     );
 
-    llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx = requested_context;
-    const int32_t prompt_token_count_int = static_cast<int32_t>(prompt_token_count);
-    const bool wants_text_kv_cache = generation_params.reuse_kv_cache
-        && !generation_params.kv_cache_key.empty();
-    const int32_t automatic_batch_size = wants_text_kv_cache
-        ? std::min<int32_t>(requested_context, default_prompt_batch_size)
-        : std::min<int32_t>(
-            prompt_token_count_int,
-            std::min<int32_t>(requested_context, default_prompt_batch_size)
-        );
-    const int32_t decode_batch_size = generation_params.batch_size > 0
-        ? std::min<int32_t>(requested_context, generation_params.batch_size)
-        : automatic_batch_size;
-    ctx_params.n_batch = static_cast<uint32_t>(std::max<int32_t>(1, decode_batch_size));
-    if (generation_params.ubatch_size > 0) {
-        ctx_params.n_ubatch = static_cast<uint32_t>(std::min<int32_t>(
-            static_cast<int32_t>(ctx_params.n_batch),
-            std::max<int32_t>(1, generation_params.ubatch_size)
-        ));
+    if (!wants_text_kv_cache && generation_params.batch_size == 0
+        && !(TARGET_OS_WATCH && generation_params.ubatch_size > 0)) {
+        ctx_params.n_batch = static_cast<uint32_t>(std::min<size_t>(ctx_params.n_batch, prompt_token_count));
+        ctx_params.n_ubatch = std::min(ctx_params.n_ubatch, ctx_params.n_batch);
     }
-    ctx_params.n_ubatch = std::min(ctx_params.n_ubatch, ctx_params.n_batch);
-    ctx_params.n_threads = thread_count();
-    ctx_params.n_threads_batch = ctx_params.n_threads;
-    ctx_params.offload_kqv = generation_params.kv_offload;
-    ctx_params.flash_attn_type = static_cast<llama_flash_attn_type>(generation_params.flash_attention);
 
     const bool can_reuse_text_kv_cache = wants_text_kv_cache && !uses_multimodal_prompt;
     std::unique_lock<std::mutex> text_kv_cache_lock;

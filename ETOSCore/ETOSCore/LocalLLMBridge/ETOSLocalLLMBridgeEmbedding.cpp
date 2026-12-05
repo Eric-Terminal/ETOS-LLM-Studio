@@ -7,6 +7,9 @@
 // ============================================================================
 
 #include "ETOSLocalLLMBridgeInternal.h"
+#if TARGET_OS_WATCH
+#include "ETOSLocalSpeechInternal.h"
+#endif
 
 #include <cmath>
 #include <utility>
@@ -177,12 +180,13 @@ int32_t embed(
 
     initialize_backend();
 
-    llama_model_params model_params = llama_model_default_params();
-#if TARGET_OS_WATCH || TARGET_OS_SIMULATOR
-    model_params.n_gpu_layers = 0;
-#else
-    model_params.n_gpu_layers = config->n_gpu_layers < 0 ? 999 : config->n_gpu_layers;
+#if TARGET_OS_WATCH
+    clear_kv_cache(nullptr);
+    etos_local_speech::clear_speech_model_cache();
 #endif
+    const auto model_params = platform_model_params(
+        TARGET_OS_SIMULATOR ? 0 : (config->n_gpu_layers < 0 ? 999 : config->n_gpu_layers)
+    );
 
     std::string model_load_log;
     llama_model_shared_handle model = load_model(model_path, model_params, false, &model_load_log);

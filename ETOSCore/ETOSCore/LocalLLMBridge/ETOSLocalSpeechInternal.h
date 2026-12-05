@@ -83,10 +83,10 @@ std::string transcribe_fun_asr_nano(
     const transcription_options & options
 );
 
-void clear_sense_voice_cache();
-void clear_paraformer_cache();
-void clear_fun_asr_nano_cache();
-void clear_speech_model_cache();
+void clear_sense_voice_cache(const char * keep_path);
+void clear_paraformer_cache(const char * keep_path);
+void clear_fun_asr_nano_cache(const char * keep_path);
+void clear_speech_model_cache(const char * keep_path = nullptr);
 
 inline ggml_tensor * linear(
     ggml_context * context,

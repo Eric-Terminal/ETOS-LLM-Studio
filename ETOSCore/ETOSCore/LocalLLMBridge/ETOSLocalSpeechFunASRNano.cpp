@@ -690,8 +690,7 @@ std::string transcribe_fun_asr_nano(
         options.use_model_cache
     );
     etos_local_llm_bridge::initialize_backend();
-    llama_model_params model_params = llama_model_default_params();
-    model_params.n_gpu_layers = options.gpu_layers;
+    const auto model_params = etos_local_llm_bridge::platform_model_params(options.gpu_layers);
     std::string decoder_load_log;
     const etos_local_llm_bridge::llama_model_shared_handle decoder =
         etos_local_llm_bridge::load_model(
@@ -718,6 +717,12 @@ std::string transcribe_fun_asr_nano(
     context_params.n_ctx = static_cast<uint32_t>(std::max(512, options.context_size));
     context_params.n_batch = std::min<uint32_t>(context_params.n_ctx, 2048);
     context_params.n_ubatch = context_params.n_batch;
+#if TARGET_OS_WATCH
+    // 音频嵌入需要完整的逻辑批次，仅缩小解码器内部的物理微批次。
+    context_params.n_ubatch = std::min<uint32_t>(context_params.n_batch, 64);
+    context_params.n_threads = options.threads;
+    context_params.n_threads_batch = options.threads;
+#endif
     etos_local_llm_bridge::llama_context_handle context(
         llama_init_from_model(decoder.get(), context_params)
     );
@@ -834,8 +839,9 @@ std::string transcribe_fun_asr_nano(
     return result;
 }
 
-void clear_fun_asr_nano_cache() {
+void clear_fun_asr_nano_cache(const char * keep_path) {
     std::lock_guard<std::mutex> lock(cache_mutex);
+    if (keep_path && cached_path == keep_path) { return; }
     cached_model.reset();
     cached_path.clear();
 }

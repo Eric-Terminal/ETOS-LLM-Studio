@@ -9,7 +9,6 @@
 import Foundation
 import AVFoundation
 import Darwin
-import Dispatch
 
 public enum LocalGGUFMetadata {
     public static func architecture(at modelURL: URL) -> String? {
@@ -179,13 +178,12 @@ public enum LocalSpeechEngine {
             throw LocalSpeechEngineError.vadModelFileMissing(vadModelURL.lastPathComponent)
         }
 
-        let cancellationState = LocalSpeechCancellationState()
-        let task = Task.detached(priority: .userInitiated) {
+        return try await LocalLLMExecutor.auxiliary.run { cancellationState in
             let samples = try convertToPCM(
                 audioData: audioData,
                 fileExtension: fileExtension
             )
-            try Task.checkCancellation()
+            try cancellationState.checkCancellation()
             return try transcribePCM(
                 samples,
                 modelPath: modelURL.path,
@@ -194,12 +192,6 @@ public enum LocalSpeechEngine {
                 options: options,
                 cancellationState: cancellationState
             )
-        }
-        return try await withTaskCancellationHandler {
-            try await task.value
-        } onCancel: {
-            cancellationState.cancel()
-            task.cancel()
         }
     }
 
@@ -298,7 +290,7 @@ public enum LocalSpeechEngine {
         decoderModelPath: String,
         vadModelPath: String,
         options: LocalSpeechTranscriptionOptions,
-        cancellationState: LocalSpeechCancellationState
+        cancellationState: LocalLLMCancellationState
     ) throws -> String {
         var outputPointer: UnsafeMutablePointer<CChar>?
         var errorPointer: UnsafeMutablePointer<CChar>?
@@ -361,26 +353,9 @@ private struct ETOSLocalSpeechConfig {
     var useModelCache: Int32
 }
 
-private final class LocalSpeechCancellationState: @unchecked Sendable {
-    private let lock = NSLock()
-    private var isCancellationRequested = false
-
-    func cancel() {
-        lock.lock()
-        isCancellationRequested = true
-        lock.unlock()
-    }
-
-    func isCancelled() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return isCancellationRequested
-    }
-}
-
 private let localSpeechShouldCancel: @convention(c) (UnsafeMutableRawPointer?) -> Int32 = {
     guard let userData = $0 else { return 0 }
-    let state = Unmanaged<LocalSpeechCancellationState>
+    let state = Unmanaged<LocalLLMCancellationState>
         .fromOpaque(userData)
         .takeUnretainedValue()
     return state.isCancelled() ? 1 : 0

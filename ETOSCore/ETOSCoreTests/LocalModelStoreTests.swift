@@ -347,7 +347,7 @@ struct LocalModelStoreTests {
             fileName: "tiny.gguf",
             relativePath: "tiny.gguf",
             fileSize: 8,
-            contextSize: LocalModelRecord.defaultContextSize,
+            contextSize: 2048,
             maxOutputTokens: LocalModelRecord.defaultMaxOutputTokens,
             gpuLayers: LocalModelRecord.defaultGPULayers,
             seed: LocalModelRecord.defaultSeed,

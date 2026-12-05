@@ -74,7 +74,11 @@ public enum LocalLLMFlashAttentionMode: Int32, Codable, CaseIterable, Identifiab
 }
 
 public struct LocalModelRecord: Codable, Identifiable, Hashable, Sendable {
+    #if os(watchOS)
+    public static let defaultContextSize = 1024
+    #else
     public static let defaultContextSize = 2048
+    #endif
     public static let defaultMaxOutputTokens = 512
     public static let defaultGPULayers = -1
     public static let defaultBatchSize = 0
@@ -484,7 +488,8 @@ public struct LocalModelRecord: Codable, Identifiable, Hashable, Sendable {
 
     func removingLegacyForcedDefaultOverrides() -> LocalModelRecord {
         var record = self
-        if record.contextSize == Self.defaultContextSize { record.contextSize = nil }
+        // 第一版快照在所有平台写入的固定默认值都是 2048。
+        if record.contextSize == 2048 { record.contextSize = nil }
         if record.maxOutputTokens == Self.defaultMaxOutputTokens { record.maxOutputTokens = nil }
         if record.gpuLayers == Self.defaultGPULayers { record.gpuLayers = nil }
         if record.batchSize == Self.defaultBatchSize { record.batchSize = nil }

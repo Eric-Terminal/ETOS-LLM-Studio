@@ -412,9 +412,18 @@ int32_t etos_local_speech_transcribe(
     try {
         const std::string path(model_path);
         const std::string name = etos_local_speech::architecture_name(path);
+        const auto architecture = etos_local_speech::architecture_from_name(name);
+#if TARGET_OS_WATCH
+        // 编码器先于解码器加载，必须在此处释放上一轮聊天或语音模型的引用。
+        etos_local_llm_bridge::clear_kv_cache(nullptr);
+        const bool keep_decoder = options.use_model_cache
+            && architecture == etos_local_speech::architecture::fun_asr_nano_encoder;
+        etos_local_llm_bridge::clear_model_cache(keep_decoder ? options.decoder_model_path.c_str() : nullptr);
+        etos_local_speech::clear_speech_model_cache(options.use_model_cache ? model_path : nullptr);
+#endif
         const std::vector<float> waveform(audio_samples, audio_samples + sample_count);
         std::string text;
-        switch (etos_local_speech::architecture_from_name(name)) {
+        switch (architecture) {
         case etos_local_speech::architecture::sense_voice:
             text = etos_local_speech::transcribe_sense_voice(path, waveform, options);
             break;

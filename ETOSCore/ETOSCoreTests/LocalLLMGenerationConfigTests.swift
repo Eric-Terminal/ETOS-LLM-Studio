@@ -12,6 +12,20 @@ import Foundation
 
 @Suite("本地 LLM 生成配置测试")
 struct LocalLLMGenerationConfigTests {
+    @Test("按平台选择默认上下文，保留显式设置的旧窗口大小")
+    func platformContextDefaultPreservesExplicitValue() {
+        var record = LocalModelRecord(
+            displayName: "Qwen3", fileName: "qwen3.gguf", relativePath: "qwen3.gguf", fileSize: 8
+        )
+        #if os(watchOS)
+        #expect(record.effectiveContextSize == 1024)
+        #else
+        #expect(record.effectiveContextSize == 2048)
+        #endif
+        record.contextSize = 2048
+        #expect(record.effectiveContextSize == 2048)
+    }
+
     @Test("默认生成配置使用轻量聊天采样")
     func defaultOptionsUseLightweightChatSampling() throws {
         let options = LocalLLMGenerationOptions(
