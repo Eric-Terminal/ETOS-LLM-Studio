@@ -260,6 +260,32 @@ extension Persistence {
         }
     }
 
+    static func exportEncryptedPoolToPlainDatabase(sourcePool: DatabasePool, destinationURL: URL) throws {
+        // DatabasePool.read 使用 SQLITE_OPEN_READONLY 读连接，ATTACH 不存在的新文件会继承只读标志并触发 SQLite 14 (CANTOPEN)。
+        // 必须在可写连接且非事务上下文执行 ATTACH / DETACH，再于一致性事务内导出数据与数据库头版本标记。
+        try sourcePool.writeWithoutTransaction { sourceDB in
+            try sourceDB.execute(
+                sql: "ATTACH DATABASE ? AS plaintext KEY ''",
+                arguments: [destinationURL.path]
+            )
+            defer { try? sourceDB.execute(sql: "DETACH DATABASE plaintext") }
+            try sourceDB.inTransaction(.deferred) {
+                let userVersion = try Int.fetchOne(sourceDB, sql: "PRAGMA main.user_version") ?? 0
+                let applicationID = try Int.fetchOne(sourceDB, sql: "PRAGMA main.application_id") ?? 0
+                try sourceDB.execute(sql: "SELECT sqlcipher_export('plaintext')")
+                try sourceDB.execute(sql: "PRAGMA plaintext.user_version=\(userVersion)")
+                try sourceDB.execute(sql: "PRAGMA plaintext.application_id=\(applicationID)")
+                return .commit
+            }
+        }
+
+        let destinationQueue = try DatabaseQueue(path: destinationURL.path, configuration: makePlainDatabaseConfiguration())
+        defer { try? destinationQueue.close() }
+        try destinationQueue.writeWithoutTransaction { db in
+            try db.execute(sql: "PRAGMA journal_mode=DELETE")
+        }
+    }
+
     static func withRawDatabase<T>(
         at databaseURL: URL,
         readOnly: Bool,
@@ -832,24 +858,5 @@ private extension Persistence {
     static func prepareSQLCipher(_ db: Database, passphrase: Data) throws {
         try db.usePassphrase(passphrase)
         try db.execute(sql: "PRAGMA kdf_iter=\(sqlCipherKDFIterations)")
-    }
-
-    static func exportEncryptedPoolToPlainDatabase(sourcePool: DatabasePool, destinationURL: URL) throws {
-        try sourcePool.read { sourceDB in
-            try sourceDB.execute(
-                sql: """
-                ATTACH DATABASE ? AS plaintext KEY '';
-                SELECT sqlcipher_export('plaintext');
-                DETACH DATABASE plaintext;
-                """,
-                arguments: [destinationURL.path]
-            )
-        }
-
-        let destinationQueue = try DatabaseQueue(path: destinationURL.path, configuration: makePlainDatabaseConfiguration())
-        defer { try? destinationQueue.close() }
-        try destinationQueue.writeWithoutTransaction { db in
-            try db.execute(sql: "PRAGMA journal_mode=DELETE")
-        }
     }
 }

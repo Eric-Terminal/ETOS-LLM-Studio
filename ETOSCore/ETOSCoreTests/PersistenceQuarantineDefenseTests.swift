@@ -832,4 +832,36 @@ extension PersistenceTests {
             #expect(Persistence.isDatabaseHealthy(at: encryptedURL, encrypted: true, passphrase: passphrase))
         }
     }
+
+    @Test("从加密 DatabasePool 导出明文快照新文件不会因只读 ATTACH 报 SQLite 14")
+    func exportEncryptedPoolToPlainDatabaseCreatesNewPlainSnapshot() throws {
+        try Persistence.withQuarantineWorkingDirectory { directory in
+            let encryptedURL = directory.appendingPathComponent("encrypted-source.sqlite")
+            let exportedURL = directory.appendingPathComponent("Payload").appendingPathComponent("chat-store.sqlite")
+            try FileManager.default.createDirectory(
+                at: exportedURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            let passphrase = Data(UUID().uuidString.utf8)
+            let config = Persistence.makeEncryptedDatabaseConfiguration(passphrase: passphrase)
+            let pool = try DatabasePool(path: encryptedURL.path, configuration: config)
+            defer { try? pool.close() }
+            try pool.write { db in
+                try db.execute(sql: "CREATE TABLE marker(value TEXT); INSERT INTO marker VALUES ('快照导出'); PRAGMA user_version=7")
+            }
+
+            try Persistence.exportEncryptedPoolToPlainDatabase(sourcePool: pool, destinationURL: exportedURL)
+            #expect(Persistence.isDatabaseHealthy(at: exportedURL, encrypted: false))
+            let exported: (String?, Int?) = try Persistence.withReadOnlyInspectionQueue(at: exportedURL, encrypted: false) { queue in
+                try queue.read { db in
+                    (
+                        try String.fetchOne(db, sql: "SELECT value FROM marker"),
+                        try Int.fetchOne(db, sql: "PRAGMA user_version")
+                    )
+                }
+            }
+            #expect(exported.0 == "快照导出")
+            #expect(exported.1 == 7)
+        }
+    }
 }
