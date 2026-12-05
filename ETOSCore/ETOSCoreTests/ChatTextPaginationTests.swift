@@ -7,7 +7,7 @@ import Testing
 struct ChatTextPaginationTests {
     @Test("空文本、短文本和恰好到字符边界的内容不产生空白尾页")
     func keepsShortContentIntact() throws {
-        for text in ["", "短文本\n下一行", String(repeating: "字", count: 3_000)] {
+        for text in ["", "短文本\n下一行", String(repeating: "字", count: ChatTextPagination.maximumCharactersPerPage)] {
             let pagination = try ChatTextPagination(text: text)
             #expect(pagination.pages.map(\.text) == [text])
         }
@@ -32,12 +32,12 @@ struct ChatTextPaginationTests {
     @Test("分页不拆开组合字符、emoji、CRLF 和 Unicode 换行")
     func preservesUnicodeBoundaries() throws {
         for character in ["👨‍👩‍👧‍👦", "e\u{301}", "🇨🇳"] {
-            let prefix = String(repeating: character, count: 3_000)
+            let prefix = String(repeating: character, count: ChatTextPagination.maximumCharactersPerPage)
             let pagination = try ChatTextPagination(text: prefix + "尾部")
             #expect(pagination.pages.map(\.text) == [prefix, "尾部"])
         }
         for separator in ["\n", "\r\n", "\r", "\u{2028}", "\u{2029}"] {
-            let prefix = String(repeating: "行" + separator, count: 80)
+            let prefix = String(repeating: "行" + separator, count: ChatTextPagination.maximumLineBreaksPerPage)
             #expect(try ChatTextPagination(text: prefix).pages.map(\.text) == [prefix])
             #expect(try ChatTextPagination(text: prefix + "尾部").pages.map(\.text) == [prefix, "尾部"])
         }
@@ -47,7 +47,7 @@ struct ChatTextPaginationTests {
     @Test("追加内容保留阅读页，替换为短文本后重置页码，越界操作不影响状态")
     func updatesSelectionForStreamingAndReplacement() async {
         let model = ChatTextPaginationModel()
-        let source = String(repeating: "x", count: 6_100)
+        let source = String(repeating: "x", count: 2 * ChatTextPagination.maximumCharactersPerPage + 100)
         await model.prepare(text: source)
         model.selectPage(2)
         #expect(model.currentPage?.text == String(repeating: "x", count: 100))
@@ -113,12 +113,46 @@ struct ChatTextPaginationTests {
         #expect(model.pageCount == 1)
     }
 
+    @Test("中英字体逐字符交替时每页属性段有界且可无损拼回")
+    func boundsAlternatingRuns() throws {
+        var source = AttributedString()
+        for _ in 0..<1_500 {
+            var chinese = AttributedString("字")
+            chinese.foregroundColor = .blue
+            source += chinese
+            source += AttributedString("A")
+        }
+        let pages = try ChatTextPagination(attributedText: source).pages
+        #expect(pages.count > 1)
+        #expect(pages.allSatisfy { $0.attributedText.runs.count <= ChatTextPagination.maximumRunsPerPage })
+        #expect(pages.reduce(AttributedString()) { $0 + $1.attributedText } == source)
+    }
+
+    @Test("大量短段落进入全文分页，避免列表测量时一次布局所有块")
+    func manyShortBlocksUseOnePager() throws {
+        let source = String(repeating: "段落\n\n", count: ChatTextPagination.maximumLineBreaksPerPage + 1)
+        let blocks = try #require(ChatMarkdownLayoutBlock<String>.prepare(source) { $0 })
+        #expect(blocks.count == 1)
+        #expect(blocks.first?.source == source)
+        #expect(blocks.first?.markdown == nil)
+    }
+
+    @Test("短 Markdown 块保留格式，单个超大段落切换到全文分页")
+    func oversizedMarkdownParagraph() throws {
+        let paragraph = String(repeating: "正", count: ChatTextPagination.maximumCharactersPerPage + 1)
+        let source = "# 标题\n\n" + paragraph + "\n\n```swift\nlet x = 1\n```"
+        let blocks = try #require(ChatMarkdownLayoutBlock<String>.prepare(source) { $0 })
+        #expect(blocks.contains { $0.markdown?.contains("标题") == true })
+        #expect(blocks.contains { $0.markdown == nil && $0.source.contains(paragraph) })
+        #expect(blocks.contains { $0.markdown?.contains("let x") == true })
+    }
+
     @Test("富文本分页保留跨页的字体与颜色属性，重新拼接没有内容损失")
     func preservesAttributedText() throws {
-        let source = String(repeating: "字", count: 3_001) + "👨‍👩‍👧‍👦尾部"
+        let source = String(repeating: "字", count: ChatTextPagination.maximumCharactersPerPage + 1) + "👨‍👩‍👧‍👦尾部"
         var attributed = AttributedString(source)
         attributed.foregroundColor = .blue
-        let start = attributed.characters.index(attributed.startIndex, offsetBy: 2_999)
+        let start = attributed.characters.index(attributed.startIndex, offsetBy: ChatTextPagination.maximumCharactersPerPage - 1)
         attributed[start..<attributed.endIndex].foregroundColor = .red
         attributed[start..<attributed.endIndex].font = .body.bold()
 
@@ -134,7 +168,7 @@ struct ChatTextPaginationTests {
     @Test("正文相同但样式更新时刷新当前页并保留阅读位置")
     func refreshesAttributesWithoutResettingSelection() async {
         let model = ChatTextPaginationModel()
-        var text = AttributedString(String(repeating: "字", count: 3_100))
+        var text = AttributedString(String(repeating: "字", count: ChatTextPagination.maximumCharactersPerPage + 100))
         text.foregroundColor = .red
         await model.prepare(attributedText: text)
         model.selectPage(1)
@@ -146,19 +180,21 @@ struct ChatTextPaginationTests {
     }
 
     @MainActor
-    @Test("离屏导出不依赖分页任务，完整原文仍传给原有文本视图")
-    func exportKeepsCompleteTextWithoutWaitingForTask() {
-        let source = String(repeating: "完整内容", count: 1_000)
-        var exportedText: String?
-        let view = ETPagedTextContent(text: source) { text in
-            exportedText = text
-            return Text(text).lineLimit(1)
+    @Test("离屏导出等待后台分页，所有页面都受布局预算限制")
+    func exportKeepsCompletePagedText() async throws {
+        let source = String(repeating: "x", count: ChatTextPagination.maximumCharactersPerPage) + "最后一页"
+        let preparation = ETFontExportPreparation()
+        var rendered = Set<String>()
+        let renderer = ImageRenderer(content: ETPagedTextContent(text: source) { text in
+            _ = rendered.insert(text)
+            return Text(verbatim: text).lineLimit(1)
         }
-        .environment(\.etFontExportPreparation, ETFontExportPreparation())
-        .frame(width: 200, height: 40)
-
-        #expect(ImageRenderer(content: view).cgImage != nil)
-        #expect(exportedText == source)
+        .environment(\.etFontExportPreparation, preparation)
+        .frame(width: 200))
+        renderer.render { _, _ in }
+        #expect(try await preparation.preparePendingFonts())
+        renderer.render { _, _ in }
+        #expect(rendered == [String(repeating: "x", count: ChatTextPagination.maximumCharactersPerPage), "最后一页"])
     }
 
     @MainActor
