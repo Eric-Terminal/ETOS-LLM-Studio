@@ -20,12 +20,18 @@ struct DatabaseStartupOverlayView: View {
     let onRetry: () -> Void
     let onResolved: (String) -> Void
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isWorking = false
     @State private var errorMessage: String?
     @State private var showRebuildConfirmation = false
 
     private var isBusy: Bool {
         isWorking || isCheckingPersistence
+    }
+
+    // iOS 端全局 AccentColor 为纯黑白单色（深色模式下为纯白），主按钮前景需显式反色防止白底白字不可见。
+    private var prominentButtonForeground: Color {
+        isBusy ? .secondary : (colorScheme == .dark ? .black : .white)
     }
 
     var body: some View {
@@ -108,6 +114,7 @@ struct DatabaseStartupOverlayView: View {
             onRetry()
         } label: {
             Label(NSLocalizedString("重试打开", comment: ""), systemImage: "arrow.clockwise")
+                .foregroundStyle(prominentButtonForeground)
                 .frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
@@ -153,6 +160,7 @@ struct DatabaseStartupOverlayView: View {
                     performBackupRestore()
                 } label: {
                     Label(NSLocalizedString("从启动备份恢复", comment: ""), systemImage: "clock.arrow.circlepath")
+                        .foregroundStyle(prominentButtonForeground)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
@@ -163,6 +171,7 @@ struct DatabaseStartupOverlayView: View {
                     onRetry()
                 } label: {
                     Label(NSLocalizedString("重试打开", comment: ""), systemImage: "arrow.clockwise")
+                        .foregroundStyle(prominentButtonForeground)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)

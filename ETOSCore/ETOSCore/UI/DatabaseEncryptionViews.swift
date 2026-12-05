@@ -9,6 +9,9 @@
 import SwiftUI
 
 public struct DatabaseUnlockOverlayView: View {
+    #if os(iOS)
+    @Environment(\.colorScheme) private var colorScheme
+    #endif
     @State private var passphrase = ""
     @State private var errorMessage: String?
     @State private var isUnlocking = false
@@ -69,8 +72,14 @@ public struct DatabaseUnlockOverlayView: View {
             Button {
                 unlock()
             } label: {
+                #if os(iOS)
+                Label(NSLocalizedString("解锁数据库", comment: ""), systemImage: "lock.open")
+                    .foregroundStyle((passphrase.isEmpty || isUnlocking) ? Color.secondary : (colorScheme == .dark ? Color.black : Color.white))
+                    .frame(maxWidth: .infinity)
+                #else
                 Label(NSLocalizedString("解锁数据库", comment: ""), systemImage: "lock.open")
                     .frame(maxWidth: .infinity)
+                #endif
             }
             .buttonStyle(.borderedProminent)
             .disabled(passphrase.isEmpty || isUnlocking)
