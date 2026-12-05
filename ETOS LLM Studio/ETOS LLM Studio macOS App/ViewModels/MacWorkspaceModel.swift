@@ -117,13 +117,13 @@ final class MacWorkspaceModel: ObservableObject {
     }
 
     var canSend: Bool {
-        phase == .ready && !isRestoringData && !isMutatingHistory && !roleplayRuntime.isBusy && !sessionLibrary.isWorking && currentSession != nil && effectiveModel != nil && !isGenerating && !isPreparingSend
+        phase == .ready && !isRestoringData && !CloudSyncManager.shared.isReplacingWithCloudData && !isMutatingHistory && !roleplayRuntime.isBusy && !sessionLibrary.isWorking && currentSession != nil && effectiveModel != nil && !isGenerating && !isPreparingSend
             && !requestControls.isWorking && !requestControls.isSuspended
             && !isImportingAttachments && !speechInput.isActive && (!draft.isEmpty || !attachments.isEmpty || audioAttachment != nil)
     }
 
     var canEditRequestControls: Bool {
-        phase == .ready && !isRestoringData && !isExportingSnapshot && !isClosingRoleplay && !isPreparingSend
+        phase == .ready && !isRestoringData && !CloudSyncManager.shared.isReplacingWithCloudData && !isExportingSnapshot && !isClosingRoleplay && !isPreparingSend
             && !requestControls.isSuspended && AppLockManager.shared.state != .locked
     }
 
@@ -140,7 +140,7 @@ final class MacWorkspaceModel: ObservableObject {
     var isImportingAttachments: Bool { incomingDocuments.isWorking }
 
     var canModifyCurrentHistory: Bool {
-        !isRestoringData && !isMutatingHistory && !roleplayRuntime.isBusy && !sessionLibrary.isWorking && !isGenerating && !isPreparingSend
+        !isRestoringData && !CloudSyncManager.shared.isReplacingWithCloudData && !isMutatingHistory && !roleplayRuntime.isBusy && !sessionLibrary.isWorking && !isGenerating && !isPreparingSend
             && currentSession != nil && AppLockManager.shared.state != .locked
     }
 
@@ -187,6 +187,8 @@ final class MacWorkspaceModel: ObservableObject {
         speechInput.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &subscriptions)
         tts.$isExportPanelOpen.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         fonts.$isImportPanelOpen.dropFirst().sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
+        CloudSyncManager.shared.$isReplacingWithCloudData.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)
         backgrounds.$isImportPanelOpen.combineLatest(backgrounds.$isPhotoPickerOpen, backgrounds.$cropDraft.map { $0 != nil })
             .map { $0.0 || $0.1 || $0.2 }.removeDuplicates().dropFirst()
             .sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &subscriptions)

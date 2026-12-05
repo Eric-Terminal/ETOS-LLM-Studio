@@ -72,6 +72,7 @@ struct ETIOSStreamingMarkdownLiveView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var preparedBlocks: [ETStreamingMarkdownBlockID: ETIOSPreparedStreamingMarkdownBlock] = [:]
+    @State private var archivedPrefixText: String?
     @State private var displayedSnapshot: ETStreamingMarkdownSnapshot?
 
     private var snapshot: ETStreamingMarkdownSnapshot? {
@@ -126,8 +127,17 @@ struct ETIOSStreamingMarkdownLiveView: View {
     var body: some View {
         Group {
             if let snapshot = renderSnapshot {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(snapshot.committedBlocks) { block in
+                let visibleCommittedBlocks = Array(snapshot.committedBlocks.suffix(ChatTextPagination.maximumLineBreaksPerPage))
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if let archivedPrefixText, !archivedPrefixText.isEmpty {
+                        ETPagedTextContent(text: archivedPrefixText, presentation: .continuous) { page in
+                            Text(page)
+                                .etFont(.body, sampleText: page)
+                                .lineSpacing(lineSpacing)
+                                .foregroundStyle(textColor)
+                        }
+                    }
+                    ForEach(visibleCommittedBlocks) { block in
                         committedBlockView(block)
                             .padding(.top, interBlockSpacing(block.leadingSpacingEm))
                     }
@@ -138,8 +148,9 @@ struct ETIOSStreamingMarkdownLiveView: View {
             } else if let activeBlock = snapshot?.activeBlock {
                 activeBlockView(activeBlock)
             } else {
-                Text(fallbackText)
-                    .etFont(.body, sampleText: fallbackText)
+                ETPagedTextContent(text: fallbackText, presentation: .continuous) { page in
+                    Text(page).etFont(.body, sampleText: page)
+                }
                     .lineSpacing(lineSpacing)
                     .foregroundStyle(textColor)
             }
@@ -172,18 +183,28 @@ struct ETIOSStreamingMarkdownLiveView: View {
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
                     preparedBlocks = [:]
+                    archivedPrefixText = nil
                     displayedSnapshot = snapshot
                 }
                 return
             }
-            let blocks = targetSnapshot.committedBlocks
+            let maxVisible = ChatTextPagination.maximumLineBreaksPerPage
+            let allBlocks = targetSnapshot.committedBlocks
+            let visibleBlocks = Array(allBlocks.suffix(maxVisible))
+            let archivedBlocks = allBlocks.count > maxVisible ? Array(allBlocks.dropLast(maxVisible)) : []
             #if DEBUG
             print(
                 "[StreamMarkdownHandoff] prepare channel=\(channel.rawValue) "
-                    + "revision=\(targetSnapshot.revision) blocks=\(blocks.count)"
+                    + "revision=\(targetSnapshot.revision) blocks=\(visibleBlocks.count)"
             )
             #endif
-            let prepared = await ETIOSStreamingMarkdownBlockWorker.shared.prepare(blocks)
+            async let preparedTask = ETIOSStreamingMarkdownBlockWorker.shared.prepare(visibleBlocks)
+            async let archivedTask = Task.detached(priority: .userInitiated) { () -> String? in
+                guard !archivedBlocks.isEmpty else { return nil }
+                return archivedBlocks.map(\.source).joined(separator: "\n\n")
+            }.value
+            let prepared = await preparedTask
+            let archived = await archivedTask
             guard !Task.isCancelled,
                   let latestSnapshot = state.snapshot(for: channel),
                   Self.hasSameCommittedStructure(targetSnapshot, latestSnapshot) else {
@@ -195,6 +216,7 @@ struct ETIOSStreamingMarkdownLiveView: View {
             transaction.disablesAnimations = true
             withTransaction(transaction) {
                 preparedBlocks = prepared
+                archivedPrefixText = archived
                 displayedSnapshot = latestSnapshot
             }
             #if DEBUG
@@ -210,7 +232,22 @@ struct ETIOSStreamingMarkdownLiveView: View {
         }
     }
 
-    private func activeBlockView(_ activeBlock: ETStreamingMarkdownActiveBlock) -> some View {
+    @ViewBuilder private func activeBlockView(_ activeBlock: ETStreamingMarkdownActiveBlock) -> some View {
+        if ChatTextPagination.requiresPaging(activeBlock.displayText) {
+            ETPagedTextContent(text: activeBlock.displayText, presentation: .continuous) { page in
+                Group {
+                    switch activeBlock.presentation {
+                    case .markdownSource:
+                        Text(page).etFont(.body, sampleText: page)
+                    case .code, .mermaidSource:
+                        Text(page).etFont(.body.monospaced(), sampleText: page)
+                    }
+                }
+                .foregroundStyle(textColor)
+                .lineSpacing(lineSpacing)
+            }
+            .padding(.top, interBlockSpacing(activeBlock.leadingSpacingEm))
+        } else {
         ETStreamingMarkdownTextView(
             activeBlock: activeBlock,
             textColor: textColor,
@@ -219,11 +256,16 @@ struct ETIOSStreamingMarkdownLiveView: View {
             streamingDisplayMode: streamingDisplayMode
         )
         .padding(.top, interBlockSpacing(activeBlock.leadingSpacingEm))
+        }
     }
 
     @ViewBuilder
     private func committedBlockView(_ block: ETStreamingMarkdownBlock) -> some View {
-        if enableMarkdown, let prepared = preparedBlocks[block.id] {
+        if ChatTextPagination.requiresPaging(block.source) {
+            ETPagedTextContent(text: block.source, presentation: .continuous) { page in
+                Text(page).etFont(.body, sampleText: page).foregroundStyle(textColor).lineSpacing(lineSpacing)
+            }
+        } else if enableMarkdown, let prepared = preparedBlocks[block.id] {
             if enableAdvancedRenderer, prepared.payload.containsMermaidContent {
                 ETMathWebMarkdownView(
                     content: prepared.payload.mathRenderText,

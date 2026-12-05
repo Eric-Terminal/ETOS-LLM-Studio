@@ -12,6 +12,7 @@ import SwiftUI
 struct ETOSMacApp: App {
     @NSApplicationDelegateAdaptor(MacApplicationDelegate.self) private var applicationDelegate
     @StateObject private var workspace = MacWorkspaceModel()
+    @ObservedObject private var cloud = CloudSyncManager.shared
 
     var body: some Scene {
         Window(NSLocalizedString("ETOS LLM Studio", comment: ""), id: "workspace") {
@@ -25,7 +26,7 @@ struct ETOSMacApp: App {
             CommandGroup(replacing: .newItem) {
                 Button(NSLocalizedString("新建对话", comment: "")) { workspace.newSession() }
                     .keyboardShortcut("n", modifiers: .command)
-                    .disabled(applicationDelegate.isTerminating || workspace.phase != .ready || workspace.isRestoringData)
+                    .disabled(applicationDelegate.isTerminating || workspace.phase != .ready || workspace.isRestoringData || cloud.isReplacingWithCloudData)
             }
             CommandGroup(after: .pasteboard) {
                 Button(NSLocalizedString("停止生成", comment: "")) { workspace.stop() }

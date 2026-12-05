@@ -89,6 +89,7 @@ struct DeviceSyncSettingsView: View {
 
             Section {
                 Toggle(NSLocalizedString("启用 iCloud 漫游同步", comment: ""), isOn: $appConfig.cloudSyncEnabled)
+                    .disabled(isCloudSyncing)
 
                 Button {
                     Task {
@@ -159,7 +160,7 @@ struct DeviceSyncSettingsView: View {
             Button(NSLocalizedString("执行覆盖", comment: ""), role: .destructive) {
                 executeCloudOverwrite()
             }
-            .disabled(!isCloudOverwriteConfirmationValid)
+            .disabled(isCloudSyncing || !isCloudOverwriteConfirmationValid)
         } message: {
             Text(cloudOverwriteConfirmationMessage)
         }
@@ -286,7 +287,7 @@ struct DeviceSyncSettingsView: View {
     }
 
     private func executeCloudOverwrite() {
-        guard isCloudOverwriteConfirmationValid,
+        guard !isCloudSyncing, isCloudOverwriteConfirmationValid,
               let conflictID = pendingCloudConflictID,
               let resolution = pendingCloudOverwriteResolution else { return }
         pendingCloudOverwriteResolution = nil
@@ -343,10 +344,7 @@ struct DeviceSyncSettingsView: View {
     }
 
     private var isCloudSyncing: Bool {
-        if case .syncing = cloudSyncManager.state {
-            return true
-        }
-        return false
+        cloudSyncManager.isPerformingSync || cloudSyncManager.isRestoringLocalData
     }
 
     private func prepareWatchDatabasePlan() {

@@ -938,7 +938,7 @@ private struct WatchVideoAnalysisDetailView: View {
             }
 
             Section(NSLocalizedString("解析文字", comment: "Video analysis text section")) {
-                Text(result.content)
+                ETPagedTextContent(text: result.content, presentation: .paged) { Text(verbatim: $0) }
             }
         }
         .navigationTitle(NSLocalizedString("视频解析", comment: "Video analysis detail title"))

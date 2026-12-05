@@ -120,6 +120,7 @@ struct ContentView: View {
                 legacyChatRootView
             }
             .disabled(isRestoringQuarantineSuggestion)
+            .cloudOverwriteBrowser()
             .environmentObject(guideController)
             .onReceive(GuideNavigationCoordinator.shared.navigationRequests) { target in
                 guideController.discardPendingProposalForNavigation()

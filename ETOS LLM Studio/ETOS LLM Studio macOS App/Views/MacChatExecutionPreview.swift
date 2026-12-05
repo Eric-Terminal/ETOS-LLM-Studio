@@ -99,7 +99,7 @@ struct MacChatExecutionPreview: View {
                             LabeledContent(NSLocalizedString("工具", comment: ""), value: tool.displayTitle ?? tool.toolName)
                             Section(NSLocalizedString("参数", comment: "")) { Text(tool.arguments).font(.body.monospaced()).textSelection(.enabled) }
                             if let result = tool.result {
-                                Section(NSLocalizedString("结果", comment: "")) { Text(result).font(.body.monospaced()).textSelection(.enabled) }
+                                Section(NSLocalizedString("结果", comment: "")) { ETPagedTextContent(text: result) { Text(verbatim: $0) }.font(.body.monospaced()).textSelection(.enabled) }
                             }
                         }.formStyle(.grouped)
                             .guideSettingsPageContext(id: "mac-tool-execution-preview", title: mode.displayName,

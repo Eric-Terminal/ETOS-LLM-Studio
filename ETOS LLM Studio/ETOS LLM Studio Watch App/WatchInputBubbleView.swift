@@ -17,6 +17,7 @@ struct WatchInputBubbleView: View {
     @ObservedObject private var composerDraftState = AppConfigStore.shared.composerDraftState
     @ObservedObject private var resourceUsageMonitor = LocalResourceUsageMonitor.shared
     @ObservedObject private var toolPermissionCenter = ToolPermissionCenter.shared
+    @ObservedObject private var cloudSyncManager = CloudSyncManager.shared
 
     let isLiquidGlassEnabled: Bool
     let inputControlHeight: CGFloat
@@ -193,6 +194,7 @@ struct WatchInputBubbleView: View {
                                 inputActionState.isDisabled
                                     || viewModel.attachmentImportInProgress
                                     || submissionState.isPending(for: viewModel.currentSession?.id)
+                                    || cloudSyncManager.isReplacingWithCloudData
                             )
                         } else {
                             ZStack {
@@ -221,6 +223,7 @@ struct WatchInputBubbleView: View {
                                 inputActionState.isDisabled
                                     || viewModel.attachmentImportInProgress
                                     || submissionState.isPending(for: viewModel.currentSession?.id)
+                                    || cloudSyncManager.isReplacingWithCloudData
                             )
                         }
                     }
@@ -256,6 +259,7 @@ struct WatchInputBubbleView: View {
                             inputActionState.isDisabled
                                 || viewModel.attachmentImportInProgress
                                 || submissionState.isPending(for: viewModel.currentSession?.id)
+                                || cloudSyncManager.isReplacingWithCloudData
                         )
                     }
                     .frame(height: inputControlHeight)

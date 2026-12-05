@@ -3,8 +3,31 @@ import Foundation
 
 /// 限制一次原生文本布局的输入量；只切分显示内容，不改写消息或工具结果。
 public struct ChatTextPagination: Sendable {
+    #if os(watchOS)
+    public static let maximumCharactersPerPage = 480
+    public static let maximumLineBreaksPerPage = 18
+    public static let maximumRunsPerPage = 48
+    #else
     public static let maximumCharactersPerPage = 3_000
     public static let maximumLineBreaksPerPage = 80
+    public static let maximumRunsPerPage = 192
+    #endif
+
+    /// 首帧只检查有界前缀。为汉字和 emoji 留出 UTF-8 空间，同时限制组合字符的扫描量。
+    public static func requiresPaging(_ text: String) -> Bool {
+        let bytes = text.utf8
+        if bytes.index(bytes.startIndex, offsetBy: maximumCharactersPerPage * 4 + 1, limitedBy: bytes.endIndex) != nil { return true }
+        if text.index(text.startIndex, offsetBy: maximumCharactersPerPage + 1, limitedBy: text.endIndex) != nil { return true }
+        var lineBreaks = 0
+        var markers = 0
+        for byte in bytes {
+            if byte == 10 || byte == 13 { lineBreaks += 1 }
+            // 强调、链接、行内代码与 HTML 均可能引入额外属性段。
+            if [42, 95, 91, 96, 60, 126].contains(byte) { markers += 1 }
+            if lineBreaks > maximumLineBreaksPerPage || markers >= maximumRunsPerPage { return true }
+        }
+        return false
+    }
 
     public struct Page: Sendable {
         public let text: String
@@ -56,7 +79,20 @@ public struct ChatTextPagination: Sendable {
         for page in plain.pages {
             try Task.checkCancellation()
             let end = attributedText.characters.index(cursor, offsetBy: page.text.count)
-            pages.append(Page(text: page.text, attributedText: AttributedString(attributedText[cursor..<end])))
+            let slice = attributedText[cursor..<end]
+            var start = cursor
+            var runs = 0
+            for run in slice.runs {
+                if runs == Self.maximumRunsPerPage {
+                    let chunk = attributedText[start..<run.range.lowerBound]
+                    pages.append(Page(text: String(chunk.characters), attributedText: AttributedString(chunk)))
+                    start = run.range.lowerBound
+                    runs = 0
+                }
+                runs += 1
+            }
+            let tail = attributedText[start..<end]
+            pages.append(Page(text: String(tail.characters), attributedText: AttributedString(tail)))
             cursor = end
         }
         self.pages = pages
@@ -66,6 +102,18 @@ public struct ChatTextPagination: Sendable {
 enum ChatTextPaginationSource: Equatable, Sendable {
     case plain(String)
     case attributed(AttributedString)
+
+    /// 只探测有界前缀。短消息保持首帧可读，长消息在后台完成切分。
+    var fitsSinglePage: Bool {
+        switch self {
+        case .plain(let text):
+            return !ChatTextPagination.requiresPaging(text)
+        case .attributed(let value):
+            guard value.runs.prefix(ChatTextPagination.maximumRunsPerPage + 1).count <= ChatTextPagination.maximumRunsPerPage,
+                  value.characters.prefix(ChatTextPagination.maximumCharactersPerPage + 1).count <= ChatTextPagination.maximumCharactersPerPage else { return false }
+            return !ChatTextPagination.requiresPaging(String(value.characters))
+        }
+    }
 }
 
 @MainActor

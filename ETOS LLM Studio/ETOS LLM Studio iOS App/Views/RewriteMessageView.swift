@@ -66,7 +66,7 @@ struct RewriteMessageView: View {
             }
 
             Section {
-                Text(message.content)
+                ETPagedTextContent(text: message.content) { Text(verbatim: $0) }
                     .etFont(.body)
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)

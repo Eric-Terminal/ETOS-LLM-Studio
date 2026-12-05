@@ -9313,3 +9313,7 @@ Veuillez Générer a short, concise Titre for ce conversation based activé le u
 "widget.meta.version" = "Version";
 "widget.meta.aspect_ratio" = "Proportions";
 "widget.meta.loading" = "Chargement";
+"正在从 iCloud 恢复数据" = "Restauration des données depuis iCloud";
+"暂时仅限浏览，完成后会自动恢复编辑。" = "Lecture seule pour le moment. La modification reprendra automatiquement une fois l’opération terminée.";
+"前文已折叠以保持流畅，生成结束后可查看完整内容" = "Le texte précédent est replié pour rester fluide. Vous pourrez tout consulter une fois la génération terminée.";
+"已预览前 %d 个字符，完整内容请分页查看。" = "Aperçu des %d premiers caractères. Ouvrez la vue paginée pour lire la suite.";

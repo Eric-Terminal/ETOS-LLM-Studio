@@ -70,8 +70,9 @@ struct ETAdvancedMarkdownRenderer: View {
         Group {
             if preparedRuleRequest == ruleRenderRequest,
                let ruleAttributedText {
-                Text(ruleAttributedText)
-                    .etFont(.body, sampleText: content)
+                ETPagedTextContent(attributedText: ruleAttributedText) { page in
+                    Text(page).etFont(.body, sampleText: String(page.characters))
+                }
                     .lineSpacing(lineSpacing)
                     .foregroundStyle(textColor)
             } else if shouldUseStreamingRenderer, let streamingState {
@@ -90,6 +91,18 @@ struct ETAdvancedMarkdownRenderer: View {
                     lineSpacing: lineSpacing,
                     streamingDisplayMode: streamingDisplayMode
                 )
+            } else if enableMarkdown, let blocks = effectivePreparedContent?.layoutBlocks, effectivePreparedContent.map(shouldUseWebRenderer) != true {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(blocks.indices, id: \.self) { index in
+                        let block = blocks[index]
+                        if let markdown = block.markdown {
+                            markdownTextView(markdownContent: markdown, sampleText: String(block.source.prefix(128)),
+                                             textColor: textColor, fontScale: fontScale, lineSpacing: lineSpacing)
+                        } else {
+                            plainTextView(block.source, textColor: textColor, lineSpacing: lineSpacing)
+                        }
+                    }
+                }
             } else if enableMarkdown {
                 if let prepared = effectivePreparedContent {
                     if shouldUseWebRenderer(prepared) {
@@ -221,8 +234,9 @@ struct ETAdvancedMarkdownRenderer: View {
 
     @ViewBuilder
     private func plainTextView(_ text: String, textColor: Color, lineSpacing: CGFloat) -> some View {
-        Text(text)
-            .etFont(.body, sampleText: text)
+        ETPagedTextContent(text: text) { page in
+            Text(page).etFont(.body, sampleText: page)
+        }
             .lineSpacing(lineSpacing)
             .foregroundStyle(textColor)
     }

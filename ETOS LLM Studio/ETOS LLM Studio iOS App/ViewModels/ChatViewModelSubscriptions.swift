@@ -565,6 +565,14 @@ extension ChatViewModel {
             }
             .store(in: &cancellables)
 
+        CloudSyncManager.shared.$isReplacingWithCloudData
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+
         syncSpeechModelSelection()
         syncEmbeddingModelSelection()
         syncTitleGenerationModelSelection()

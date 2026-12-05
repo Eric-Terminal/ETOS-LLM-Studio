@@ -24,11 +24,7 @@ struct FullMessageContentView: View {
                     ProgressView()
                 }
             } else {
-                ScrollView {
-                    Text(content)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                }
+                WatchBottomBarPagedTextView(text: content)
             }
         }
         .etFont(.body)

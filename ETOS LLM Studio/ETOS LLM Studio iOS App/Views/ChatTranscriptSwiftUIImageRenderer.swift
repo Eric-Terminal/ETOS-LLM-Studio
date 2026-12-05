@@ -460,7 +460,7 @@ private struct ChatTranscriptContinuationContextCard: View {
             .font(.caption)
             .foregroundStyle(.secondary)
 
-            Text(context.summary)
+            ETPagedTextContent(text: context.summary) { Text(verbatim: $0) }
                 .font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -474,7 +474,7 @@ private struct ChatTranscriptContinuationContextCard: View {
                         Text(roleTitle(message.role))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.secondary)
-                        Text(message.content)
+                        ETPagedTextContent(text: message.content) { Text(verbatim: $0) }
                             .font(.callout)
                             .fixedSize(horizontal: false, vertical: true)
                     }

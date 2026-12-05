@@ -17,6 +17,7 @@ struct ETPreparedMarkdownRenderPayload: Equatable, @unchecked Sendable {
     let normalizedText: String
     let mathRenderText: String
     let markdownContent: MarkdownContent
+    let layoutBlocks: [ChatMarkdownLayoutBlock<MarkdownContent>]?
     let nativeMathMarkdownContent: MarkdownContent?
     let mathSegments: [ETMathContentSegment]
     let containsMathContent: Bool
@@ -35,12 +36,14 @@ struct ETPreparedMarkdownRenderPayload: Equatable, @unchecked Sendable {
             }
         }
         let containsMermaid = containsMermaidFence(in: normalizedText)
+        let layout = ChatMarkdownLayoutBlock.prepare(normalizedText) { MarkdownContent($0) }
         return ETPreparedMarkdownRenderPayload(
             sourceText: sourceText,
             sourceUTF8Length: sourceText.utf8.count,
             normalizedText: normalizedText,
             mathRenderText: ETMathContentParser.normalizedMathDelimiters(in: normalizedText),
-            markdownContent: MarkdownContent(normalizedText),
+            markdownContent: MarkdownContent(layout == nil ? normalizedText : ""),
+            layoutBlocks: layout,
             nativeMathMarkdownContent: buildNativeMathMarkdownContent(
                 mathSegments: mathSegments,
                 containsMath: containsMath,

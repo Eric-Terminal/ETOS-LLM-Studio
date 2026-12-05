@@ -712,7 +712,7 @@ private struct AgentToolExecutionPreviewDetail: View {
 
                 if let result = preview.result, !result.isEmpty {
                     Section(NSLocalizedString("工具结果", comment: "Agent tool preview result")) {
-                        Text(result)
+                        ETPagedTextContent(text: result) { Text(verbatim: $0) }
                             .font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
                         if preview.resultWasTruncated {

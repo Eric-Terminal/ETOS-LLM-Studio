@@ -107,6 +107,7 @@ struct MacWorkspaceView: View {
                 || workspace.errorMessage != nil
         ))
         .modifier(MacAppInformationHost())
+        .cloudOverwriteBrowser()
         .overlay { if appLock.state == .locked { AppLockOverlayView() } }
     }
 

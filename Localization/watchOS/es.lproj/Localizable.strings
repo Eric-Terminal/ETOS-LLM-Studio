@@ -9130,3 +9130,7 @@ Por favor Generar a short, concise Título for este conversation based encendido
 "widget.meta.version" = "Versión";
 "widget.meta.aspect_ratio" = "Relación de aspecto";
 "widget.meta.loading" = "Cargando";
+"正在从 iCloud 恢复数据" = "Restaurando datos desde iCloud";
+"暂时仅限浏览，完成后会自动恢复编辑。" = "Solo lectura por ahora. La edición se reanudará automáticamente al finalizar.";
+"前文已折叠以保持流畅，生成结束后可查看完整内容" = "El texto anterior se ha contraído para mantener la fluidez. Podrás ver el contenido completo al terminar.";
+"已预览前 %d 个字符，完整内容请分页查看。" = "Mostrando los primeros %d caracteres. Abre la vista paginada para ver todo el contenido.";

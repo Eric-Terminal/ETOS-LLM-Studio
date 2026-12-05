@@ -1,90 +1,238 @@
+import Combine
 import SwiftUI
+
+/// 长文本分页展示策略。
+public enum ETTextPaginationPresentation: Sendable, Equatable {
+    /// 在纵向惰性栈中连续展示所有安全切分块，不打断垂直阅读与流式生长。
+    case continuous
+    /// 每次只渲染一页，并在底部提供内联翻页控件。
+    case paged
+    /// 每次只渲染一页但不生成内联翻页控件，供外层原生工具栏控制页码。
+    case pagedWithoutControls
+    /// 仅渲染尾部最近指定页数的安全块，前文折叠时显示轻量提示（用于 watchOS 流式输出）。
+    case streamingTail(maxVisiblePages: Int = 2)
+
+    public static var streamingTail: Self {
+        .streamingTail()
+    }
+}
 
 /// 各平台保留自己的文本样式和滚动容器，共享后台分页与单页布局边界。
 @MainActor
 public struct ETPagedTextContent<Content: View, ExportContent: View>: View {
     private let source: ChatTextPaginationSource
+    private let presentation: ETTextPaginationPresentation
     private let content: (ChatTextPagination.Page) -> Content
     private let exportContent: () -> ExportContent
     @Environment(\.etFontExportPreparation) private var exportPreparation
     @StateObject private var model = ChatTextPaginationModel()
+    @StateObject private var exportPages = ExportPages()
 
-    public init(text: String, @ViewBuilder content: @escaping (String) -> Content,
-                @ViewBuilder exportContent: @escaping () -> ExportContent) {
+    public init(
+        text: String,
+        presentation: ETTextPaginationPresentation = .continuous,
+        @ViewBuilder content: @escaping (String) -> Content,
+        @ViewBuilder exportContent: @escaping () -> ExportContent
+    ) {
         self.source = .plain(text)
+        self.presentation = presentation
         self.content = { content($0.text) }
         self.exportContent = exportContent
     }
 
-    public init(attributedText: AttributedString, @ViewBuilder content: @escaping (AttributedString) -> Content,
-                @ViewBuilder exportContent: @escaping () -> ExportContent) {
+    public init(
+        attributedText: AttributedString,
+        presentation: ETTextPaginationPresentation = .continuous,
+        @ViewBuilder content: @escaping (AttributedString) -> Content,
+        @ViewBuilder exportContent: @escaping () -> ExportContent
+    ) {
         self.source = .attributed(attributedText)
+        self.presentation = presentation
         self.content = { content($0.attributedText) }
         self.exportContent = exportContent
     }
 
     public var body: some View {
         Group {
-            if exportPreparation != nil {
-                // 离屏导出不运行 task，也没有翻页交互，必须保留原有的完整内容。
-                exportContent()
+            if let exportPreparation {
+                if source.fitsSinglePage {
+                    exportContent()
+                } else {
+                    allExportPages(in: exportPreparation)
+                }
+            } else if source.fitsSinglePage {
+                switch source {
+                case .plain(let text):
+                    content(.init(text: text, attributedText: AttributedString(text)))
+                case .attributed(let value):
+                    content(.init(text: String(value.characters), attributedText: value))
+                }
             } else {
-                paginatedContent
+                preparedContent
             }
         }
     }
 
-    private var paginatedContent: some View {
-        VStack(alignment: .leading) {
-            if let page = model.currentPage {
-                content(page)
-                    // 翻页后重新测量当前页并回到页首，不能沿用上一页的滚动偏移。
-                    .id(model.selectedPageIndex)
-
-                if model.pageCount > 1 {
-                    HStack {
-                        Button {
-                            model.selectPage(model.selectedPageIndex - 1)
-                        } label: {
-                            Image(systemName: "chevron.left")
-                        }
-                        .disabled(model.selectedPageIndex == 0)
-                        .accessibilityLabel(NSLocalizedString("上一页", value: "Previous page", comment: ""))
-
-                        Text(String(format: NSLocalizedString("第 %d / %d 页", value: "Page %d / %d", comment: ""),
-                                    model.selectedPageIndex + 1, model.pageCount))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-
-                        Button {
-                            model.selectPage(model.selectedPageIndex + 1)
-                        } label: {
-                            Image(systemName: "chevron.right")
-                        }
-                        .disabled(model.selectedPageIndex + 1 == model.pageCount)
-                        .accessibilityLabel(NSLocalizedString("下一页", value: "Next page", comment: ""))
-                    }
-                    .buttonStyle(.borderless)
+    private func allExportPages(in preparation: ETFontExportPreparation) -> some View {
+        exportPages.source = source
+        preparation.register(exportPages)
+        return VStack(alignment: .leading, spacing: 0) {
+            if let pages = exportPages.pagination?.pages {
+                ForEach(pages.indices, id: \.self) { index in
+                    content(pages[index])
                 }
-            } else {
-                // 首帧也不能回退为全文 Text，否则系统快照仍可能触发完整排版。
-                ProgressView()
-                    .accessibilityLabel(NSLocalizedString("正在加载", value: "Loading", comment: ""))
+            }
+        }
+    }
+
+    private var preparedContent: some View {
+        Group {
+            switch presentation {
+            case .continuous:
+                continuousContent
+            case .paged:
+                paginatedContent(showsInlineControls: true)
+            case .pagedWithoutControls:
+                paginatedContent(showsInlineControls: false)
+            case .streamingTail(let maxVisiblePages):
+                streamingTailContent(maxVisiblePages: maxVisiblePages)
             }
         }
         .task(id: source) {
             await model.prepare(source: source)
         }
     }
+
+    @ViewBuilder
+    private var continuousContent: some View {
+        if let pages = model.pagination?.pages {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(pages.indices, id: \.self) { index in
+                    content(pages[index])
+                }
+            }
+        } else {
+            loadingPlaceholder
+        }
+    }
+
+    @ViewBuilder
+    private func streamingTailContent(maxVisiblePages: Int) -> some View {
+        if let pages = model.pagination?.pages {
+            let visibleCount = max(1, maxVisiblePages)
+            let startIndex = max(0, pages.count - visibleCount)
+            VStack(alignment: .leading, spacing: 0) {
+                if startIndex > 0 {
+                    Text(NSLocalizedString("前文已折叠以保持流畅，生成结束后可查看完整内容", comment: "Streaming tail truncation notice"))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.bottom, 4)
+                }
+                ForEach(startIndex..<pages.count, id: \.self) { index in
+                    content(pages[index])
+                }
+            }
+        } else {
+            loadingPlaceholder
+        }
+    }
+
+    private func paginatedContent(showsInlineControls: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let page = model.currentPage {
+                content(page)
+                    // 翻页后重新测量当前页并回到页首，不能沿用上一页的滚动偏移。
+                    .id(model.selectedPageIndex)
+
+                if showsInlineControls, model.pageCount > 1 {
+                    HStack(spacing: 8) {
+                        Button {
+                            model.selectPage(model.selectedPageIndex - 1)
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .frame(minWidth: 28, minHeight: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.selectedPageIndex == 0)
+                        .accessibilityLabel(NSLocalizedString("上一页", value: "Previous page", comment: ""))
+
+                        Text(
+                            String(
+                                format: NSLocalizedString("第 %d / %d 页", value: "Page %d / %d", comment: ""),
+                                model.selectedPageIndex + 1,
+                                model.pageCount
+                            )
+                        )
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+
+                        Button {
+                            model.selectPage(model.selectedPageIndex + 1)
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .frame(minWidth: 28, minHeight: 24)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(model.selectedPageIndex + 1 == model.pageCount)
+                        .accessibilityLabel(NSLocalizedString("下一页", value: "Next page", comment: ""))
+                    }
+                    .padding(.top, 2)
+                }
+            } else {
+                loadingPlaceholder
+            }
+        }
+    }
+
+    private var loadingPlaceholder: some View {
+        // 首帧也不能回退为全文 Text，否则系统快照仍可能触发完整排版。
+        ProgressView()
+            .controlSize(.small)
+            .accessibilityLabel(NSLocalizedString("正在加载", value: "Loading", comment: ""))
+    }
+}
+
+@MainActor
+private final class ExportPages: ObservableObject, ETExportFontPreparing {
+    var source: ChatTextPaginationSource?
+    private var prepared: ChatTextPaginationSource?
+    @Published private(set) var pagination: ChatTextPagination?
+    var needsPreparation: Bool { source != prepared }
+
+    func prepare() async throws -> Bool {
+        guard let source, needsPreparation else { return false }
+        let result = try await Task.detached(priority: .utility) {
+            switch source {
+            case .plain(let text): return try ChatTextPagination(text: text)
+            case .attributed(let text): return try ChatTextPagination(attributedText: text)
+            }
+        }.value
+        try Task.checkCancellation()
+        guard self.source == source else { return false }
+        prepared = source
+        pagination = result
+        return true
+    }
 }
 
 public extension ETPagedTextContent where ExportContent == Content {
-    init(text: String, @ViewBuilder content: @escaping (String) -> Content) {
-        self.init(text: text, content: content, exportContent: { content(text) })
+    init(
+        text: String,
+        presentation: ETTextPaginationPresentation = .continuous,
+        @ViewBuilder content: @escaping (String) -> Content
+    ) {
+        self.init(text: text, presentation: presentation, content: content, exportContent: { content(text) })
     }
 
-    init(attributedText: AttributedString, @ViewBuilder content: @escaping (AttributedString) -> Content) {
-        self.init(attributedText: attributedText, content: content, exportContent: { content(attributedText) })
+    init(
+        attributedText: AttributedString,
+        presentation: ETTextPaginationPresentation = .continuous,
+        @ViewBuilder content: @escaping (AttributedString) -> Content
+    ) {
+        self.init(attributedText: attributedText, presentation: presentation, content: content, exportContent: { content(attributedText) })
     }
 }

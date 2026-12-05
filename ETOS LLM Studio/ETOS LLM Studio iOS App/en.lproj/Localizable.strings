@@ -9237,3 +9237,7 @@
 "widget.meta.version" = "Version";
 "widget.meta.aspect_ratio" = "Aspect Ratio";
 "widget.meta.loading" = "Loading";
+"正在从 iCloud 恢复数据" = "Restoring data from iCloud";
+"暂时仅限浏览，完成后会自动恢复编辑。" = "Read-only for now. Editing will resume automatically when finished.";
+"前文已折叠以保持流畅，生成结束后可查看完整内容" = "Earlier text is collapsed for smooth streaming. View full content after generation completes.";
+"已预览前 %d 个字符，完整内容请分页查看。" = "Showing the first %d characters. Open the paged view for the full content.";

@@ -22,7 +22,7 @@ struct ETCodeBlockHighlighting: ViewModifier {
             baseColor: highlighter.baseColor, isOutgoing: highlighter.isOutgoing,
             prefersDarkPalette: highlighter.prefersDarkPalette,
             syntaxHighlightingEnabled: exportPreparation != nil && highlighter.syntaxHighlightingEnabled,
-            maxHighlightedLength: highlighter.maxHighlightedLength
+            maxHighlightedLength: highlighter.maxHighlightedLength, preparesBlockLabel: true
         ))
     }
 }
@@ -61,7 +61,7 @@ struct ETHighlightedCodePage: View {
     var body: some View {
         Group {
             if let prepared, prepared.request == request { prepared.text }
-            else { Text(content).foregroundColor(color) }
+            else { Text(verbatim: content).foregroundColor(color) }
         }
         .task(id: request) {
             let request = request
@@ -309,9 +309,11 @@ nonisolated struct ETCodeSyntaxHighlighter: CodeSyntaxHighlighter {
     let prefersDarkPalette: Bool
     let syntaxHighlightingEnabled: Bool
     let maxHighlightedLength: Int
+    var preparesBlockLabel = false
 
     func highlightCode(_ code: String, language: String?) -> Text {
-        guard !code.isEmpty else { return Text("") }
+        // 大块的可见内容由分页代码视图绘制。MarkdownUI 的备用 label 无需分配全文。
+        guard !code.isEmpty, !preparesBlockLabel || !ChatTextPagination.requiresPaging(code) else { return Text("") }
         guard syntaxHighlightingEnabled else {
             return Text(code).foregroundColor(baseColor)
         }
@@ -402,12 +404,17 @@ nonisolated struct ETCodeSyntaxHighlighter: CodeSyntaxHighlighter {
 
         var attributed = AttributedString(code)
         var segmentStart = 0
+        var segmentCount = 0
         var currentKind = kinds[0]
 
         for index in 1...length {
             let reachedEnd = index == length
             let kindChanged = !reachedEnd && kinds[index] != currentKind
             if reachedEnd || kindChanged {
+                segmentCount += 1
+                if segmentCount > ChatTextPagination.maximumRunsPerPage {
+                    return Text(verbatim: code).foregroundColor(baseColor)
+                }
                 let start = String.Index(utf16Offset: segmentStart, in: code)
                 let end = String.Index(utf16Offset: index, in: code)
                 if let attributedStart = AttributedString.Index(start, within: attributed),

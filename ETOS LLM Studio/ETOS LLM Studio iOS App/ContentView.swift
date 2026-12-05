@@ -80,6 +80,7 @@ struct ContentView: View {
     
     var body: some View {
         contentWithMigrationOverlays
+            .cloudOverwriteBrowser()
             .modifier(
                 QuarantineAutoRecoveryPresentationModifier(
                     coordinator: quarantineRecovery,

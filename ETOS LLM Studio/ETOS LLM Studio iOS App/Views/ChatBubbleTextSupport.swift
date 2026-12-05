@@ -29,31 +29,18 @@ struct CappedScrollableText: View {
     let font: ETFont
     let foreground: Color
     let enableSelection: Bool
-
-    var body: some View {
-        ETPagedTextContent(text: text) { page in
-            CappedTextPage(text: page, maxHeight: maxHeight, font: font,
-                           foreground: foreground, enableSelection: enableSelection)
-        }
-    }
-}
-
-private struct CappedTextPage: View {
-    let text: String
-    let maxHeight: CGFloat
-    let font: ETFont
-    let foreground: Color
-    let enableSelection: Bool
     @State private var measuredHeight: CGFloat = 0
 
     var body: some View {
         ScrollView {
-            textView
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: TextHeightKey.self, value: proxy.size.height)
-                    }
-                )
+            ETPagedTextContent(text: text, presentation: .continuous) { page in
+                pageTextView(page)
+            }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: TextHeightKey.self, value: proxy.size.height)
+                }
+            )
         }
         .frame(height: resolvedHeight)
         .onPreferenceChange(TextHeightKey.self) { measuredHeight = $0 }
@@ -65,16 +52,16 @@ private struct CappedTextPage: View {
     }
 
     @ViewBuilder
-    private var textView: some View {
+    private func pageTextView(_ page: String) -> some View {
         if enableSelection {
-            Text(text)
-                .etFont(font, sampleText: text)
+            Text(page)
+                .etFont(font, sampleText: page)
                 .foregroundStyle(foreground)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            Text(text)
-                .etFont(font, sampleText: text)
+            Text(page)
+                .etFont(font, sampleText: page)
                 .foregroundStyle(foreground)
                 .textSelection(.disabled)
                 .frame(maxWidth: .infinity, alignment: .leading)

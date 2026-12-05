@@ -656,11 +656,12 @@ final class ChatViewModel: ObservableObject {
     var canSendMessage: Bool {
         let hasText = AppConfigStore.shared.composerDraftState.hasSendableText
         let hasAttachments = pendingAudioAttachment != nil || !pendingImageAttachments.isEmpty || !pendingFileAttachments.isEmpty
-        return (hasText || hasAttachments) && !isSendDelayPending && !isSendSubmissionPending
+        return (hasText || hasAttachments) && !isSendDelayPending && !isSendSubmissionPending && !CloudSyncManager.shared.isReplacingWithCloudData
     }
 
     var canQuickRetryLatestMessage: Bool {
         !isSendingMessage && !isSendDelayPending && !isSendSubmissionPending
+            && !CloudSyncManager.shared.isReplacingWithCloudData
             && latestMessageAllowsQuickRetry
     }
 

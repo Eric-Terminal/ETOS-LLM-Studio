@@ -51,6 +51,7 @@ struct MacSettingsView: View {
         .environment(\.feedbackGuidePresentation, $showsGuide)
         .navigationSplitViewStyle(.balanced)
         .disabled(workspace.isRestoringData)
+        .cloudOverwriteBrowser()
         .frame(minWidth: 820, minHeight: 620)
         .toolbar {
             if configuration.guideOverlayEnabled || showsGuide {

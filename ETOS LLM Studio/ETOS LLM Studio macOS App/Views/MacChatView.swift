@@ -553,7 +553,7 @@ struct MacChatView: View {
                 if configuration.enableSlashCommands && workspace.draft.first == "/" {
                     Button(slashComposer.input?.recognized == nil ? NSLocalizedString("发送", comment: "") : NSLocalizedString("执行指令", comment: ""), action: submitComposer)
                         .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(!workspace.canManageLocalModels || workspace.slashCommands.catalog == nil || slashComposer.isResolving
+                        .disabled(!workspace.canManageLocalModels || CloudSyncManager.shared.isReplacingWithCloudData || workspace.slashCommands.catalog == nil || slashComposer.isResolving
                             || (slashComposer.input?.recognized == nil && !workspace.canSend))
                 } else if workspace.isGenerating || workspace.isPreparingSend {
                     Button { workspace.stop() } label: {

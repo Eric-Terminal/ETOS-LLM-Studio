@@ -7,7 +7,7 @@ struct MacStreamingMarkdownView: View {
     let fallback: Color
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(snapshot.blocks) { block in
                 // 仅在递归块入口擦除类型，避免流式容器与消息渲染器形成无限 View 类型。
                 AnyView(MacMessageTextView(text: block.text, fallback: fallback, typographyOverride: typography))
@@ -33,7 +33,10 @@ struct MacStreamingMarkdownView: View {
     }
 
     @ViewBuilder private func activeText(_ plain: AttributedString) -> some View {
-        if let prepared = snapshot.reveal { MacStreamingRevealingText(prepared: prepared) }
-        else { Text(plain) }
+        if let active = snapshot.active, !ChatTextPagination.requiresPaging(active.displayText), let prepared = snapshot.reveal {
+            MacStreamingRevealingText(prepared: prepared)
+        } else {
+            ETPagedTextContent(attributedText: plain, presentation: .continuous) { Text($0) }
+        }
     }
 }

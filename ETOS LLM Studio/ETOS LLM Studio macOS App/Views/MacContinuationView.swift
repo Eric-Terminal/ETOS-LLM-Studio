@@ -86,8 +86,8 @@ struct MacContinuationDetailView: View {
                                 MacMessageTextView(text: message.text)
                                 ForEach(message.tools) { tool in
                                     DisclosureGroup(tool.name) {
-                                        Text(tool.arguments).font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
-                                        if let result = tool.result { Text(result).font(.footnote).textSelection(.enabled) }
+                                        ETPagedTextContent(text: tool.arguments) { Text(verbatim: $0) }.font(.system(.footnote, design: .monospaced)).textSelection(.enabled)
+                                        if let result = tool.result { ETPagedTextContent(text: result) { Text(verbatim: $0) }.font(.footnote).textSelection(.enabled) }
                                     }
                                 }
                             }.buttonStyle(.borderless)

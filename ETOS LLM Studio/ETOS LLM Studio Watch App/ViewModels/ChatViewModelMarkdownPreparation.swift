@@ -16,17 +16,20 @@ struct ETPreparedMarkdownRenderPayload: Equatable, @unchecked Sendable {
     let normalizedText: String
     let mathRenderText: String
     let markdownContent: MarkdownContent
+    let layoutBlocks: [ChatMarkdownLayoutBlock<MarkdownContent>]?
     let containsMathContent: Bool
     let containsMermaidContent: Bool
     let thinkingTitle: String?
 
     nonisolated static func build(from sourceText: String) async -> ETPreparedMarkdownRenderPayload {
         let normalizedText = normalizedMarkdownForStreaming(sourceText)
+        let layout = ChatMarkdownLayoutBlock.prepare(normalizedText) { MarkdownContent($0) }
         return ETPreparedMarkdownRenderPayload(
             sourceText: sourceText,
             normalizedText: normalizedText,
             mathRenderText: ETMathContentParser.normalizedMathDelimiters(in: normalizedText),
-            markdownContent: MarkdownContent(normalizedText),
+            markdownContent: MarkdownContent(layout == nil ? normalizedText : ""),
+            layoutBlocks: layout,
             containsMathContent: ETMathContentParser.containsMath(in: normalizedText),
             containsMermaidContent: containsMermaidFence(in: normalizedText),
             thinkingTitle: extractThinkingTitle(from: normalizedText)

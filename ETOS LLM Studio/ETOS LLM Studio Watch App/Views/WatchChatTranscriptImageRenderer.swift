@@ -560,7 +560,7 @@ private struct WatchChatTranscriptContinuationContextCard: View {
             .etFont(.footnote.weight(.semibold))
             .foregroundStyle(.tint)
 
-            Text(context.summary)
+            ETPagedTextContent(text: context.summary) { Text(verbatim: $0) }
                 .etFont(.caption)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -569,7 +569,7 @@ private struct WatchChatTranscriptContinuationContextCard: View {
                     Text(roleTitle(message.role))
                         .etFont(.caption2)
                         .foregroundStyle(.secondary)
-                    Text(message.content)
+                    ETPagedTextContent(text: message.content) { Text(verbatim: $0) }
                         .etFont(.caption)
                         .fixedSize(horizontal: false, vertical: true)
                 }

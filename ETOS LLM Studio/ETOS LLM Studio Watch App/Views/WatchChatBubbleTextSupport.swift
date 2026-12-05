@@ -14,32 +14,21 @@ struct CappedScrollableText: View {
     let maxHeight: CGFloat
     let font: ETFont
     let foreground: Color
-
-    var body: some View {
-        ETPagedTextContent(text: text) { page in
-            CappedTextPage(text: page, maxHeight: maxHeight, font: font, foreground: foreground)
-        }
-    }
-}
-
-private struct CappedTextPage: View {
-    let text: String
-    let maxHeight: CGFloat
-    let font: ETFont
-    let foreground: Color
     @State private var measuredHeight: CGFloat = 0
 
     var body: some View {
         ScrollView {
-            Text(text)
-                .etFont(font, sampleText: text)
-                .foregroundColor(foreground)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: TextHeightKey.self, value: proxy.size.height)
-                    }
-                )
+            ETPagedTextContent(text: text, presentation: .continuous) { page in
+                Text(page)
+                    .etFont(font, sampleText: page)
+                    .foregroundColor(foreground)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: TextHeightKey.self, value: proxy.size.height)
+                }
+            )
         }
         .frame(height: resolvedHeight)
         .onPreferenceChange(TextHeightKey.self) { measuredHeight = $0 }

@@ -153,8 +153,8 @@ extension View {
                         }
                     }
                 } bodyContent: {
-                    ETPagedTextContent(text: configuration.content) { page in
-                        ScrollView(.horizontal, showsIndicators: false) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        ETPagedTextContent(text: configuration.content, presentation: .continuous) { page in
                             ETHighlightedCodePage(
                                 content: page, language: configuration.language, color: codeTextColor,
                                 isOutgoing: isOutgoing, prefersDarkPalette: prefersDarkPalette,
@@ -163,11 +163,7 @@ extension View {
                             .font(codeFontName.map { .custom($0, size: bodyFontSize * 0.9) }
                                   ?? .system(size: bodyFontSize * 0.9, design: .monospaced))
                             .fixedSize(horizontal: true, vertical: true)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                        }
-                    } exportContent: {
-                        ScrollView(.horizontal, showsIndicators: false) {
+                        } exportContent: {
                             configuration.label
                                 .fixedSize(horizontal: true, vertical: true)
                                 .markdownTextStyle {
@@ -179,9 +175,9 @@ extension View {
                                     FontSize(.em(0.9))
                                     ForegroundColor(codeTextColor)
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
                     }
                 }
                 .markdownMargin(top: .em(0.2), bottom: .em(0.75))

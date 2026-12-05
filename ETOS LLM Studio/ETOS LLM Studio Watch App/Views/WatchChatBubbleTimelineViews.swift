@@ -239,7 +239,7 @@ struct WatchReasoningMarkdownContentView: View {
             )
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            Text(reasoning)
+            ETPagedTextContent(text: reasoning, presentation: .paged) { Text($0) }
                 .etFont(font, sampleText: reasoning)
                 .foregroundStyle(textColor)
                 .fixedSize(horizontal: false, vertical: true)

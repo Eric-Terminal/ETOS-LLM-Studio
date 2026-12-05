@@ -86,11 +86,20 @@ struct ETWatchStreamingMarkdownLiveView: View {
         return round(CGFloat(multiplier) * rootFontSize)
     }
 
+    private let maxVisibleCommittedBlocks = 12
+
     var body: some View {
         Group {
             if let snapshot {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(snapshot.committedBlocks) { block in
+                let visibleCommittedBlocks = Array(snapshot.committedBlocks.suffix(maxVisibleCommittedBlocks))
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if snapshot.committedBlocks.count > maxVisibleCommittedBlocks {
+                        Text(NSLocalizedString("前文已折叠以保持流畅，生成结束后可查看完整内容", comment: "Streaming tail truncation notice"))
+                            .etFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.bottom, 4)
+                    }
+                    ForEach(visibleCommittedBlocks) { block in
                         committedBlockView(block)
                             .padding(.top, interBlockSpacing(block.leadingSpacingEm))
                     }
@@ -100,8 +109,9 @@ struct ETWatchStreamingMarkdownLiveView: View {
                     }
                 }
             } else {
-                Text(fallbackText)
-                    .etFont(.body, sampleText: fallbackText)
+                ETPagedTextContent(text: fallbackText, presentation: .streamingTail()) { page in
+                    Text(page).etFont(.body, sampleText: page)
+                }
                     .lineSpacing(lineSpacing)
                     .foregroundStyle(textColor)
             }
@@ -113,7 +123,8 @@ struct ETWatchStreamingMarkdownLiveView: View {
                 preparedBlocks = [:]
                 return
             }
-            let prepared = await ETWatchStreamingMarkdownBlockWorker.shared.prepare(blocks)
+            let visibleBlocks = Array(blocks.suffix(maxVisibleCommittedBlocks))
+            let prepared = await ETWatchStreamingMarkdownBlockWorker.shared.prepare(visibleBlocks)
             guard !Task.isCancelled else { return }
             preparedBlocks = prepared
         }
@@ -124,7 +135,11 @@ struct ETWatchStreamingMarkdownLiveView: View {
 
     @ViewBuilder
     private func committedBlockView(_ block: ETStreamingMarkdownBlock) -> some View {
-        if enableMarkdown, let prepared = preparedBlocks[block.id] {
+        if ChatTextPagination.requiresPaging(block.source) {
+            ETPagedTextContent(text: block.source, presentation: .streamingTail()) { page in
+                Text(page).etFont(.body, sampleText: page).foregroundStyle(textColor).lineSpacing(lineSpacing)
+            }
+        } else if enableMarkdown, let prepared = preparedBlocks[block.id] {
             Markdown(prepared.markdownContent)
                 .markdownImageProvider(
                     ETWatchMarkdownImageProvider { item in
@@ -142,7 +157,7 @@ struct ETWatchStreamingMarkdownLiveView: View {
                     sampleText: block.source,
                     fontScale: fontScale,
                     lineSpacing: lineSpacing,
-                    codeHighlightLimit: 4_096,
+                    codeHighlightLimit: ChatTextPagination.maximumCharactersPerPage,
                     onCodeBlockHeaderTap: onCodeBlockHeaderTap
                 )
         } else {
@@ -158,17 +173,18 @@ struct ETWatchStreamingMarkdownLiveView: View {
         _ block: ETStreamingMarkdownActiveBlock,
         revision: Int
     ) -> some View {
-        let text = Text(block.displayText)
-            .foregroundStyle(textColor)
-        Group {
-            switch block.presentation {
-            case .markdownSource:
-                text.etFont(.body, sampleText: block.displayText)
-            case .code, .mermaidSource:
-                text.etFont(.body.monospaced(), sampleText: block.displayText)
+        ETPagedTextContent(text: block.displayText, presentation: .streamingTail()) { page in
+            Group {
+                switch block.presentation {
+                case .markdownSource:
+                    Text(page).etFont(.body, sampleText: page)
+                case .code, .mermaidSource:
+                    Text(page).etFont(.body.monospaced(), sampleText: page)
+                }
             }
+            .foregroundStyle(textColor)
+            .lineSpacing(lineSpacing)
         }
-        .lineSpacing(lineSpacing)
         .contentTransition(reduceMotion ? .identity : .opacity)
         .animation(
             reduceMotion ? nil : .easeOut(duration: streamingDisplayMode.textRevealDuration),

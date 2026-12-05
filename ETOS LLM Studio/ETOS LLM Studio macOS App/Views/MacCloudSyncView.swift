@@ -7,7 +7,7 @@ struct MacCloudSyncView: View {
     @ObservedObject private var sync = CloudSyncManager.shared
     @State private var confirmation: MacCloudOverwriteRequest?
 
-    private var isSyncing: Bool { sync.isPerformingSync || workspace.isRestoringData }
+    private var isSyncing: Bool { sync.isPerformingSync || sync.isRestoringLocalData || workspace.isRestoringData }
 
     var body: some View {
         Form {
@@ -139,7 +139,7 @@ private struct MacCloudOverwriteConfirmation: View {
                         isApplying = false
                     }
                 }
-                .disabled(isApplying || !configuration.cloudSyncEnabled || sync.initialConflict?.id != request.conflictID
+                .disabled(isApplying || sync.isPerformingSync || sync.isRestoringLocalData || !configuration.cloudSyncEnabled || sync.initialConflict?.id != request.conflictID
                           || phrase.trimmingCharacters(in: .whitespacesAndNewlines) != NSLocalizedString("确认覆盖", comment: ""))
             }
             .formStyle(.grouped)

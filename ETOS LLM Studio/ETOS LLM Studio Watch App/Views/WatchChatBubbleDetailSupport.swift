@@ -11,7 +11,7 @@ import ETOSCore
 import SwiftUI
 
 enum WatchToolCallTextPreviewConstants {
-    nonisolated static let previewLimit = 3_000
+    nonisolated static let previewLimit = ChatTextPagination.maximumCharactersPerPage
 }
 
 func watchFormattedToolCallJSONOrRaw(_ raw: String) -> String {
@@ -411,7 +411,7 @@ extension ChatBubble {
             Text(status == .pendingApproval ? NSLocalizedString("等待你的审批后继续执行。", comment: "") : NSLocalizedString("暂无返回结果。", comment: ""))
                 .etFont(.caption2)
                 .foregroundStyle(.secondary)
-        } else if resultText.count > WatchToolCallTextPreviewConstants.previewLimit {
+        } else if ChatTextPagination.requiresPaging(resultText) {
             WatchToolCallLongTextPreview(
                 title: NSLocalizedString("工具结果", comment: "工具详情小节标题"),
                 text: resultText,
@@ -505,7 +505,7 @@ struct WatchToolCallLongTextPreview: View {
     let text: String
     let usesMonospacedFont: Bool
     let displayedText: String
-    let textCharacterCount: Int
+    let textCharacterCount: Int?
     let needsExpansion: Bool
     let lineLimit: Int?
     let customTextColor: Color?
@@ -521,9 +521,8 @@ struct WatchToolCallLongTextPreview: View {
         self.text = text
         self.usesMonospacedFont = usesMonospacedFont
         self.lineLimit = lineLimit
-        let characterCount = text.count
-        let expands = characterCount > WatchToolCallTextPreviewConstants.previewLimit
-        self.textCharacterCount = characterCount
+        let expands = text.index(text.startIndex, offsetBy: WatchToolCallTextPreviewConstants.previewLimit + 1, limitedBy: text.endIndex) != nil
+        self.textCharacterCount = nil
         self.needsExpansion = expands
         self.displayedText = expands ? String(text.prefix(WatchToolCallTextPreviewConstants.previewLimit)) : text
         self.customTextColor = customTextColor
@@ -554,9 +553,15 @@ struct WatchToolCallLongTextPreview: View {
             previewText
 
             if needsExpansion {
-                Text(String(format: NSLocalizedString("已显示前 %d 个字符，共 %d 个字符。", comment: ""), WatchToolCallTextPreviewConstants.previewLimit, textCharacterCount))
-                    .etFont(.caption2)
-                    .foregroundStyle(customTextColor ?? .secondary)
+                if let textCharacterCount {
+                    Text(String(format: NSLocalizedString("已显示前 %d 个字符，共 %d 个字符。", comment: ""), WatchToolCallTextPreviewConstants.previewLimit, textCharacterCount))
+                        .etFont(.caption2)
+                        .foregroundStyle(customTextColor ?? .secondary)
+                } else {
+                    Text(String(format: NSLocalizedString("已预览前 %d 个字符，完整内容请分页查看。", comment: "Watch tool preview truncated hint"), WatchToolCallTextPreviewConstants.previewLimit))
+                        .etFont(.caption2)
+                        .foregroundStyle(customTextColor ?? .secondary)
+                }
 
                 NavigationLink {
                     WatchToolCallPagedTextView(title: title, text: text)
@@ -588,119 +593,125 @@ struct WatchToolCallLongTextPreview: View {
 
 private struct WatchToolCallPagedTextView: View {
     let title: String
-    let pages: [AppLogTextPage]
-    let textCharacterCount: Int
+    let text: String
 
-    @State private var selectedPageIndex = 0
-
-    init(title: String, text: String) {
-        self.title = title
-        self.pages = AppLogTextPaginator.paginate(text, pageSize: WatchToolCallTextPreviewConstants.previewLimit)
-        self.textCharacterCount = text.count
+    var body: some View {
+        WatchBottomBarPagedTextView(
+            text: text,
+            font: .caption2.monospaced(),
+            paddingEdges: .horizontal
+        )
+        .navigationTitle(title)
     }
+}
 
-    private var currentPage: AppLogTextPage {
-        let clampedIndex = min(max(selectedPageIndex, 0), pages.count - 1)
-        return pages[clampedIndex]
-    }
+struct WatchBottomBarPagedTextView: View {
+    let text: String
+    let font: ETFont
+    let foregroundStyle: Color?
+    let paddingEdges: Edge.Set
 
-    private var hasMultiplePages: Bool {
-        pages.count > 1
-    }
+    @StateObject private var model = ChatTextPaginationModel()
+    private let topAnchorID = "watchBottomBarPagedTop"
 
-    private var canGoToPreviousPage: Bool {
-        selectedPageIndex > 0
-    }
-
-    private var canGoToNextPage: Bool {
-        selectedPageIndex + 1 < pages.count
-    }
-
-    private var paginationSummaryText: String {
-        String(format: NSLocalizedString("当前显示%d-%d条结果(总共%d)", comment: ""), currentPage.startCharacterNumber, currentPage.endCharacterNumber, textCharacterCount)
+    init(
+        text: String,
+        font: ETFont = .body,
+        foregroundStyle: Color? = nil,
+        paddingEdges: Edge.Set = .all
+    ) {
+        self.text = text
+        self.font = font
+        self.foregroundStyle = foregroundStyle
+        self.paddingEdges = paddingEdges
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(String(format: NSLocalizedString("第 %d / %d 页", comment: ""), currentPage.index + 1, currentPage.totalCount))
-                        .etFont(.caption.weight(.semibold))
-                    Text(paginationSummaryText)
-                        .etFont(.caption2)
-                        .foregroundStyle(.secondary)
+        ScrollViewReader { proxy in
+            ScrollView {
+                Color.clear
+                    .frame(height: 0)
+                    .id(topAnchorID)
+
+                Group {
+                    if !ChatTextPagination.requiresPaging(text) {
+                        pageTextView(text)
+                    } else if let page = model.currentPage {
+                        pageTextView(page.text)
+                            .id(model.selectedPageIndex)
+                    } else {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.orange.opacity(0.12))
-                )
-
-                Text(currentPage.content)
-                    .etFont(.system(size: 9, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(8)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(Color.secondary.opacity(0.12))
-                    )
+                .padding(paddingEdges)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            .onChange(of: model.selectedPageIndex) { _, _ in
+                withAnimation(.easeOut(duration: 0.18)) {
+                    proxy.scrollTo(topAnchorID, anchor: .top)
+                }
+            }
         }
-        .navigationTitle(title)
+        .task(id: text) {
+            guard ChatTextPagination.requiresPaging(text) else { return }
+            await model.prepare(text: text)
+        }
         .toolbar {
-            if hasMultiplePages {
+            if model.pageCount > 1 {
                 ToolbarItem(placement: .bottomBar) {
-                    paginationBottomBar
+                    bottomPaginationBar
                 }
             }
         }
     }
 
-    private var paginationBottomBar: some View {
+    @ViewBuilder
+    private func pageTextView(_ pageText: String) -> some View {
+        let base = Text(verbatim: pageText)
+            .etFont(font, sampleText: pageText)
+        if let foregroundStyle {
+            base.foregroundStyle(foregroundStyle)
+        } else {
+            base
+        }
+    }
+
+    private var bottomPaginationBar: some View {
         HStack(spacing: 8) {
             Button {
-                goToPreviousPage()
+                model.selectPage(model.selectedPageIndex - 1)
             } label: {
                 Image(systemName: "chevron.left")
             }
-            .disabled(!canGoToPreviousPage)
+            .disabled(model.selectedPageIndex <= 0)
             .accessibilityLabel(NSLocalizedString("上一页", comment: ""))
 
             Spacer(minLength: 4)
 
-            MarqueeText(
-                content: paginationSummaryText,
-                uiFont: .preferredFont(forTextStyle: .footnote),
-                speed: 28,
-                delay: 0.8,
-                spacing: 24
+            Text(
+                String(
+                    format: NSLocalizedString("第 %d / %d 页", comment: ""),
+                    model.selectedPageIndex + 1,
+                    model.pageCount
+                )
             )
-            .multilineTextAlignment(.center)
+            .etFont(.caption2.monospacedDigit())
+            .foregroundStyle(.secondary)
             .allowsHitTesting(false)
             .frame(maxWidth: .infinity)
 
             Spacer(minLength: 4)
 
             Button {
-                goToNextPage()
+                model.selectPage(model.selectedPageIndex + 1)
             } label: {
                 Image(systemName: "chevron.right")
             }
-            .disabled(!canGoToNextPage)
+            .disabled(model.selectedPageIndex + 1 >= model.pageCount)
             .accessibilityLabel(NSLocalizedString("下一页", comment: ""))
         }
-    }
-
-    private func goToPreviousPage() {
-        guard canGoToPreviousPage else { return }
-        selectedPageIndex -= 1
-    }
-
-    private func goToNextPage() {
-        guard canGoToNextPage else { return }
-        selectedPageIndex += 1
     }
 }

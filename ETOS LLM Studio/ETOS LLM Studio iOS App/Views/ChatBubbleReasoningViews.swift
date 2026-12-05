@@ -131,7 +131,7 @@ struct ReasoningMarkdownContentView: View {
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            Text(reasoning)
+            ETPagedTextContent(text: reasoning) { Text($0) }
                 .etFont(font, sampleText: reasoning)
                 .foregroundStyle(textColor)
                 .textSelection(.enabled)

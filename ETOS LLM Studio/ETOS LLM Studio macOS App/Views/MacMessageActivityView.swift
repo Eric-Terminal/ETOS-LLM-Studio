@@ -44,7 +44,8 @@ struct MacMessageReasoningView: View {
                     if shouldPreview {
                         // 流式阶段只展示已准备的纯文本，不提前恢复 Core 抑制的完整 Markdown 渲染。
                         ScrollView {
-                            Text(reasoning.plain).frame(maxWidth: .infinity, alignment: .leading)
+                            ETPagedTextContent(attributedText: reasoning.plain) { Text($0) }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                         }
                         .frame(height: previewHeight)

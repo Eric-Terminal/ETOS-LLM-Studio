@@ -100,8 +100,9 @@ struct ETAdvancedMarkdownRenderer: View {
         Group {
             if preparedRuleRequest == ruleRenderRequest,
                let ruleAttributedText {
-                Text(ruleAttributedText)
-                    .etFont(.body, sampleText: content)
+                ETPagedTextContent(attributedText: ruleAttributedText, presentation: .paged) { page in
+                    Text(page).etFont(.body, sampleText: String(page.characters))
+                }
                     .lineSpacing(lineSpacing)
                     .foregroundStyle(textColor)
             } else if shouldUseStreamingRenderer, let streamingState {
@@ -118,6 +119,18 @@ struct ETAdvancedMarkdownRenderer: View {
                     streamingDisplayMode: streamingDisplayMode,
                     onCodeBlockHeaderTap: onCodeBlockHeaderTap
                 )
+            } else if enableMarkdown, let blocks = effectivePreparedContent?.layoutBlocks {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(blocks.indices, id: \.self) { index in
+                        let block = blocks[index]
+                        if let markdown = block.markdown {
+                            markdownTextView(markdownContent: markdown, sampleText: String(block.source.prefix(128)),
+                                             textColor: textColor, fontScale: fontScale, lineSpacing: lineSpacing)
+                        } else {
+                            plainTextView(block.source, textColor: textColor, lineSpacing: lineSpacing)
+                        }
+                    }
+                }
             } else if enableMarkdown {
                 if let prepared = effectivePreparedContent {
                     markdownTextView(
@@ -208,7 +221,7 @@ struct ETAdvancedMarkdownRenderer: View {
                 sampleText: sampleText,
                 fontScale: fontScale,
                 lineSpacing: lineSpacing,
-                codeHighlightLimit: isStreaming ? 4_096 : 12_000,
+                codeHighlightLimit: ChatTextPagination.maximumCharactersPerPage,
                 onCodeBlockHeaderTap: onCodeBlockHeaderTap
             )
             .sheet(item: $imagePreviewItem) { item in
@@ -218,8 +231,9 @@ struct ETAdvancedMarkdownRenderer: View {
 
     @ViewBuilder
     private func plainTextView(_ text: String, textColor: Color, lineSpacing: CGFloat) -> some View {
-        Text(text)
-            .etFont(.body, sampleText: text)
+        ETPagedTextContent(text: text, presentation: .paged) { page in
+            Text(page).etFont(.body, sampleText: page)
+        }
             .lineSpacing(lineSpacing)
             .foregroundStyle(textColor)
     }
@@ -244,7 +258,7 @@ extension View {
         sampleText: String,
         fontScale: Double,
         lineSpacing: CGFloat,
-        codeHighlightLimit: Int = 12_000,
+        codeHighlightLimit: Int = ChatTextPagination.maximumCharactersPerPage,
         onCodeBlockHeaderTap: ((String) -> Void)? = nil
     ) -> some View {
         ETMarkdownFontPreparation(sampleText: sampleText) { names in
@@ -378,7 +392,7 @@ extension View {
                         )
                     }
                 } bodyContent: {
-                    ETPagedTextContent(text: configuration.content) { page in
+                    ETPagedTextContent(text: configuration.content, presentation: .paged) { page in
                         ScrollView(.horizontal, showsIndicators: false) {
                             ETHighlightedCodePage(
                                 content: page, language: configuration.language, color: codeTextColor,

@@ -178,7 +178,7 @@ extension ChatBubble {
         let shouldRenderAsOutgoing = isOutgoing || isError
         if messageState.isUserContentTruncated {
             VStack(alignment: .leading) {
-                Text(content)
+                ETPagedTextContent(text: content) { Text($0) }
                     .etFont(.body, sampleText: content)
                 if let onOpenFullContent, !isSelectionMode {
                     Button {

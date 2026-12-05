@@ -181,8 +181,8 @@ struct WatchMessageTextSelectionView: View {
         .onPreferenceChange(WatchTextSelectionTokenFramesKey.self) { frames in
             geometryIndex = WatchTextSelectionGeometryIndex(frames: frames)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(content.plainText))
+        // 按可见词块朗读，避免辅助功能把全文重新合成为一个文本元素。
+        .accessibilityElement(children: .contain)
     }
 
     private func selectableToken(_ token: WatchSelectableMessageToken) -> some View {
@@ -441,6 +441,16 @@ private struct WatchSelectableMessageContent: Sendable {
         }
 
         for character in plainText {
+            if characterOffset - currentStart >= 64 || tokens.count - paragraphStart >= ChatTextPagination.maximumRunsPerPage {
+                if let token = appendedCurrentToken() { tokens.append(token) }
+                currentText = ""
+                currentKind = nil
+                currentStart = characterOffset
+                if tokens.count - paragraphStart >= ChatTextPagination.maximumRunsPerPage {
+                    paragraphTokenRanges.append(paragraphStart..<tokens.count)
+                    paragraphStart = tokens.count
+                }
+            }
             if character == "\n" {
                 if let token = appendedCurrentToken() {
                     tokens.append(token)

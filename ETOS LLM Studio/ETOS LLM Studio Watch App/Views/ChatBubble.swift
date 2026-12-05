@@ -453,7 +453,7 @@ struct ChatBubble: View {
 
     @ViewBuilder
     private var errorBubble: some View {
-        let content = Text(message.content)
+        let content = ETPagedTextContent(text: message.content, presentation: .paged) { Text($0) }
             .padding(10)
             .foregroundColor(usesNoBubbleStyle ? .red : .white)
 

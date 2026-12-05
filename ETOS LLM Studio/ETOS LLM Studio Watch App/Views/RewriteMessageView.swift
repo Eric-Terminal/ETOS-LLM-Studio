@@ -130,7 +130,7 @@ struct RewriteMessageView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(String(format: NSLocalizedString("版本 %d", comment: ""), version.versionNumber))
                     .foregroundStyle(.primary)
-                Text(version.content)
+                Text(verbatim: String(version.content.prefix(120)))
                     .etFont(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
@@ -151,11 +151,11 @@ private struct RewriteMessageOriginalPreviewView: View {
     let content: String
 
     var body: some View {
-        List {
-            Text(content)
-                .etFont(.caption2)
-                .foregroundStyle(.secondary)
-        }
+        WatchBottomBarPagedTextView(
+            text: content,
+            font: .caption2,
+            foregroundStyle: .secondary
+        )
         .navigationTitle(NSLocalizedString("原文预览", comment: "Message rewrite original preview section"))
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -8,6 +8,7 @@ struct MacPreparedMessageText: @unchecked Sendable {
     let source: String
     let plain: AttributedString
     let markdown: MarkdownContent?
+    let layoutBlocks: [ChatMarkdownLayoutBlock<MarkdownContent>]?
     let lightRules: AttributedString?
     let darkRules: AttributedString?
     let typography: MacTextTypography
@@ -19,7 +20,9 @@ struct MacPreparedMessageText: @unchecked Sendable {
         id = UUID()
         self.source = source
         plain = AttributedString(source)
-        self.markdown = markdown ? MarkdownContent(source) : nil
+        let blocks = markdown ? ChatMarkdownLayoutBlock.prepare(source) { MarkdownContent($0) } : nil
+        layoutBlocks = blocks
+        self.markdown = markdown ? MarkdownContent(blocks == nil ? source : "") : nil
         lightRules = nil; darkRules = nil
         typography = .system
         advancedEnabled = advanced
@@ -30,11 +33,13 @@ struct MacPreparedMessageText: @unchecked Sendable {
 
     init(_ source: String, stream: MacStreamingMarkdownSnapshot) {
         id = UUID(); self.source = source; plain = AttributedString(source)
+        layoutBlocks = nil
         markdown = nil; lightRules = nil; darkRules = nil; typography = .system
         advanced = nil; advancedEnabled = false; self.stream = stream
     }
 
     init(base: MacPreparedMessageText, lightRules: AttributedString?, darkRules: AttributedString?, typography: MacTextTypography = .system) {
+        layoutBlocks = base.layoutBlocks
         id = base.id; source = base.source; plain = base.plain; markdown = base.markdown
         self.lightRules = lightRules; self.darkRules = darkRules
         self.typography = typography

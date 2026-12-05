@@ -35,7 +35,7 @@ struct ConversationToolRuntimeCard: View {
                             }
 
                             if let preview = target.replyPreview {
-                                Text(preview)
+                                Text(verbatim: String(preview.prefix(120)))
                                     .etFont(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(3)

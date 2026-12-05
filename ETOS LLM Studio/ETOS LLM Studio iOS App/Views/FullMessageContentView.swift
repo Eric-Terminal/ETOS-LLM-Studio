@@ -13,7 +13,7 @@ struct FullMessageContentView: View {
 
     var body: some View {
         ScrollView {
-            Text(content)
+            ETPagedTextContent(text: content) { Text($0) }
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding()

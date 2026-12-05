@@ -28,17 +28,15 @@ struct MacMarkdownCodeBlock<LabelContent: View>: View {
                 }
                 .buttonStyle(.borderless)
                 if expanded {
-                    ETPagedTextContent(text: content) { page in
-                        ScrollView(.horizontal) {
+                    ScrollView(.horizontal) {
+                        ETPagedTextContent(text: content, presentation: .continuous) { page in
                             ETHighlightedCodePage(
                                 content: page, language: language, color: color, isOutgoing: false,
                                 prefersDarkPalette: colorScheme == .dark,
                                 highlights: highlights, highlightLimit: 12_000
                             )
                             .fixedSize(horizontal: true, vertical: true)
-                        }
-                    } exportContent: {
-                        ScrollView(.horizontal) {
+                        } exportContent: {
                             label.foregroundStyle(color)
                                 .fixedSize(horizontal: true, vertical: true)
                         }

@@ -799,12 +799,10 @@ struct FullErrorContentView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                Text(content)
-                    .etFont(.system(.caption, design: .monospaced))
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            WatchBottomBarPagedTextView(
+                text: content,
+                font: .system(.caption, design: .monospaced)
+            )
             .navigationTitle(NSLocalizedString("完整响应", comment: ""))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
