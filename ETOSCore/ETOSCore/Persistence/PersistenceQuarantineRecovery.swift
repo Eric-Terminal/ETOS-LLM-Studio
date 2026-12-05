@@ -172,37 +172,36 @@ extension Persistence {
     }
 
     static func quarantineStatistics(at url: URL, kind: QuarantinedDatabaseKind, encrypted: Bool) throws -> QuarantinedDatabaseHealth {
-        let configuration = encrypted ? makeEncryptedDatabaseConfiguration(readonly: true) : makePlainDatabaseConfiguration(readonly: true)
-        let queue = try DatabaseQueue(path: url.path, configuration: configuration)
-        defer { try? queue.close() }
-        return try queue.read { db in
-            func count(_ table: String, filter: String = "") throws -> Int {
-                guard try db.tableExists(table) else { return 0 }
-                return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(table.quotedDatabaseIdentifier) \(filter)") ?? 0
-            }
-            switch kind {
-            case .chat:
-                guard try db.tableExists("sessions") else { throw DatabaseRecoveryError.unsupportedSchema }
-                let columns = Set(try db.columns(in: "sessions").map(\.name))
-                var conditions: [String] = []
-                if columns.contains("is_temporary") { conditions.append("is_temporary = 0") }
-                if columns.contains("container_session_id") { conditions.append("container_session_id IS NULL") }
-                let filter = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
-                return try .readable(sessionCount: count("sessions", filter: filter), messageCount: count("messages"),
-                                     providerCount: 0, modelCount: 0, memoryCount: 0)
-            case .config, .memory:
-                let table = kind == .config ? "providers" : "memory_items"
-                guard try db.tableExists(table) || (db.tableExists("json_blobs") && !db.tableExists(kind == .config ? "memory_items" : "providers")) else {
-                    throw DatabaseRecoveryError.unsupportedSchema
+        try withReadOnlyInspectionQueue(at: url, encrypted: encrypted) { queue in
+            try queue.read { db in
+                func count(_ table: String, filter: String = "") throws -> Int {
+                    guard try db.tableExists(table) else { return 0 }
+                    return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(table.quotedDatabaseIdentifier) \(filter)") ?? 0
                 }
-                let providerCount = try count("providers")
-                if kind == .config, providerCount == 0, try db.tableExists("json_blobs"),
-                   let legacy = try? legacyQuarantineProviders(in: db), !legacy.isEmpty {
-                    return .readable(sessionCount: 0, messageCount: 0, providerCount: legacy.count,
-                                     modelCount: legacy.reduce(0) { $0 + $1.models.count }, memoryCount: 0)
+                switch kind {
+                case .chat:
+                    guard try db.tableExists("sessions") else { throw DatabaseRecoveryError.unsupportedSchema }
+                    let columns = Set(try db.columns(in: "sessions").map(\.name))
+                    var conditions: [String] = []
+                    if columns.contains("is_temporary") { conditions.append("is_temporary = 0") }
+                    if columns.contains("container_session_id") { conditions.append("container_session_id IS NULL") }
+                    let filter = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
+                    return try .readable(sessionCount: count("sessions", filter: filter), messageCount: count("messages"),
+                                         providerCount: 0, modelCount: 0, memoryCount: 0)
+                case .config, .memory:
+                    let table = kind == .config ? "providers" : "memory_items"
+                    guard try db.tableExists(table) || (db.tableExists("json_blobs") && !db.tableExists(kind == .config ? "memory_items" : "providers")) else {
+                        throw DatabaseRecoveryError.unsupportedSchema
+                    }
+                    let providerCount = try count("providers")
+                    if kind == .config, providerCount == 0, try db.tableExists("json_blobs"),
+                       let legacy = try? legacyQuarantineProviders(in: db), !legacy.isEmpty {
+                        return .readable(sessionCount: 0, messageCount: 0, providerCount: legacy.count,
+                                         modelCount: legacy.reduce(0) { $0 + $1.models.count }, memoryCount: 0)
+                    }
+                    return try .readable(sessionCount: 0, messageCount: 0, providerCount: providerCount,
+                                         modelCount: count("provider_models"), memoryCount: count("memory_items"))
                 }
-                return try .readable(sessionCount: 0, messageCount: 0, providerCount: providerCount,
-                                     modelCount: count("provider_models"), memoryCount: count("memory_items"))
             }
         }
     }

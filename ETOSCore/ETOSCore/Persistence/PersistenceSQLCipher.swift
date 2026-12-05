@@ -96,6 +96,79 @@ extension Persistence {
         return configuration
     }
 
+    static func makeReadOnlyInspectionConfiguration(
+        encrypted: Bool,
+        qos: DispatchQoS.QoSClass = .userInitiated,
+        passphrase: Data? = nil
+    ) -> Configuration {
+        var configuration = makePlainDatabaseConfiguration(qos: qos, readonly: false)
+        configuration.prepareDatabase { db in
+            if encrypted {
+                if let passphrase {
+                    try prepareSQLCipher(db, passphrase: passphrase)
+                } else {
+                    try prepareSQLCipher(db)
+                }
+            }
+            try db.execute(sql: "PRAGMA query_only=ON")
+        }
+        return configuration
+    }
+
+    /// 以只读语义访问已有 SQLite 数据库（兼容干净关闭后缺少 `-wal`/`-shm` 的 WAL 库）。
+    ///
+    /// SQLite 打开 WAL 模式数据库时，若无 `-wal` 且以 `SQLITE_OPEN_READONLY` 打开，首次查询会返回 `SQLITE_CANTOPEN (14)`。
+    /// 本入口先确认主文件存在（绝不顺带建空库）：存在 `-wal` 时优先 `readonly: true` 避免关闭时触发额外 checkpoint；
+    /// 不存在 `-wal` 时使用可建 `-shm` 的连接并立即启用 `PRAGMA query_only=ON`，必要时自动在两者间回退。
+    static func withReadOnlyInspectionQueue<T>(
+        at url: URL,
+        encrypted: Bool,
+        qos: DispatchQoS.QoSClass = .userInitiated,
+        passphrase: Data? = nil,
+        _ body: (DatabaseQueue) throws -> T
+    ) throws -> T {
+        guard try databaseFileIsPresent(at: url) else {
+            throw DatabaseError(resultCode: .SQLITE_CANTOPEN)
+        }
+        let hasWAL = (try? attributesIfPresent(at: URL(fileURLWithPath: url.path + "-wal"))) != nil
+        let primaryConfig: Configuration
+        let fallbackConfig: Configuration
+        let primaryMayCreateSidecars: Bool
+        if hasWAL {
+            primaryConfig = encrypted
+                ? makeEncryptedDatabaseConfiguration(qos: qos, readonly: true, passphrase: passphrase)
+                : makePlainDatabaseConfiguration(qos: qos, readonly: true)
+            fallbackConfig = makeReadOnlyInspectionConfiguration(encrypted: encrypted, qos: qos, passphrase: passphrase)
+            primaryMayCreateSidecars = false
+        } else {
+            primaryConfig = makeReadOnlyInspectionConfiguration(encrypted: encrypted, qos: qos, passphrase: passphrase)
+            fallbackConfig = encrypted
+                ? makeEncryptedDatabaseConfiguration(qos: qos, readonly: true, passphrase: passphrase)
+                : makePlainDatabaseConfiguration(qos: qos, readonly: true)
+            primaryMayCreateSidecars = true
+        }
+
+        func run(with config: Configuration, mayCreateSidecars: Bool) throws -> T {
+            let queue = try DatabaseQueue(path: url.path, configuration: config)
+            defer {
+                try? queue.close()
+                if mayCreateSidecars {
+                    try? protectDatabaseFiles(at: url)
+                }
+            }
+            return try body(queue)
+        }
+
+        do {
+            return try run(with: primaryConfig, mayCreateSidecars: primaryMayCreateSidecars)
+        } catch let error as DatabaseError
+            where error.resultCode == .SQLITE_CANTOPEN
+                || error.resultCode == .SQLITE_READONLY
+                || error.resultCode == .SQLITE_PERM {
+            return try run(with: fallbackConfig, mayCreateSidecars: !primaryMayCreateSidecars)
+        }
+    }
+
     static func isDatabaseHealthy(at url: URL, encrypted: Bool? = nil, passphrase: Data? = nil) -> Bool {
         do {
             guard try databaseFileIsPresent(at: url) else { return true }
@@ -107,13 +180,11 @@ extension Persistence {
     }
 
     static func checkDatabaseIntegrity(at url: URL, encrypted: Bool, passphrase: Data? = nil) throws {
-        let config = encrypted ? makeEncryptedDatabaseConfiguration(readonly: true, passphrase: passphrase)
-            : makePlainDatabaseConfiguration(readonly: true)
-        let queue = try DatabaseQueue(path: url.path, configuration: config)
-        defer { try? queue.close() }
-        try queue.read { db in
-            guard try String.fetchOne(db, sql: "PRAGMA quick_check(1)") == "ok" else {
-                throw DatabaseRecoveryError.integrityCheckFailed
+        try withReadOnlyInspectionQueue(at: url, encrypted: encrypted, passphrase: passphrase) { queue in
+            try queue.read { db in
+                guard try String.fetchOne(db, sql: "PRAGMA quick_check(1)") == "ok" else {
+                    throw DatabaseRecoveryError.integrityCheckFailed
+                }
             }
         }
     }
@@ -159,14 +230,13 @@ extension Persistence {
             return
         }
 
-        let sourceConfiguration = makePlainDatabaseConfiguration(readonly: true)
         let destinationConfiguration = makePlainDatabaseConfiguration()
-        let source = try DatabaseQueue(path: sourceURL.path, configuration: sourceConfiguration)
-        defer { try? source.close() }
         let destination = try DatabaseQueue(path: destinationURL.path, configuration: destinationConfiguration)
         defer { try? destination.close() }
 
-        try source.backup(to: destination)
+        try withReadOnlyInspectionQueue(at: sourceURL, encrypted: false) { source in
+            try source.backup(to: destination)
+        }
         try destination.writeWithoutTransaction { db in
             try db.execute(sql: "PRAGMA journal_mode=DELETE")
             try db.execute(sql: "PRAGMA synchronous=FULL")
@@ -195,11 +265,47 @@ extension Persistence {
         readOnly: Bool,
         operation: (Database) throws -> T
     ) throws -> T {
-        let queue = try makeRawSQLiteQueue(at: databaseURL, readOnly: readOnly)
-        defer { try? queue.close() }
         if readOnly {
-            return try queue.read(operation)
+            let preferEncrypted = databaseEncryptionHasStoredPassphrase() && shouldPreferEncryptedRawSQLiteConnection(at: databaseURL)
+            let attempts: [Bool] = databaseEncryptionHasStoredPassphrase()
+                ? (preferEncrypted ? [true, false] : [false, true])
+                : [false]
+            var lastOpenError: Error?
+            for encrypted in attempts {
+                enum StepResult {
+                    case opened(T)
+                    case openFailed(Error)
+                }
+                let result: StepResult = try {
+                    do {
+                        return try withReadOnlyInspectionQueue(at: databaseURL, encrypted: encrypted) { queue in
+                            do {
+                                try queue.read { db in
+                                    _ = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master")
+                                }
+                            } catch {
+                                return .openFailed(error)
+                            }
+                            return .opened(try queue.read(operation))
+                        }
+                    } catch {
+                        return .openFailed(error)
+                    }
+                }()
+                switch result {
+                case .opened(let value):
+                    return value
+                case .openFailed(let error):
+                    lastOpenError = error
+                }
+            }
+            throw RawSQLiteConnectionError.openFailed(
+                lastOpenError?.localizedDescription
+                    ?? NSLocalizedString("打开数据库失败。", comment: "SQLite open database failure")
+            )
         }
+        let queue = try makeRawSQLiteQueue(at: databaseURL, readOnly: false)
+        defer { try? queue.close() }
         return try queue.writeWithoutTransaction(operation)
     }
 

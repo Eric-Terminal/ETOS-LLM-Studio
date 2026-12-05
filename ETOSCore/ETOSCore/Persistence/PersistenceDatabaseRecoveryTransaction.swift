@@ -83,21 +83,19 @@ extension Persistence {
     }
 
     private static func activeDatabaseContainsData(at url: URL) throws -> Bool {
-        let configuration = databaseEncryptionHasStoredPassphrase() ? makeEncryptedDatabaseConfiguration(readonly: true)
-            : makePlainDatabaseConfiguration(readonly: true)
-        let queue = try DatabaseQueue(path: url.path, configuration: configuration)
-        defer { try? queue.close() }
-        return try queue.read { db in
-            // 配置项、文件夹、画像等也属于用户数据；跳过派生索引和迁移标记即可判断纯空库。
-            let tables = try String.fetchAll(db, sql: """
-                SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table'
-                AND name NOT GLOB 'sqlite_*' AND name NOT IN
-                ('grdb_migrations', '_etos_launch_backup_revision', 'sync_database_metadata', 'messages_fts_rows')
-                """)
-            for table in tables {
-                if try Int.fetchOne(db, sql: "SELECT 1 FROM \(table.quotedDatabaseIdentifier) LIMIT 1") != nil { return true }
+        try withReadOnlyInspectionQueue(at: url, encrypted: databaseEncryptionHasStoredPassphrase()) { queue in
+            try queue.read { db in
+                // 配置项、文件夹、画像等也属于用户数据；跳过派生索引和迁移标记即可判断纯空库。
+                let tables = try String.fetchAll(db, sql: """
+                    SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table'
+                    AND name NOT GLOB 'sqlite_*' AND name NOT IN
+                    ('grdb_migrations', '_etos_launch_backup_revision', 'sync_database_metadata', 'messages_fts_rows')
+                    """)
+                for table in tables {
+                    if try Int.fetchOne(db, sql: "SELECT 1 FROM \(table.quotedDatabaseIdentifier) LIMIT 1") != nil { return true }
+                }
+                return false
             }
-            return false
         }
     }
 

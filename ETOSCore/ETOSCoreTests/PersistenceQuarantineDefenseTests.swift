@@ -747,4 +747,89 @@ extension PersistenceTests {
             }
         }
     }
+
+    @Test("干净关闭后缺少 WAL 侧文件的三个 WAL 分库可正常通过启动检查、只读预览、备份与隔离恢复")
+    func cleanlyClosedWALDatabasesPassLaunchCheckAndReadOnlyInspection() throws {
+        try withAutoRecoveryTestStores {
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            let session = ChatSession(id: UUID(), name: "干净关闭的会话", isTemporary: false)
+            let provider = Provider(name: "干净关闭的提供商", baseURL: "https://example.com", apiKeys: [], apiFormat: "openai-compatible",
+                                    models: [Model(modelName: "测试模型")])
+            Persistence.saveChatSessions([session])
+            Persistence.saveMessages([ChatMessage(role: .user, content: "仍在主库中的消息")], for: session.id)
+            ConfigLoader.saveProvider(provider)
+            let memory = try #require(Persistence.activeAuxiliaryStore(kind: .memory))
+            try memory.write { db in
+                try db.execute(sql: """
+                    INSERT INTO memory_items(id, content, embedding_data, created_at, is_archived)
+                    VALUES (?, '干净关闭的记忆', X'00000000', 0, 0)
+                    """, arguments: [UUID().uuidString])
+            }
+
+            try Persistence.closeActiveStoresForSnapshotRestore()
+            Persistence.resetGRDBStoreForTests()
+
+            for kind in Persistence.LaunchDatabaseKind.allCases {
+                let url = Persistence.databaseURL(for: kind)
+                Persistence.removeSQLiteSidecars(at: url)
+                let header = try Data(contentsOf: url).prefix(20)
+                #expect(Array(header.suffix(2)) == [2, 2])
+                try Persistence.checkDatabaseIntegrity(at: url, encrypted: false)
+                let tableCount: Int = try Persistence.withRawDatabase(at: url, readOnly: true) { db in
+                    try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM sqlite_master") ?? 0
+                }
+                #expect(tableCount > 0)
+            }
+
+            try Persistence.withQuarantineWorkingDirectory { directory in
+                let backup = directory.appendingPathComponent("chat-backup.sqlite")
+                try Persistence.copyDatabaseForLaunchBackup(
+                    sourceURL: Persistence.databaseURL(for: .chat),
+                    destinationURL: backup,
+                    encrypted: false,
+                    destinationEncrypted: false
+                )
+                try Persistence.checkDatabaseIntegrity(at: backup, encrypted: false)
+            }
+
+            Persistence.bootstrapGRDBStoreOnLaunch()
+            #expect(Persistence.currentLaunchUnavailableIssue() == nil)
+            #expect(Persistence.currentLaunchRecoveryRequest() == nil)
+            #expect(Persistence.loadChatSessions().map(\.id) == [session.id])
+            #expect(ConfigLoader.readProviders()?.map(\.id) == [provider.id])
+
+            let chatStore = try #require(Persistence.activeGRDBStore())
+            try chatStore.dbPool.barrierWriteWithoutTransaction { db in
+                _ = try db.checkpoint(.truncate)
+            }
+            let archived = try archiveForAutoRecovery(.chat)
+            Persistence.removeSQLiteSidecars(at: archived.url)
+            try chatStore.dbPool.write { db in
+                try db.execute(sql: "DELETE FROM messages")
+                try db.execute(sql: "DELETE FROM sessions")
+            }
+            let suggestion = try #require(Persistence.suggestedQuarantinedDatabaseRecovery())
+            #expect(suggestion.items.map(\.id) == [archived.id])
+            _ = try Persistence.restoreQuarantinedDatabases(ids: [archived.id])
+            #expect(Persistence.loadChatSessions().map(\.id) == [session.id])
+        }
+    }
+
+    @Test("干净关闭后缺少 WAL 侧文件的加密 WAL 库可通过完整性检查")
+    func cleanlyClosedEncryptedWALDatabasePassesIntegrityCheck() throws {
+        try Persistence.withQuarantineWorkingDirectory { directory in
+            let encryptedURL = directory.appendingPathComponent("encrypted-wal.sqlite")
+            let passphrase = Data(UUID().uuidString.utf8)
+            let config = Persistence.makeEncryptedDatabaseConfiguration(passphrase: passphrase)
+            let pool = try DatabasePool(path: encryptedURL.path, configuration: config)
+            try pool.write { db in
+                try db.execute(sql: "CREATE TABLE secret(v TEXT); INSERT INTO secret VALUES ('ok')")
+            }
+            try pool.close()
+            Persistence.removeSQLiteSidecars(at: encryptedURL)
+
+            try Persistence.checkDatabaseIntegrity(at: encryptedURL, encrypted: true, passphrase: passphrase)
+            #expect(Persistence.isDatabaseHealthy(at: encryptedURL, encrypted: true, passphrase: passphrase))
+        }
+    }
 }
