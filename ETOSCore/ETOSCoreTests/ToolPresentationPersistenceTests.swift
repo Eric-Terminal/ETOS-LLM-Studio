@@ -50,7 +50,7 @@ struct ToolPresentationPersistenceTests {
     func defaultsAndLimits() {
         let keys: [AppConfigKey] = [.toolPresentationMode, .toolDeferredDeliveryTransport, .toolPresentationAutoThreshold,
                                     .toolSchemaCompactionMaxBytes, .toolSchemaCompactionEnabled]
-        #expect(keys.allSatisfy(\.participatesInSync))
+        #expect(keys.allSatisfy { $0.participatesInSync })
         #expect(keys.allSatisfy { !WatchSyncLocalConfiguration.isDeviceLocalKey($0.rawValue) && SyncEngine.isCandidateAppStorageKey($0.rawValue) })
         #expect(keys.map(\.defaultValue) == [.text("automatic"), .text("gateway"), .integer(8), .integer(5000), .bool(true)])
         #expect(AppConfigStore.normalizedIntegerValue(-1, for: .toolPresentationAutoThreshold) == 1)

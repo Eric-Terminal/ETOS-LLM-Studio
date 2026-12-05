@@ -92,10 +92,14 @@ extension Persistence {
 
     @discardableResult
     public static func deleteAppConfig(key: String) -> Bool {
-        withConfigDatabaseWrite { db in
+        let deleted = withConfigDatabaseWrite { db in
             try db.execute(sql: "DELETE FROM app_config WHERE key = ?", arguments: [key])
             return true
         } ?? false
+        if deleted, let configKey = AppConfigKey(rawValue: key) {
+            AppConfigStore.snapshotCache.set(configKey.defaultValue.anyValue, for: configKey)
+        }
+        return deleted
     }
 
     public static func loadAllAppConfigs() -> [(key: String, value: Any)] {
@@ -143,7 +147,7 @@ extension Persistence {
         valueInteger: Int?,
         typeHint: String
     ) -> Bool {
-        withConfigDatabaseWrite { db in
+        let didWrite = withConfigDatabaseWrite { db in
             try db.execute(
                 sql: """
                 INSERT INTO app_config (
@@ -173,5 +177,21 @@ extension Persistence {
             )
             return true
         } ?? false
+        if didWrite, let configKey = AppConfigKey(rawValue: key) {
+            let updatedValue: AppConfigValue
+            switch configKey.defaultValue {
+            case .bool(let defaultBool):
+                updatedValue = .bool(valueInteger.map { $0 != 0 } ?? defaultBool)
+            case .integer(let defaultInt):
+                updatedValue = .integer(valueInteger ?? defaultInt)
+            case .real(let defaultReal):
+                updatedValue = .real(valueReal ?? defaultReal)
+            case .text(let defaultText):
+                updatedValue = .text(valueText ?? defaultText)
+            }
+            let normalized = AppConfigStore.normalizedAppConfigValue(updatedValue, for: configKey)
+            AppConfigStore.snapshotCache.set(normalized.anyValue, for: configKey)
+        }
+        return didWrite
     }
 }

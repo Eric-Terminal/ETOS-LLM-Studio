@@ -67,7 +67,15 @@ struct ProviderTransferRuntimeTests {
             "提供商管理列表顶部不应再常驻发送单个提供商说明卡片"
         )
         let indexPath = IndexPath(item: providers.count - 1, section: 0)
+        host.view.layoutIfNeeded()
+        list.layoutIfNeeded()
         list.scrollToItem(at: indexPath, at: .bottom, animated: false)
+        list.layoutIfNeeded()
+        let bottomOffsetY = max(0, list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height)
+        if bottomOffsetY > list.contentOffset.y {
+            list.setContentOffset(CGPoint(x: list.contentOffset.x, y: bottomOffsetY), animated: false)
+            list.layoutIfNeeded()
+        }
         try await waitUntil { list.cellForItem(at: indexPath) != nil }
         #expect(list.contentOffset.y > 0, "必须从已滚动的列表底部触发，覆盖旧提示被遮住的问题")
         #expect(list.dataSource?.collectionView?(list, canMoveItemAt: indexPath) != true,
@@ -108,7 +116,12 @@ struct ProviderTransferRuntimeTests {
                 && $0.value(forKey: "accessibilityIdentifier") as? String == "provider.transfer.done"
         })
         try #require(done.accessibilityActivate())
-        try await waitUntil { GuideContextCoordinator.shared.activePage?.id.rawValue == "provider-list" }
+        try await waitUntil {
+            GuideContextCoordinator.shared.activePage?.id.rawValue == "provider-list"
+                && host.presentedViewController == nil
+        }
+        host.view.layoutIfNeeded()
+        list.layoutIfNeeded()
         #expect(list.indexPathsForVisibleItems.contains(indexPath), "关闭面板后应保留原列表位置")
     }
 

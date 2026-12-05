@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 #if os(iOS) || os(macOS)

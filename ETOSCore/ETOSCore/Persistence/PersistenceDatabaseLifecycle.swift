@@ -221,14 +221,24 @@ extension Persistence {
 
     static func resetGRDBStoreForTests() {
         grdbStoreLock.lock()
+        let previousChatStore = cachedGRDBStore
         cachedGRDBStore = nil
         lastGRDBStoreInitializationFailedAt = nil
         grdbStoreLock.unlock()
 
         auxiliaryStoreLock.lock()
+        let previousAuxStores = Array(cachedAuxiliaryStores.values)
         cachedAuxiliaryStores.removeAll()
         lastAuxiliaryStoreInitializationFailedAt.removeAll()
         auxiliaryStoreLock.unlock()
+
+        previousChatStore?.flushPendingMessageWrites()
+        _ = try? previousChatStore?.dbPool.writeWithoutTransaction { try $0.checkpoint(.truncate) }
+        try? previousChatStore?.dbPool.close()
+        for store in previousAuxStores {
+            _ = try? store.dbPool.writeWithoutTransaction { try $0.checkpoint(.truncate) }
+            try? store.dbPool.close()
+        }
 
         launchBackupAndRecoveryLock.lock()
         hasPreparedLaunchDatabases = false

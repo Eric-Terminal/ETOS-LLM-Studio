@@ -474,17 +474,19 @@ struct ChatLongConversationRuntimeTests {
                     .environment(\.scenePhase, .active)
             }
         )
+        let previousKeyWindow = windowScene.windows.first(where: \.isKeyWindow)
         let host = UIHostingController(rootView: rootView)
         let window = UIWindow(windowScene: windowScene)
         window.frame = CGRect(origin: .zero, size: windowSize)
         window.rootViewController = host
-        window.isHidden = false
+        window.makeKeyAndVisible()
         host.view.frame = window.bounds
         await settleLayout(host.view, duration: 0.8)
 
         fixtureCreated = true
         return HostedChatFixture(
             window: window,
+            previousKeyWindow: previousKeyWindow,
             host: host,
             chatService: chatService,
             viewModel: viewModel,
@@ -645,6 +647,7 @@ struct ChatLongConversationRuntimeTests {
 @MainActor
 private final class HostedChatFixture {
     let window: UIWindow
+    weak var previousKeyWindow: UIWindow?
     let host: UIHostingController<AnyView>
     let chatService: ChatService
     let viewModel: ChatViewModel
@@ -653,6 +656,7 @@ private final class HostedChatFixture {
 
     init(
         window: UIWindow,
+        previousKeyWindow: UIWindow?,
         host: UIHostingController<AnyView>,
         chatService: ChatService,
         viewModel: ChatViewModel,
@@ -660,6 +664,7 @@ private final class HostedChatFixture {
         savedConfiguration: SavedChatConfiguration
     ) {
         self.window = window
+        self.previousKeyWindow = previousKeyWindow
         self.host = host
         self.chatService = chatService
         self.viewModel = viewModel
@@ -683,6 +688,7 @@ private final class HostedChatFixture {
     func dispose() {
         window.isHidden = true
         window.rootViewController = nil
+        previousKeyWindow?.makeKeyAndVisible()
         savedConfiguration.restore(to: AppConfigStore.shared)
     }
 

@@ -146,12 +146,15 @@ extension Persistence {
         var closeError: Error?
         do {
             chatStore?.flushPendingMessageWrites()
+            // GRDB DatabasePool.close 先关 writer 后关只读 reader（GRDB #739），关闭前显式归并 WAL 确保主库完整。
+            _ = try? chatStore?.dbPool.writeWithoutTransaction { try $0.checkpoint(.truncate) }
             try chatStore?.dbPool.close()
         } catch {
             closeError = error
         }
         for store in auxiliaryStores {
             do {
+                _ = try? store.dbPool.writeWithoutTransaction { try $0.checkpoint(.truncate) }
                 try store.dbPool.close()
             } catch {
                 closeError = closeError ?? error

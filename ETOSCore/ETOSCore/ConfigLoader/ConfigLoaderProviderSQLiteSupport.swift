@@ -65,19 +65,22 @@ extension ConfigLoader {
     static func replaceProvidersInRelationalStore(_ db: Database, providers: [Provider]) throws {
         try ProviderBalanceStore.invalidateChangedAccounts(providers, in: db)
         try clearProviderChildTables(db)
-        // 配置保存会重建子表，保留仍存在的父行，以免级联清除本机余额快照。
+        // 配置保存会重建子表，保留仍存在的父行，以免级联清除本机余额快照；同批重复 ID 仍走插入触发唯一约束回滚。
         let retained = Set(providers.map { $0.id.uuidString })
-        for id in try String.fetchAll(db, sql: "SELECT id FROM providers") where !retained.contains(id) {
+        let existingIDs = Set(try String.fetchAll(db, sql: "SELECT id FROM providers"))
+        for id in existingIDs where !retained.contains(id) {
             try db.execute(sql: "DELETE FROM providers WHERE id = ?", arguments: [id])
         }
 
         let now = Date().timeIntervalSince1970
+        var seenProviderIDs = Set<String>()
         for provider in providers {
+            let providerID = provider.id.uuidString
             let normalizedAPIKeys = ProviderCredentialStore.normalizeAPIKeys(provider.apiKeys)
             let proxy = provider.proxyConfiguration
 
             var providerRecord = RelationalProviderRecord(
-                id: provider.id.uuidString,
+                id: providerID,
                 name: provider.name,
                 baseURL: provider.baseURL,
                 chatEndpointPath: provider.normalizedChatEndpointPath,
@@ -94,7 +97,11 @@ extension ConfigLoader {
                 proxyPassword: proxy?.password,
                 updatedAt: now
             )
-            try providerRecord.save(db)
+            if seenProviderIDs.insert(providerID).inserted, existingIDs.contains(providerID) {
+                try providerRecord.update(db)
+            } else {
+                try providerRecord.insert(db)
+            }
 
             for (index, apiKey) in normalizedAPIKeys.enumerated() {
                 var apiKeyRecord = RelationalProviderAPIKeyRecord(

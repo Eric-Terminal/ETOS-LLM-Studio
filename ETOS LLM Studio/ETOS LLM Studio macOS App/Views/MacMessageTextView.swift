@@ -32,11 +32,11 @@ struct MacMessageTextView: View {
 
     @ViewBuilder private var nativeText: some View {
         if let blocks = text.layoutBlocks {
-            LazyVStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
                 ForEach(blocks.indices, id: \.self) { index in
                     let block = blocks[index]
                     if let markdown = block.markdown { styledMarkdown(markdown) }
-                    else { ETPagedTextContent(text: block.source) { Text(verbatim: $0) } }
+                    else { ETPagedTextContent(text: block.source, precomputedPagination: block.pagination) { Text(verbatim: $0) } }
                 }
             }
         } else if let markdown = text.markdown {

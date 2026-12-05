@@ -273,7 +273,10 @@ private func prepareConfigDatabase(
             "v22_add_provider_model_prompt",
             "v23_add_provider_multi_key_configuration",
             "v24_add_mcp_tool_description_overrides",
-            "v25_configurable_chat_model_picker"
+            "v25_configurable_chat_model_picker",
+            "v26_add_provider_response_field_mappings",
+            "v27_add_provider_balance_query",
+            "v28_add_mcp_tool_presentation"
         ]
         for migration in appliedMigrations + migrationsAfterV4 {
             try db.execute(

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import GRDB
 import Testing
@@ -57,12 +58,15 @@ struct WatchdogRegressionTests {
             let previous = store.loadMessages(for: a.id)
             store.saveChatSessions([b, a])
             store.saveMessages(previous + [appended], for: a.id)
-            #expect(try !store.commitSyncedSession(a, messages: [], replacing: a, expectedMessages: previous))
-            #expect(try !store.deleteSyncedSession(replacing: SyncedSession(session: a, messages: previous)))
+            let overwriteStale = try store.commitSyncedSession(a, messages: [], replacing: a, expectedMessages: previous)
+            let deleteStale = try store.deleteSyncedSession(replacing: SyncedSession(session: a, messages: previous))
+            #expect(!overwriteStale)
+            #expect(!deleteStale)
             #expect(store.loadMessages(for: a.id).map(\.id) == [initial.id, appended.id])
             #expect(store.loadChatSession(id: b.id) == b)
             let c = ChatSession(id: UUID(), name: "同步新会话")
-            #expect(try store.commitSyncedSession(c, messages: [], replacing: nil, expectedMessages: []))
+            let insertedC = try store.commitSyncedSession(c, messages: [], replacing: nil, expectedMessages: [])
+            #expect(insertedC)
             // UI 仍握有同步前的列表，下一次聊天保存也不能反向删除刚导入的记录。
             store.saveChatSessions([a, b], removingUnlisted: false)
             #expect(Set(store.loadChatSessions().map(\.id)) == [a.id, b.id, c.id])

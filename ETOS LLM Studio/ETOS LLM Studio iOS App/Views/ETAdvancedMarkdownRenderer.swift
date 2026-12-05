@@ -92,14 +92,19 @@ struct ETAdvancedMarkdownRenderer: View {
                     streamingDisplayMode: streamingDisplayMode
                 )
             } else if enableMarkdown, let blocks = effectivePreparedContent?.layoutBlocks, effectivePreparedContent.map(shouldUseWebRenderer) != true {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                     ForEach(blocks.indices, id: \.self) { index in
                         let block = blocks[index]
                         if let markdown = block.markdown {
                             markdownTextView(markdownContent: markdown, sampleText: String(block.source.prefix(128)),
                                              textColor: textColor, fontScale: fontScale, lineSpacing: lineSpacing)
                         } else {
-                            plainTextView(block.source, textColor: textColor, lineSpacing: lineSpacing)
+                            plainTextView(
+                                block.source,
+                                precomputedPagination: block.pagination,
+                                textColor: textColor,
+                                lineSpacing: lineSpacing
+                            )
                         }
                     }
                 }
@@ -233,8 +238,13 @@ struct ETAdvancedMarkdownRenderer: View {
     }
 
     @ViewBuilder
-    private func plainTextView(_ text: String, textColor: Color, lineSpacing: CGFloat) -> some View {
-        ETPagedTextContent(text: text) { page in
+    private func plainTextView(
+        _ text: String,
+        precomputedPagination: ChatTextPagination? = nil,
+        textColor: Color,
+        lineSpacing: CGFloat
+    ) -> some View {
+        ETPagedTextContent(text: text, precomputedPagination: precomputedPagination) { page in
             Text(page).etFont(.body, sampleText: page)
         }
             .lineSpacing(lineSpacing)

@@ -91,7 +91,6 @@ extension BrowserLocalSchemeHandler {
         let register = NSSelectorFromString("setURLSchemeHandler:forURLScheme:")
         let initialize = NSSelectorFromString("initWithFrame:configuration:")
         guard let configurationClass = NSClassFromString("WKWebViewConfiguration") as? NSObject.Type,
-              let handlerProtocol = NSProtocolFromString("WKURLSchemeHandler"),
               let allocateMethod = class_getClassMethod(webViewClass, NSSelectorFromString("alloc")),
               let initializeMethod = class_getInstanceMethod(webViewClass, initialize) else {
             // 旧运行时缺少本地协议接口时，仍保留原有的普通网页浏览能力。
@@ -99,7 +98,10 @@ extension BrowserLocalSchemeHandler {
         }
         let configuration = configurationClass.init()
         guard configuration.responds(to: register) else { return webViewClass.init() }
-        class_addProtocol(BrowserLocalSchemeHandler.self, handlerProtocol)
+        // WebKit 内部无类采纳该客户端回调协议时，ObjC 运行时不会生成同名 Protocol 元数据；方法选择器已由本类完整提供。
+        if let handlerProtocol = NSProtocolFromString("WKURLSchemeHandler") {
+            class_addProtocol(BrowserLocalSchemeHandler.self, handlerProtocol)
+        }
         let handler = BrowserLocalSchemeHandler(sessionID: sessionID)
         configuration.perform(register, with: handler, with: BrowserLocalResource.scheme as NSString)
 

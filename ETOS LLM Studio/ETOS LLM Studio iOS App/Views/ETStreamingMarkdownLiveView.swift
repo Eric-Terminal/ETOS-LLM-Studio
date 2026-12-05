@@ -128,7 +128,7 @@ struct ETIOSStreamingMarkdownLiveView: View {
         Group {
             if let snapshot = renderSnapshot {
                 let visibleCommittedBlocks = Array(snapshot.committedBlocks.suffix(ChatTextPagination.maximumLineBreaksPerPage))
-                LazyVStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
                     if let archivedPrefixText, !archivedPrefixText.isEmpty {
                         ETPagedTextContent(text: archivedPrefixText, presentation: .continuous) { page in
                             Text(page)

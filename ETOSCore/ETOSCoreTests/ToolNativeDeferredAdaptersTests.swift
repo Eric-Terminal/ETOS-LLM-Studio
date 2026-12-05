@@ -28,7 +28,8 @@ struct ToolNativeDeferredAdaptersTests {
     }
 
     private func payload(_ request: URLRequest) throws -> [String: Any] {
-        try #require(JSONSerialization.jsonObject(with: #require(request.httpBody)) as? [String: Any])
+        let body = try #require(request.httpBody)
+        return try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
     }
 
     @Test("按实际协议选择引擎，六条链路保持明确")
@@ -138,7 +139,8 @@ struct ToolNativeDeferredAdaptersTests {
         }
         var parser = ProviderResponseStreamParser(adapter: adapter, provider: model("gemini-interactions").provider)
         _ = parser.parse("data: {\"event_type\":\"step.start\",\"index\":0,\"step\":\(steps[0])}")
-        let delta = try #require(parser.parse(#"data: {"event_type":"step.delta","index":0,"delta":{"type":"arguments_delta","arguments":"{}"}}"#))
+        let parsedDelta = parser.parse(#"data: {"event_type":"step.delta","index":0,"delta":{"type":"arguments_delta","arguments":"{}"}}"#)
+        let delta = try #require(parsedDelta)
         #expect(delta.toolCallDeltas == nil && delta.providerResponseMetadata != nil)
         for response in [streamed, message] {
             let input = try #require(try payload(request(adapter, model("gemini-interactions"), messages: [response]))["input"] as? [[String: Any]])

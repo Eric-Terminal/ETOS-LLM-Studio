@@ -20,8 +20,10 @@ public enum ETTextPaginationPresentation: Sendable, Equatable {
 /// 各平台保留自己的文本样式和滚动容器，共享后台分页与单页布局边界。
 @MainActor
 public struct ETPagedTextContent<Content: View, ExportContent: View>: View {
+    private static var eagerContinuousPageLimit: Int { 16 }
     private let source: ChatTextPaginationSource
     private let presentation: ETTextPaginationPresentation
+    private let precomputedPagination: ChatTextPagination?
     private let content: (ChatTextPagination.Page) -> Content
     private let exportContent: () -> ExportContent
     @Environment(\.etFontExportPreparation) private var exportPreparation
@@ -31,11 +33,13 @@ public struct ETPagedTextContent<Content: View, ExportContent: View>: View {
     public init(
         text: String,
         presentation: ETTextPaginationPresentation = .continuous,
+        precomputedPagination: ChatTextPagination? = nil,
         @ViewBuilder content: @escaping (String) -> Content,
         @ViewBuilder exportContent: @escaping () -> ExportContent
     ) {
         self.source = .plain(text)
         self.presentation = presentation
+        self.precomputedPagination = precomputedPagination?.sourceText == text ? precomputedPagination : nil
         self.content = { content($0.text) }
         self.exportContent = exportContent
     }
@@ -48,8 +52,16 @@ public struct ETPagedTextContent<Content: View, ExportContent: View>: View {
     ) {
         self.source = .attributed(attributedText)
         self.presentation = presentation
+        self.precomputedPagination = nil
         self.content = { content($0.attributedText) }
         self.exportContent = exportContent
+    }
+
+    private var activePagination: ChatTextPagination? {
+        if let precomputedPagination {
+            return precomputedPagination
+        }
+        return model.pagination
     }
 
     public var body: some View {
@@ -99,16 +111,26 @@ public struct ETPagedTextContent<Content: View, ExportContent: View>: View {
             }
         }
         .task(id: source) {
+            guard precomputedPagination == nil else { return }
             await model.prepare(source: source)
         }
     }
 
     @ViewBuilder
     private var continuousContent: some View {
-        if let pages = model.pagination?.pages {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(pages.indices, id: \.self) { index in
-                    content(pages[index])
+        if let pages = activePagination?.pages {
+            // 常规长回复使用确定性 VStack，避免在聊天列表父级 LazyVStack 行内再套同向 LazyVStack 引发高度坍缩与整表重建。
+            if pages.count <= Self.eagerContinuousPageLimit {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(pages.indices, id: \.self) { index in
+                        content(pages[index])
+                    }
+                }
+            } else {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(pages.indices, id: \.self) { index in
+                        content(pages[index])
+                    }
                 }
             }
         } else {
@@ -118,7 +140,7 @@ public struct ETPagedTextContent<Content: View, ExportContent: View>: View {
 
     @ViewBuilder
     private func streamingTailContent(maxVisiblePages: Int) -> some View {
-        if let pages = model.pagination?.pages {
+        if let pages = activePagination?.pages {
             let visibleCount = max(1, maxVisiblePages)
             let startIndex = max(0, pages.count - visibleCount)
             VStack(alignment: .leading, spacing: 0) {
@@ -138,30 +160,35 @@ public struct ETPagedTextContent<Content: View, ExportContent: View>: View {
     }
 
     private func paginatedContent(showsInlineControls: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let page = model.currentPage {
-                content(page)
+        let pages = activePagination?.pages
+        let pageCount = pages?.count ?? 0
+        let safeIndex = pageCount > 0 ? min(max(0, model.selectedPageIndex), pageCount - 1) : 0
+        return VStack(alignment: .leading, spacing: 6) {
+            if let pages, !pages.isEmpty {
+                content(pages[safeIndex])
                     // 翻页后重新测量当前页并回到页首，不能沿用上一页的滚动偏移。
-                    .id(model.selectedPageIndex)
+                    .id(safeIndex)
 
-                if showsInlineControls, model.pageCount > 1 {
+                if showsInlineControls, pageCount > 1 {
                     HStack(spacing: 8) {
                         Button {
-                            model.selectPage(model.selectedPageIndex - 1)
+                            if safeIndex > 0 {
+                                model.selectPageWithLimit(safeIndex - 1, pageCount: pageCount)
+                            }
                         } label: {
                             Image(systemName: "chevron.left")
                                 .frame(minWidth: 28, minHeight: 24)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(model.selectedPageIndex == 0)
+                        .disabled(safeIndex == 0)
                         .accessibilityLabel(NSLocalizedString("上一页", value: "Previous page", comment: ""))
 
                         Text(
                             String(
                                 format: NSLocalizedString("第 %d / %d 页", value: "Page %d / %d", comment: ""),
-                                model.selectedPageIndex + 1,
-                                model.pageCount
+                                safeIndex + 1,
+                                pageCount
                             )
                         )
                         .font(.caption2)
@@ -170,14 +197,16 @@ public struct ETPagedTextContent<Content: View, ExportContent: View>: View {
                         .frame(maxWidth: .infinity)
 
                         Button {
-                            model.selectPage(model.selectedPageIndex + 1)
+                            if safeIndex + 1 < pageCount {
+                                model.selectPageWithLimit(safeIndex + 1, pageCount: pageCount)
+                            }
                         } label: {
                             Image(systemName: "chevron.right")
                                 .frame(minWidth: 28, minHeight: 24)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .disabled(model.selectedPageIndex + 1 == model.pageCount)
+                        .disabled(safeIndex + 1 == pageCount)
                         .accessibilityLabel(NSLocalizedString("下一页", value: "Next page", comment: ""))
                     }
                     .padding(.top, 2)
@@ -223,9 +252,16 @@ public extension ETPagedTextContent where ExportContent == Content {
     init(
         text: String,
         presentation: ETTextPaginationPresentation = .continuous,
+        precomputedPagination: ChatTextPagination? = nil,
         @ViewBuilder content: @escaping (String) -> Content
     ) {
-        self.init(text: text, presentation: presentation, content: content, exportContent: { content(text) })
+        self.init(
+            text: text,
+            presentation: presentation,
+            precomputedPagination: precomputedPagination,
+            content: content,
+            exportContent: { content(text) }
+        )
     }
 
     init(

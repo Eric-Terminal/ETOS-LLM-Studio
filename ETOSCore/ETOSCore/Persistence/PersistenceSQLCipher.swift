@@ -289,6 +289,7 @@ extension Persistence {
     private enum RawDatabaseReadStepResult<Value> {
         case opened(Value)
         case openFailed(Error)
+        case operationFailed(Error)
     }
 
     static func withRawDatabase<T>(
@@ -313,7 +314,11 @@ extension Persistence {
                             } catch {
                                 return .openFailed(error)
                             }
-                            return .opened(try queue.read(operation))
+                            do {
+                                return .opened(try queue.read(operation))
+                            } catch {
+                                return .operationFailed(error)
+                            }
                         }
                     } catch {
                         return .openFailed(error)
@@ -324,6 +329,8 @@ extension Persistence {
                     return value
                 case .openFailed(let error):
                     lastOpenError = error
+                case .operationFailed(let error):
+                    throw error
                 }
             }
             throw RawSQLiteConnectionError.openFailed(

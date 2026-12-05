@@ -19,6 +19,7 @@ struct ChatServiceShortcutToolTests {
         let originalProviders = ConfigLoader.loadProviders()
         let originalShortcutTools = ShortcutToolStore.loadTools()
         let originalGlobalSwitch = ShortcutToolManager.shared.chatToolsEnabled
+        let originalMCPGlobalSwitch = MCPManager.shared.chatToolsEnabled
 
         defer {
             for provider in ConfigLoader.loadProviders() {
@@ -30,7 +31,10 @@ struct ChatServiceShortcutToolTests {
             ShortcutToolStore.saveTools(originalShortcutTools)
             ShortcutToolManager.shared.setChatToolsEnabled(originalGlobalSwitch)
             ShortcutToolManager.shared.reloadFromDisk()
+            MCPManager.shared.setChatToolsEnabled(originalMCPGlobalSwitch)
         }
+
+        MCPManager.shared.setChatToolsEnabled(false)
 
         for provider in ConfigLoader.loadProviders() {
             ConfigLoader.deleteProvider(provider)
@@ -96,6 +100,7 @@ struct ChatServiceShortcutToolTests {
         let originalProviders = ConfigLoader.loadProviders()
         let originalShortcutTools = ShortcutToolStore.loadTools()
         let originalGlobalSwitch = ShortcutToolManager.shared.chatToolsEnabled
+        let originalMCPGlobalSwitch = MCPManager.shared.chatToolsEnabled
 
         defer {
             for provider in ConfigLoader.loadProviders() {
@@ -107,7 +112,10 @@ struct ChatServiceShortcutToolTests {
             ShortcutToolStore.saveTools(originalShortcutTools)
             ShortcutToolManager.shared.setChatToolsEnabled(originalGlobalSwitch)
             ShortcutToolManager.shared.reloadFromDisk()
+            MCPManager.shared.setChatToolsEnabled(originalMCPGlobalSwitch)
         }
+
+        MCPManager.shared.setChatToolsEnabled(false)
 
         for provider in ConfigLoader.loadProviders() {
             ConfigLoader.deleteProvider(provider)
@@ -173,6 +181,7 @@ struct ChatServiceShortcutToolTests {
         let originalProviders = ConfigLoader.loadProviders()
         let originalShortcutTools = ShortcutToolStore.loadTools()
         let originalGlobalSwitch = ShortcutToolManager.shared.chatToolsEnabled
+        let originalMCPGlobalSwitch = MCPManager.shared.chatToolsEnabled
 
         defer {
             for provider in ConfigLoader.loadProviders() {
@@ -184,7 +193,10 @@ struct ChatServiceShortcutToolTests {
             ShortcutToolStore.saveTools(originalShortcutTools)
             ShortcutToolManager.shared.setChatToolsEnabled(originalGlobalSwitch)
             ShortcutToolManager.shared.reloadFromDisk()
+            MCPManager.shared.setChatToolsEnabled(originalMCPGlobalSwitch)
         }
+
+        MCPManager.shared.setChatToolsEnabled(false)
 
         for provider in ConfigLoader.loadProviders() {
             ConfigLoader.deleteProvider(provider)

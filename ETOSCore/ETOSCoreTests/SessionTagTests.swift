@@ -41,7 +41,7 @@ struct SessionTagTests {
             Persistence.deleteSessionArtifacts(sessionID: session.id)
         }
         Persistence.resetGRDBStoreForTests()
-        removeIfExists(chatStoreSQLiteURL)
+        try? Persistence.removeSQLiteDatabaseAndSidecarsIfPresent(at: chatStoreSQLiteURL)
     }
 
     private func cleanupFileTagState(sessions: [ChatSession]) {

@@ -377,7 +377,10 @@ private func prepareConfigDatabaseBeforeV5(
             "v22_add_provider_model_prompt",
             "v23_add_provider_multi_key_configuration",
             "v24_add_mcp_tool_description_overrides",
-            "v25_configurable_chat_model_picker"
+            "v25_configurable_chat_model_picker",
+            "v26_add_provider_response_field_mappings",
+            "v27_add_provider_balance_query",
+            "v28_add_mcp_tool_presentation"
         ] {
             try db.execute(
                 sql: "INSERT OR IGNORE INTO grdb_migrations(identifier) VALUES (?)",

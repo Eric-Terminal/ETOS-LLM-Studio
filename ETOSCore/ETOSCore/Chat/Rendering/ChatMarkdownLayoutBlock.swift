@@ -4,6 +4,13 @@ import Foundation
 public struct ChatMarkdownLayoutBlock<Rendered: Equatable>: Equatable {
     public let source: String
     public let markdown: Rendered?
+    public let pagination: ChatTextPagination?
+
+    public init(source: String, markdown: Rendered?, pagination: ChatTextPagination? = nil) {
+        self.source = source
+        self.markdown = markdown
+        self.pagination = pagination
+    }
 
     public static func prepare(_ source: String, render: (String) -> Rendered) -> [Self]? {
         guard ChatTextPagination.requiresPaging(source) else { return nil }
@@ -11,7 +18,7 @@ public struct ChatMarkdownLayoutBlock<Rendered: Equatable>: Equatable {
         let blocks = split.committedBlocks + [split.activeBlock].compactMap { $0 }
         // 气泡本身是一行。父列表测量行高时也不能让成百上千个短块同时参与布局。
         if blocks.count > ChatTextPagination.maximumLineBreaksPerPage {
-            return [Self(source: source, markdown: nil)]
+            return [Self(source: source, markdown: nil, pagination: try? ChatTextPagination(text: source))]
         }
         return blocks.map { block in
             let useMarkdown: Bool
@@ -19,7 +26,10 @@ public struct ChatMarkdownLayoutBlock<Rendered: Equatable>: Equatable {
             case .fencedCode: useMarkdown = true
             default: useMarkdown = !ChatTextPagination.requiresPaging(block.source)
             }
-            return Self(source: block.source, markdown: useMarkdown ? render(block.source) : nil)
+            if useMarkdown {
+                return Self(source: block.source, markdown: render(block.source), pagination: nil)
+            }
+            return Self(source: block.source, markdown: nil, pagination: try? ChatTextPagination(text: block.source))
         }
     }
 }

@@ -2,7 +2,7 @@ import Combine
 import Foundation
 
 /// 限制一次原生文本布局的输入量；只切分显示内容，不改写消息或工具结果。
-public struct ChatTextPagination: Sendable {
+public struct ChatTextPagination: Sendable, Equatable {
     #if os(watchOS)
     public static let maximumCharactersPerPage = 480
     public static let maximumLineBreaksPerPage = 18
@@ -29,7 +29,7 @@ public struct ChatTextPagination: Sendable {
         return false
     }
 
-    public struct Page: Sendable {
+    public struct Page: Sendable, Equatable {
         public let text: String
         public let attributedText: AttributedString
     }
@@ -132,6 +132,11 @@ public final class ChatTextPaginationModel: ObservableObject {
     public var pageCount: Int { pagination?.pages.count ?? 0 }
 
     public func selectPage(_ index: Int) {
+        guard index >= 0, index < pageCount else { return }
+        selectedPageIndex = index
+    }
+
+    func selectPageWithLimit(_ index: Int, pageCount: Int) {
         guard index >= 0, index < pageCount else { return }
         selectedPageIndex = index
     }

@@ -466,6 +466,8 @@ struct ChatScrollMetricsObserver: UIViewRepresentable {
             let didEndStreaming = self.isStreaming && !isStreaming
             let didEndViewportTransition = self.isViewportTransitioning
                 && !isViewportTransitioning
+            let didEndProgrammaticScrollCommand = self.hasProgrammaticScrollCommand
+                && !hasProgrammaticScrollCommand
             self.isStreaming = isStreaming
             self.isViewportTransitioning = isViewportTransitioning
             self.hasProgrammaticScrollCommand = hasProgrammaticScrollCommand
@@ -510,7 +512,7 @@ struct ChatScrollMetricsObserver: UIViewRepresentable {
                 DispatchQueue.main.async { [weak self] in
                     self?.completeStreamingEndHandoff()
                 }
-            } else if didEndViewportTransition,
+            } else if (didEndViewportTransition || didEndProgrammaticScrollCommand),
                       isStreaming,
                       pendingStreamingLayoutSettle == nil {
                 cancelPendingViewportFollow()

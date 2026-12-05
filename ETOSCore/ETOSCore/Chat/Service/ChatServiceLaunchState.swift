@@ -207,10 +207,11 @@ extension ChatService {
         )
         guard shouldRestore else { return newTemporarySession }
 
-        let rawID = AppConfigStore.textValue(
-            for: .lastActiveSessionID,
-            legacyUserDefaultsKey: lastActiveSessionIDStorageKey
-        )
+        let rawID = Persistence.readAppConfigText(key: AppConfigKey.lastActiveSessionID.rawValue)
+            ?? AppConfigStore.textValue(
+                for: .lastActiveSessionID,
+                legacyUserDefaultsKey: lastActiveSessionIDStorageKey
+            )
         if !rawID.isEmpty,
            let sessionID = UUID(uuidString: rawID),
            let restored = loadedSessionsWithTemporary.first(where: { $0.id == sessionID }) {

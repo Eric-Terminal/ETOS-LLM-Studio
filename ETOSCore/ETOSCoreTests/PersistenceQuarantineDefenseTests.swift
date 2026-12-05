@@ -741,10 +741,14 @@ extension PersistenceTests {
                                                         passphrase: passphrase, destinationEncrypted: false)
             let restored = try DatabaseQueue(path: exported.path, configuration: Persistence.makePlainDatabaseConfiguration(readonly: true))
             defer { try? restored.close() }
-            try restored.read { db in
-                #expect(try String.fetchOne(db, sql: "SELECT value FROM marker") == "原始记录")
-                #expect(try Int.fetchOne(db, sql: "PRAGMA user_version") == 12)
+            let (marker, userVersion) = try restored.read { db in
+                (
+                    try String.fetchOne(db, sql: "SELECT value FROM marker"),
+                    try Int.fetchOne(db, sql: "PRAGMA user_version")
+                )
             }
+            #expect(marker == "原始记录")
+            #expect(userVersion == 12)
         }
     }
 
