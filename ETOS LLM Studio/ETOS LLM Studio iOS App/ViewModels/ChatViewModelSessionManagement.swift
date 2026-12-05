@@ -165,31 +165,30 @@ extension ChatViewModel {
         return DailyPulseManager.shared.saveCardAsSession(cardID: card.id, runID: runID)
     }
 
-    func continueDailyPulseCard(_ card: DailyPulseCard, from runID: UUID) {
-        let existing = card.savedSessionID.flatMap { id in chatSessions.first { $0.id == id } }
-        guard let session = existing
-            ?? DailyPulseManager.shared.saveCardAsSession(cardID: card.id, runID: runID) else { return }
-        Task { [weak self] in
-            guard let self else { return }
-            await chatService.selectSession(session)
-            guard chatService.currentSessionSubject.value?.id == session.id else { return }
-            userInput = DailyPulseManager.defaultContinuationPrompt(for: card)
-            NotificationCenter.default.post(name: .requestSwitchToChatTab, object: nil)
-        }
+    func continueDailyPulseCard(_ card: DailyPulseCard, from runID: UUID) async -> UUID? {
+        guard let session = await DailyPulseManager.shared.saveCardAsSessionInBackground(cardID: card.id, runID: runID) else { return nil }
+        let prompt = await Task.detached { DailyPulseManager.defaultContinuationPrompt(for: card) }.value
+        return await appendPulseDraft(prompt, to: session.id) ? session.id : nil
+    }
+
+    func continueDailyPulseCard(_ card: DailyPulseCard, from runID: UUID, target: DailyPulseContinuationTarget,
+                                text: DailyPulseContinuationText) async -> UUID? {
+        let session = await DailyPulseManager.shared.continueCard(card, runID: runID, target: target, text: text,
+            isAllowed: { AppLockManager.shared.state != .locked }, appendDraft: { addition in
+                self.userInput = DailyPulseContinuationText.appending(addition, to: self.userInput)
+            })
+        return session?.id
     }
 
     func applyDailyPulseContinuation(sessionID: UUID, prompt: String) {
-        if let session = chatSessions.first(where: { $0.id == sessionID })
-            ?? chatService.chatSessionsSubject.value.first(where: { $0.id == sessionID }) {
-            Task { [weak self] in
-                guard let self else { return }
-                await chatService.selectSession(session)
-                guard chatService.currentSessionSubject.value?.id == session.id else { return }
-                userInput = prompt
-            }
-        } else {
-            userInput = prompt
-        }
+        Task { [weak self] in _ = await self?.appendPulseDraft(prompt, to: sessionID) }
+    }
+
+    private func appendPulseDraft(_ prompt: String, to sessionID: UUID) async -> Bool {
+        await chatService.populateDailyPulseDraft(prompt, sessionID: sessionID,
+            isAllowed: { AppLockManager.shared.state != .locked }, appendDraft: { addition in
+                self.userInput = DailyPulseContinuationText.appending(addition, to: self.userInput)
+            })
     }
 
     func setSelectedModel(_ model: RunnableModel) {

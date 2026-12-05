@@ -89,7 +89,7 @@ struct MacDailyPulseView: View {
             .guideSettingsPageContext(id: GuidePageID(rawValue: "mac-daily-pulse-\(tab.rawValue)-\(model.revision)"),
                 title: NSLocalizedString("每日脉冲", comment: ""),
                 documents: [GuideDocumentReference(id: "daily-pulse", title: "Daily Pulse")],
-                isActive: available && tab != .settings && !model.isPreparing && model.presentation != nil,
+                isActive: available && tab != .settings && model.selectedCardID == nil && !model.isPreparing && model.presentation != nil,
                 settings: [
                     .readOnly("tab", label: NSLocalizedString("当前页面", comment: ""), value: { .string(tab.rawValue) }),
                     .readOnly("summary", label: NSLocalizedString("概览", comment: ""), value: { model.presentation?.guideSummary ?? .null })

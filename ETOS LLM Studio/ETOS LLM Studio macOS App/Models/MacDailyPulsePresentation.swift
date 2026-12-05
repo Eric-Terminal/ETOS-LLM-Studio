@@ -7,6 +7,7 @@ struct MacDailyPulsePresentation: Sendable {
         let runID: UUID
         let source: DailyPulseCard
         let detail: MacPreparedMessageText
+        let selectableContent: DailyPulseContinuationContent
         let continuation: String
         let taskID: UUID?
         let feedbackTitle: String
@@ -71,6 +72,7 @@ struct MacDailyPulsePresentation: Sendable {
                 cards: run.cards.map { card in
                     Card(id: card.id, runID: run.id, source: card,
                          detail: MacPreparedMessageText(card.detailsMarkdown, markdown: markdown, advanced: advanced),
+                         selectableContent: DailyPulseContinuationContent(card: card),
                          continuation: DailyPulseManager.defaultContinuationPrompt(for: card),
                          taskID: tasks.first { $0.sourceDayKey == run.dayKey && $0.sourceCardID == card.id }?.id,
                          feedbackTitle: Self.feedbackTitle(card.feedback))

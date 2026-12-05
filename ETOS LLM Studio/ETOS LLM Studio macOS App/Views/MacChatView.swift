@@ -222,7 +222,8 @@ struct MacChatView: View {
         conversationContent
         .coordinateSpace(name: MacMessageEntryMotion.coordinateSpace)
         .modifier(MacSessionAchievementTriggers())
-        .onAppear { isVisible = true; workspace.setRoleplayHostVisible(true); refreshSlashCommands() }
+        .onAppear { isVisible = true; workspace.setRoleplayHostVisible(true); refreshSlashCommands(); if workspace.dailyPulse.consumePendingComposerFocus() { composerFocused = true } }
+        .onReceive(workspace.dailyPulse.$composerFocusRequestID.dropFirst()) { _ in _ = workspace.dailyPulse.consumePendingComposerFocus(); composerFocused = true }
         .onDisappear { isVisible = false; sendMotion.cancel(); importing = false; showsBrowser = false; linuxJobsTarget = nil; groupSettingsTarget = nil; speechSource = nil; workspace.setRoleplayHostVisible(false); slashComposer.invalidate(); slashDestination = nil; showsSlashModelPicker = false }
         .onChange(of: workspace.currentSession?.id) { _, _ in sendMotion.cancel(); showsBrowser = false; linuxJobsTarget = nil; groupSettingsTarget = nil; speechSource = nil; slashComposer.invalidate(); refreshSlashCommands() }
         .onChange(of: workspace.canManageLocalModels) { _, available in if !available { sendMotion.cancel() }; refreshSlashCommands() }

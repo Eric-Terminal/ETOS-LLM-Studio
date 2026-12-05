@@ -13,6 +13,8 @@ final class MacDailyPulseModel: ObservableObject {
     @Published private(set) var isWorking = false
     @Published var showsWindow = false
     @Published var selectedCardID: UUID?
+    @Published private(set) var composerFocusRequestID = UUID()
+    private var hasPendingComposerFocus = false
     private(set) var manager: DailyPulseManager?
     private(set) var delivery: DailyPulseDeliveryCoordinator?
     private weak var workspace: MacWorkspaceModel?
@@ -199,11 +201,58 @@ final class MacDailyPulseModel: ObservableObject {
         }
     }
 
-    func save(_ card: MacDailyPulsePresentation.Card, continueChat: Bool) {
-        archive(cardID: card.id, runID: card.runID, prompt: continueChat ? card.continuation : nil)
+    func save(_ card: MacDailyPulsePresentation.Card, continueChat: Bool, onOpen: (@MainActor () -> Void)? = nil) {
+        archive(cardID: card.id, runID: card.runID, prompt: continueChat ? card.continuation : nil, onOpen: onOpen)
     }
 
-    private func archive(cardID: UUID, runID: UUID, prompt: String?, continuationCard: DailyPulseCard? = nil) {
+    private var canOpenConversation: Bool {
+        !suspended && workspace?.canManageLocalModels == true && workspace?.isMutatingHistory == false
+            && workspace?.sessionLibrary.isWorking == false && AppLockManager.shared.state != .locked
+    }
+
+    func consumePendingComposerFocus() -> Bool {
+        defer { hasPendingComposerFocus = false }
+        return hasPendingComposerFocus
+    }
+
+    func completeNavigationToWorkspace(openWorkspaceWindow: () -> Void) {
+        selectedCardID = nil
+        showsWindow = false
+        hasPendingComposerFocus = true
+        openWorkspaceWindow()
+        NSApplication.shared.activate()
+        Task { @MainActor [weak self] in
+            if let window = NSApplication.shared.windows.first(where: {
+                $0.isVisible && $0.identifier?.rawValue.contains("workspace") == true
+            }) {
+                window.makeKeyAndOrderFront(nil)
+            }
+            self?.composerFocusRequestID = UUID()
+        }
+    }
+
+    func continueCard(_ card: DailyPulseCard, runID: UUID, target: DailyPulseContinuationTarget,
+                      text: DailyPulseContinuationText) async -> UUID? {
+        guard canEdit, let manager, let workspace else { return nil }
+        isWorking = true
+        var openedID: UUID?
+        let work = Task { [weak self] in
+            guard let self else { return }
+            defer { finishOperation() }
+            let session = await manager.continueCard(card, runID: runID, target: target, text: text,
+                isAllowed: { self.canOpenConversation && self.selectedCardID == card.id },
+                willSwitch: { workspace.incomingDocuments.invalidateAttachmentContext() },
+                appendDraft: { workspace.draft = DailyPulseContinuationText.appending($0, to: workspace.draft) })
+            guard let session else { return }
+            openedID = session.id
+        }
+        operation = work
+        await work.value
+        return openedID
+    }
+
+    private func archive(cardID: UUID, runID: UUID, prompt: String?, continuationCard: DailyPulseCard? = nil,
+                         onOpen: (@MainActor () -> Void)? = nil) {
         guard canEdit, let manager else { return }
         isWorking = true
         operation = Task { [weak self] in
@@ -214,18 +263,18 @@ final class MacDailyPulseModel: ObservableObject {
             }
             guard !Task.isCancelled else { return }
             let session = await manager.saveCardAsSessionInBackground(cardID: cardID, runID: runID)
-            guard !Task.isCancelled, let self, !suspended, let session, let resolvedPrompt, let workspace,
-                  workspace.canManageLocalModels, !workspace.isMutatingHistory, !workspace.sessionLibrary.isWorking,
-                  AppLockManager.shared.state != .locked,
-                  workspace.service?.chatSessionsSubject.value.contains(where: { $0.id == session.id }) == true else { return }
-            if workspace.service?.currentSessionSubject.value?.id != session.id {
-                workspace.incomingDocuments.invalidateAttachmentContext()
+            guard let self, let session, let resolvedPrompt, let workspace, let service = workspace.service else { return }
+            guard await service.populateDailyPulseDraft(resolvedPrompt, sessionID: session.id,
+                isAllowed: { self.canOpenConversation },
+                willSwitch: { workspace.incomingDocuments.invalidateAttachmentContext() },
+                appendDraft: { workspace.draft = DailyPulseContinuationText.appending($0, to: workspace.draft) })
+            else { return }
+            if let onOpen {
+                onOpen()
+            } else {
+                selectedCardID = nil
+                showsWindow = false
             }
-            await workspace.service?.selectSession(session)
-            guard !Task.isCancelled, !suspended, workspace.canManageLocalModels,
-                  workspace.service?.currentSessionSubject.value?.id == session.id else { return }
-            workspace.draft = resolvedPrompt
-            selectedCardID = nil; showsWindow = false
         }
     }
 

@@ -68,6 +68,23 @@ struct MacDailyPulseTests {
         #expect(state.tasks.map(\.id) == [wrong.id, task.id])
     }
 
+    @Test("桌面预解析保留独立片段，部分归档和接入已有草稿共用所选内容")
+    func preparedContinuationUsesOnlyCheckedSegments() throws {
+        var source = card()
+        source.detailsMarkdown = "## 核对\n- 第一点\n- 第二点"
+        let row = try #require(presentation([run([source])]).cards[source.id])
+        let content = row.selectableContent
+        #expect(content.segments.filter { $0.kind == .detail }.map(\.text) == ["第一点", "第二点"])
+        let text = try #require(content.compose(selectedIDs: ["detail-1"], additionalPrompt: "如何核实？"))
+        #expect(text.archive.contains("第二点") && !text.archive.contains("第一点"))
+        #expect(!text.archive.contains(source.summary))
+        #expect(text.newSessionDraft == "如何核实？")
+        let draft = DailyPulseContinuationText.appending(text.existingSessionDraft, to: "未发送\n")
+        #expect(draft.hasPrefix("未发送\n\n"))
+        #expect(draft.contains(source.title) && draft.contains("第二点") && !draft.contains("第一点"))
+        #expect(draft.hasSuffix("如何核实？") && !draft.contains(source.suggestedPrompt))
+    }
+
     @Test("送达列表保留独立身份和相同时刻")
     func preservesIndependentDeliveryTimes() {
         let times = [DailyPulseDeliveryTime(hour: 9, minute: 5), DailyPulseDeliveryTime(hour: 9, minute: 5)]

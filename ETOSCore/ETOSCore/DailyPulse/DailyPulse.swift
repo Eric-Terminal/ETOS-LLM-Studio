@@ -93,6 +93,7 @@ public final class DailyPulseManager: ObservableObject {
 
     let logger = Logger(subsystem: "com.ETOS.LLM.Studio", category: "DailyPulse")
     let chatService: ChatService
+    var archivingCardIDs = Set<UUID>()
     let memoryManager: MemoryManager
     let defaults: UserDefaults
     let retentionLimit: Int
@@ -752,26 +753,18 @@ public final class DailyPulseManager: ObservableObject {
 
     @discardableResult
     public func saveCardAsSession(cardID: UUID, runID: UUID) -> ChatSession? {
-        guard let run = runs.first(where: { $0.id == runID }),
+        guard !archivingCardIDs.contains(cardID), let run = runs.first(where: { $0.id == runID }),
               let card = card(cardID: cardID, runID: runID) else { return nil }
-        let hadSavedSession = card.savedSessionID != nil
+        if let id = card.savedSessionID, let session = chatService.eligibleContinuationSession(id) {
+            return session
+        }
         let content = Self.archivedChatContent(for: card)
         let session = chatService.createSavedSession(
             name: card.title,
             initialMessages: [ChatMessage(role: .assistant, content: content)]
         )
-        runs = Self.markingCardSaved(sessionID: session.id, cardID: cardID, runID: runID, in: runs)
-        persistRuns()
-        if !hadSavedSession {
-            appendFeedbackEvent(
-                .init(
-                    dayKey: run.dayKey,
-                    topicHint: Self.topicText(for: card),
-                    cardTitle: card.title,
-                    action: .saved
-                )
-            )
-        }
+        guard chatService.eligibleContinuationSession(session.id) != nil else { return nil }
+        linkArchiveIfNeeded(session, card: card, run: run)
         return session
     }
 

@@ -9,11 +9,12 @@
 // - 支持卡片反馈、加入任务与继续聊天
 // ============================================================================
 
+import Combine
 import SwiftUI
-import MarkdownUI
 import ETOSCore
 
 struct DailyPulseView: View {
+    @Environment(\.dismiss) private var dismissPulse
     @ObservedObject var viewModel: ChatViewModel
     @ObservedObject private var pulseManager = DailyPulseManager.shared
     @ObservedObject private var deliveryCoordinator = DailyPulseDeliveryCoordinator.shared
@@ -554,6 +555,7 @@ struct DailyPulseView: View {
                 cardID: card.id,
                 runID: runID,
                 fallbackCard: card,
+                onOpen: openConversation,
                 statusMessage: $statusMessage
             )
         } label: {
@@ -594,6 +596,7 @@ struct DailyPulseView: View {
                 cardID: card.id,
                 runID: target.runID,
                 fallbackCard: card,
+                onOpen: openConversation,
                 statusMessage: $statusMessage
             )
         } else {
@@ -648,6 +651,12 @@ struct DailyPulseView: View {
             prefix = NSLocalizedString("公告/趋势", comment: "")
         }
         return String(format: NSLocalizedString("%@ · %@", comment: ""), prefix, signal.capturedAt.formatted(date: .abbreviated, time: .shortened))
+    }
+
+    private func openConversation(_ id: UUID) {
+        dismissPulse()
+        if viewModel.activeSheet == .settings { viewModel.activeSheet = nil }
+        AppLocalNotificationCenter.shared.requestOpenChatSession(id: id)
     }
 
     @ViewBuilder
@@ -830,6 +839,10 @@ private struct DailyPulseCardNavigationTarget: Identifiable, Hashable {
 }
 
 private struct DailyPulseCardDetailView: View {
+    @State private var choosing = false
+    @State private var opening = false
+    @State private var updatedCard: DailyPulseCard?
+    @State private var hasLinkedTask = false
     @ObservedObject var viewModel: ChatViewModel
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var pulseManager = DailyPulseManager.shared
@@ -837,15 +850,11 @@ private struct DailyPulseCardDetailView: View {
     let cardID: UUID
     let runID: UUID
     let fallbackCard: DailyPulseCard
+    let onOpen: (UUID) -> Void
     @Binding var statusMessage: String?
 
-    private var card: DailyPulseCard {
-        pulseManager.runs.first(where: { $0.id == runID })?.cards.first(where: { $0.id == cardID }) ?? fallbackCard
-    }
-
     var body: some View {
-        let currentCard = card
-        let linkedTask = pulseManager.linkedTask(cardID: currentCard.id, runID: runID)
+        let currentCard = updatedCard ?? fallbackCard
 
         List {
             Section(NSLocalizedString("内容", comment: "")) {
@@ -860,30 +869,37 @@ private struct DailyPulseCardDetailView: View {
             }
 
             Section(NSLocalizedString("详情", comment: "")) {
-                Markdown(currentCard.detailsMarkdown)
-                    .etFont(.footnote)
-                    .etDailyPulseMarkdownFontStyle(sampleText: currentCard.detailsMarkdown)
+                DailyPulseDetailMarkdown(source: currentCard.detailsMarkdown)
             }
 
             Section(NSLocalizedString("操作", comment: "")) {
                 Button {
-                    let hadSavedSession = currentCard.savedSessionID != nil
-                    viewModel.continueDailyPulseCard(currentCard, from: runID)
-                    statusMessage = hadSavedSession
-                        ? NSLocalizedString("已打开这张卡片对应的会话，并填好继续追问。返回上一层即可继续。", comment: "")
-                        : NSLocalizedString("已为这张卡片创建正式会话，并填好继续追问。返回上一层即可继续。", comment: "")
+                    opening = true
+                    Task {
+                        defer { opening = false }
+                        if let id = await viewModel.continueDailyPulseCard(currentCard, from: runID) { onOpen(id) }
+                        else { statusMessage = DailyPulseContinuationLabels.unavailable }
+                    }
                 } label: {
                     Label(NSLocalizedString("继续聊", comment: ""), systemImage: "arrow.up.right.circle")
+                }
+                Button {
+                    choosing = true
+                } label: {
+                    Label(DailyPulseContinuationLabels.title, systemImage: "bubble.left.and.bubble.right")
                 }
 
                 Button {
                     if pulseManager.addTaskFromCard(cardID: currentCard.id, runID: runID) != nil {
-                        statusMessage = linkedTask == nil ? NSLocalizedString("已加入 Pulse 任务。", comment: "") : NSLocalizedString("这张卡片已经在任务列表里。", comment: "")
+                        statusMessage = hasLinkedTask
+                            ? NSLocalizedString("这张卡片已经在任务列表里。", value: "This card is already in the task list.", comment: "脉冲任务状态")
+                            : NSLocalizedString("已加入 Pulse 任务。", value: "Added to Pulse tasks.", comment: "脉冲任务状态")
                     }
                 } label: {
                     Label(
-                        linkedTask == nil ? NSLocalizedString("加入任务", comment: "") : NSLocalizedString("已在任务中", comment: ""),
-                        systemImage: linkedTask == nil ? "checklist" : "checkmark.circle"
+                        hasLinkedTask ? NSLocalizedString("已在任务中", value: "In Tasks", comment: "脉冲任务操作")
+                            : NSLocalizedString("加入任务", value: "Add Task", comment: "脉冲任务操作"),
+                        systemImage: hasLinkedTask ? "checkmark.circle" : "checklist"
                     )
                 }
 
@@ -908,6 +924,20 @@ private struct DailyPulseCardDetailView: View {
             }
         }
         .navigationTitle(currentCard.title)
+        .task(id: cardID) {
+            for await (card, linked) in pulseManager.cardDetailUpdates(cardID: cardID, runID: runID).values {
+                updatedCard = card
+                hasLinkedTask = linked
+            }
+        }
+        .disabled(opening)
+        .guideSettingsPageContext(id: GuidePageID(rawValue: "watch-daily-pulse-card-\(cardID)"),
+            title: currentCard.title, documents: [GuideDocumentReference(id: "daily-pulse", title: "Daily Pulse")],
+            isActive: !choosing, settings: pulseManager.cardGuideSettings(cardID: cardID, runID: runID))
+        .sheet(isPresented: $choosing) {
+            DailyPulseContinuationSheet(card: currentCard, runID: runID, viewModel: viewModel, onOpen: onOpen)
+        }
+        .watchGuideEntry()
     }
 
     @ViewBuilder
@@ -932,40 +962,5 @@ private struct DailyPulseCardDetailView: View {
                     .foregroundStyle(.blue)
             }
         }
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func etDailyPulseMarkdownFontStyle(sampleText: String) -> some View {
-        let bodyFontName = FontLibrary.resolvePostScriptName(for: .body, sampleText: sampleText)
-        let emphasisFontName = FontLibrary.resolvePostScriptName(for: .emphasis, sampleText: sampleText)
-        let strongFontName = FontLibrary.resolvePostScriptName(for: .strong, sampleText: sampleText)
-        let codeFontName = FontLibrary.resolvePostScriptName(for: .code, sampleText: sampleText)
-
-        self
-            .markdownTextStyle {
-                if let bodyFontName, !bodyFontName.isEmpty {
-                    FontFamily(.custom(bodyFontName))
-                }
-            }
-            .markdownTextStyle(\.emphasis) {
-                if let emphasisFontName, !emphasisFontName.isEmpty {
-                    FontFamily(.custom(emphasisFontName))
-                }
-                FontStyle(.italic)
-            }
-            .markdownTextStyle(\.strong) {
-                if let strongFontName, !strongFontName.isEmpty {
-                    FontFamily(.custom(strongFontName))
-                }
-            }
-            .markdownTextStyle(\.code) {
-                if let codeFontName, !codeFontName.isEmpty {
-                    FontFamily(.custom(codeFontName))
-                } else {
-                    FontFamily(.system(.monospaced))
-                }
-            }
     }
 }
