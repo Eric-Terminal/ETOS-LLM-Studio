@@ -641,7 +641,7 @@ extension ChatService {
                 }
 
                 chatSessionsSubject.send(currentSessions)
-                Persistence.saveChatSessions(currentSessions)
+                Persistence.saveChatSessions(currentSessions, removingUnlisted: false)
                 logger.info("成功生成并应用新标题: '\(newTitle)'")
             }
         } catch {

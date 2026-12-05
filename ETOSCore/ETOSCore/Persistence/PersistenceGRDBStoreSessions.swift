@@ -100,7 +100,7 @@ private let loadPersistedChatMessagesSQL = """
     """
 
 extension PersistenceGRDBStore {
-    func saveChatSessions(_ sessions: [ChatSession]) {
+    func saveChatSessions(_ sessions: [ChatSession], removingUnlisted: Bool = true) {
         let persistedSessions = sessions.filter { !$0.isTemporary && !$0.isEmbeddedSubagent }
         do {
             try dbPool.write { db in
@@ -115,13 +115,15 @@ extension PersistenceGRDBStore {
                     return
                 }
 
-                let existingNonTemporaryIDs = try String.fetchAll(
-                    db,
-                    sql: "SELECT id FROM sessions WHERE is_temporary = 0 AND container_session_id IS NULL"
-                )
-                let targetIDs = Set(persistedSessions.map { $0.id.uuidString })
-                for id in existingNonTemporaryIDs where !targetIDs.contains(id) {
-                    try db.execute(sql: "DELETE FROM sessions WHERE id = ?", arguments: [id])
+                if removingUnlisted {
+                    let existingNonTemporaryIDs = try String.fetchAll(
+                        db,
+                        sql: "SELECT id FROM sessions WHERE is_temporary = 0 AND container_session_id IS NULL"
+                    )
+                    let targetIDs = Set(persistedSessions.map { $0.id.uuidString })
+                    for id in existingNonTemporaryIDs where !targetIDs.contains(id) {
+                        try db.execute(sql: "DELETE FROM sessions WHERE id = ?", arguments: [id])
+                    }
                 }
                 try db.execute(sql: "DELETE FROM session_tag_assignments WHERE session_id NOT IN (SELECT id FROM sessions)")
 
@@ -196,46 +198,48 @@ extension PersistenceGRDBStore {
 
     func loadChatSession(id sessionID: UUID) -> ChatSession? {
         do {
-            return try dbPool.read { db in
-                guard let row = try Row.fetchOne(
-                    db,
-                    sql: """
-                    SELECT id, name, system_prompt, topic_prompt, enhanced_prompt,
-                           preferred_model_identifier, folder_id, container_session_id,
-                           lorebook_ids_json, memory_context_isolation_enabled,
-                           tool_context_isolation_enabled, global_system_prompt_isolation_enabled,
-                           is_temporary
-                    FROM sessions
-                    WHERE id = ?
-                    """,
-                    arguments: [sessionID.uuidString]
-                ) else {
-                    return nil
-                }
-                let rawSessionID: String = row["id"]
-                let lorebookData: Data = row["lorebook_ids_json"]
-                let tagAssignments = try loadSessionTagAssignments(db)
-                return ChatSession(
-                    id: UUID(uuidString: rawSessionID) ?? sessionID,
-                    name: row["name"],
-                    systemPrompt: row["system_prompt"],
-                    topicPrompt: row["topic_prompt"],
-                    enhancedPrompt: row["enhanced_prompt"],
-                    preferredModelIdentifier: row["preferred_model_identifier"],
-                    lorebookIDs: decodeJSON([UUID].self, from: lorebookData) ?? [],
-                    tagIDs: tagAssignments[rawSessionID] ?? [],
-                    memoryContextIsolationEnabled: (row["memory_context_isolation_enabled"] as Int) != 0,
-                    toolContextIsolationEnabled: (row["tool_context_isolation_enabled"] as Int) != 0,
-                    globalSystemPromptIsolationEnabled: (row["global_system_prompt_isolation_enabled"] as Int) != 0,
-                    folderID: uuid(from: row["folder_id"]),
-                    containerSessionID: uuid(from: row["container_session_id"]),
-                    isTemporary: (row["is_temporary"] as Int) != 0
-                )
-            }
+            return try dbPool.read { db in try fetchChatSession(sessionID, in: db) }
         } catch {
             logger.error("读取指定会话失败 \(sessionID.uuidString): \(error.localizedDescription)")
             return nil
         }
+    }
+
+    func fetchChatSession(_ sessionID: UUID, in db: Database) throws -> ChatSession? {
+        guard let row = try Row.fetchOne(
+            db,
+            sql: """
+            SELECT id, name, system_prompt, topic_prompt, enhanced_prompt,
+                   preferred_model_identifier, folder_id, container_session_id,
+                   lorebook_ids_json, memory_context_isolation_enabled,
+                   tool_context_isolation_enabled, global_system_prompt_isolation_enabled,
+                   is_temporary
+            FROM sessions
+            WHERE id = ?
+            """,
+            arguments: [sessionID.uuidString]
+        ) else {
+            return nil
+        }
+        let rawSessionID: String = row["id"]
+        let lorebookData: Data = row["lorebook_ids_json"]
+        let tags = try String.fetchAll(db, sql: "SELECT tag_id FROM session_tag_assignments WHERE session_id = ? ORDER BY sort_index", arguments: [rawSessionID])
+        return ChatSession(
+            id: UUID(uuidString: rawSessionID) ?? sessionID,
+            name: row["name"],
+            systemPrompt: row["system_prompt"],
+            topicPrompt: row["topic_prompt"],
+            enhancedPrompt: row["enhanced_prompt"],
+            preferredModelIdentifier: row["preferred_model_identifier"],
+            lorebookIDs: decodeJSON([UUID].self, from: lorebookData) ?? [],
+            tagIDs: tags.compactMap(UUID.init(uuidString:)),
+            memoryContextIsolationEnabled: (row["memory_context_isolation_enabled"] as Int) != 0,
+            toolContextIsolationEnabled: (row["tool_context_isolation_enabled"] as Int) != 0,
+            globalSystemPromptIsolationEnabled: (row["global_system_prompt_isolation_enabled"] as Int) != 0,
+            folderID: uuid(from: row["folder_id"]),
+            containerSessionID: uuid(from: row["container_session_id"]),
+            isTemporary: (row["is_temporary"] as Int) != 0
+        )
     }
 
     func loadEmbeddedSubagentSessionIDs(containerSessionID: UUID) -> [UUID] {
@@ -284,6 +288,44 @@ extension PersistenceGRDBStore {
             }
         } catch {
             logger.error("保存会话标签失败: \(error.localizedDescription)")
+        }
+    }
+
+    func upsertSyncedTags(_ tags: [SessionTag]) throws -> [SessionTag] {
+        try dbPool.write { db in
+            var applied: [SessionTag] = []
+            for tag in tags {
+                try db.execute(sql: """
+                    INSERT INTO session_tags (id, name, color_raw_value, updated_at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET name = excluded.name, color_raw_value = excluded.color_raw_value,
+                        updated_at = excluded.updated_at WHERE session_tags.updated_at <= excluded.updated_at
+                    """, arguments: [tag.id.uuidString, tag.name, tag.color?.rawValue, tag.updatedAt.timeIntervalSince1970])
+                if db.changesCount > 0 { applied.append(tag) }
+            }
+            return applied
+        }
+    }
+
+    func deleteSyncedTags(_ ids: Set<UUID>) throws {
+        try dbPool.write { db in
+            for id in ids {
+                try db.execute(sql: "DELETE FROM session_tag_assignments WHERE tag_id = ?", arguments: [id.uuidString])
+                try db.execute(sql: "DELETE FROM session_tags WHERE id = ?", arguments: [id.uuidString])
+            }
+        }
+    }
+
+    func remapSyncedWorldbooks(_ mapping: [UUID: UUID]) throws {
+        try dbPool.write { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT id, lorebook_ids_json FROM sessions")
+            for row in rows {
+                let id: String = row["id"]
+                let data: Data = row["lorebook_ids_json"]
+                guard let ids = decodeJSON([UUID].self, from: data) else { continue }
+                let mapped = SyncEngine.mappedWorldbooks(ids, using: mapping)
+                guard mapped != ids, let encoded = encodeJSON(mapped) else { continue }
+                try db.execute(sql: "UPDATE sessions SET lorebook_ids_json = ? WHERE id = ?", arguments: [encoded, id])
+            }
         }
     }
 
@@ -436,55 +478,80 @@ extension PersistenceGRDBStore {
     private func saveMessagesIncrementally(_ messages: [ChatMessage], for sessionID: UUID) {
         do {
             try dbPool.write { db in
-                try ensureSessionExists(db, sessionID: sessionID)
-                let existingRecords = try fetchPersistedMessageRecords(db, sessionID: sessionID)
-                let now = Date()
-                var targetIDs = Set<String>()
-                targetIDs.reserveCapacity(messages.count)
-                var changedRowCount = 0
-
-                for (index, message) in messages.enumerated() {
-                    let fallbackTimestamp = now.addingTimeInterval(Double(index) * 0.000_001)
-                    let preferredID = message.id.uuidString
-                    let existingCreatedAt = existingRecords[preferredID]?.createdAt
-                    var record = try makePersistedMessageRecord(
-                        db,
-                        message: message,
-                        sessionID: sessionID,
-                        position: index,
-                        fallbackTimestamp: fallbackTimestamp,
-                        allowPositionChangeForExistingSessionID: true,
-                        existingCreatedAt: existingCreatedAt
-                    )
-
-                    if targetIDs.contains(record.id) {
-                        record.id = try generateUniqueMessageID(db, excluding: targetIDs)
-                    }
-                    targetIDs.insert(record.id)
-
-                    if let existing = existingRecords[record.id], existing == record {
-                        continue
-                    }
-
-                    try upsertMessageRecord(db, record: record)
-                    changedRowCount += 1
-                }
-
-                var deletedRowCount = 0
-                for existingID in existingRecords.keys where !targetIDs.contains(existingID) {
-                    try db.execute(sql: "DELETE FROM messages WHERE id = ?", arguments: [existingID])
-                    deletedRowCount += 1
-                }
-
-                if changedRowCount > 0 || deletedRowCount > 0 {
-                    try db.execute(
-                        sql: "UPDATE sessions SET updated_at = ? WHERE id = ?",
-                        arguments: [Date().timeIntervalSince1970, sessionID.uuidString]
-                    )
-                }
+                try writeMessages(messages, for: sessionID, in: db)
             }
         } catch {
             logger.error("保存会话消息失败 \(sessionID.uuidString): \(error.localizedDescription)")
+        }
+    }
+
+    private func writeMessages(_ messages: [ChatMessage], for sessionID: UUID, in db: Database) throws {
+        try ensureSessionExists(db, sessionID: sessionID)
+        let existingRecords = try fetchPersistedMessageRecords(db, sessionID: sessionID)
+        let now = Date()
+        var targetIDs = Set<String>()
+        targetIDs.reserveCapacity(messages.count)
+        var changedRowCount = 0
+
+        for (index, message) in messages.enumerated() {
+            let fallbackTimestamp = now.addingTimeInterval(Double(index) * 0.000_001)
+            let preferredID = message.id.uuidString
+            let existingCreatedAt = existingRecords[preferredID]?.createdAt
+            var record = try makePersistedMessageRecord(
+                db,
+                message: message,
+                sessionID: sessionID,
+                position: index,
+                fallbackTimestamp: fallbackTimestamp,
+                allowPositionChangeForExistingSessionID: true,
+                existingCreatedAt: existingCreatedAt
+            )
+
+            if targetIDs.contains(record.id) {
+                record.id = try generateUniqueMessageID(db, excluding: targetIDs)
+            }
+            targetIDs.insert(record.id)
+
+            if let existing = existingRecords[record.id], existing == record {
+                continue
+            }
+
+            try upsertMessageRecord(db, record: record)
+            changedRowCount += 1
+        }
+
+        var deletedRowCount = 0
+        for existingID in existingRecords.keys where !targetIDs.contains(existingID) {
+            try db.execute(sql: "DELETE FROM messages WHERE id = ?", arguments: [existingID])
+            deletedRowCount += 1
+        }
+
+        if changedRowCount > 0 || deletedRowCount > 0 {
+            try db.execute(
+                sql: "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                arguments: [Date().timeIntervalSince1970, sessionID.uuidString]
+            )
+        }
+    }
+
+    /// 校验与写入共用事务。计算期间新增的消息、编辑或删除都会使旧计划失效。
+    func commitSyncedSession(_ session: ChatSession, messages: [ChatMessage],
+                             replacing original: ChatSession?, expectedMessages: [ChatMessage]) throws -> Bool {
+        flushPendingMessageWrites()
+        return try dbPool.write { db in
+            guard try fetchChatSession(session.id, in: db) == original else { return false }
+            if original != nil {
+                let records = try Self.fetchPersistedChatMessageReadRecords(db, sessionID: session.id)
+                guard decodePersistedChatMessages(records) == expectedMessages else { return false }
+            }
+            let position = try Int.fetchOne(db, sql: "SELECT sort_index FROM sessions WHERE id = ?", arguments: [session.id.uuidString])
+            let sortIndex = try position ?? ((Int.fetchOne(db, sql: "SELECT MIN(sort_index) FROM sessions") ?? 0) - 1)
+            try upsertSession(db, session: session, sortIndex: sortIndex, updatedAt: Date(),
+                              conversationSummary: nil, conversationSummaryUpdatedAt: nil, preserveExistingSummary: true)
+            let tags = Set(try String.fetchAll(db, sql: "SELECT id FROM session_tags"))
+            try saveSessionTagAssignments(db, sessionID: session.id, tagIDs: session.tagIDs, existingTagIDStrings: tags)
+            try writeMessages(normalizeToolCallsPlacement(in: messages), for: session.id, in: db)
+            return true
         }
     }
 
@@ -527,7 +594,21 @@ extension PersistenceGRDBStore {
     ) -> [ChatMessage] {
         let atomizedMessages = messages.flatMap(ChatMessageAtomicContentSupport.atomized)
         guard atomizedMessages != messages else { return messages }
-        saveMessagesIncrementally(atomizedMessages, for: sessionID)
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return messages }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
+        do {
+            let concurrentMessages = try dbPool.write { db -> [ChatMessage]? in
+                let records = try Self.fetchPersistedChatMessageReadRecords(db, sessionID: sessionID)
+                let current = decodePersistedChatMessages(records)
+                guard current == messages else { return current }
+                try writeMessages(atomizedMessages, for: sessionID, in: db)
+                return nil
+            }
+            if let concurrentMessages { return concurrentMessages }
+        } catch {
+            logger.error("拆分旧会话消息失败：\(error.localizedDescription)")
+            return messages
+        }
         WatchDatabaseSyncService.markDatabaseChanged(.chat)
         Persistence.postCloudSyncLocalDataDidChange()
         logger.info("会话 \(sessionID.uuidString) 的复合消息已拆分为独立附件消息。")
@@ -765,6 +846,18 @@ extension PersistenceGRDBStore {
             }
         } catch {
             logger.error("清除音频引用失败: \(error.localizedDescription)")
+        }
+    }
+
+    func deleteSyncedSession(replacing original: SyncedSession) throws -> Bool {
+        flushPendingMessageWrites()
+        return try dbPool.write { db in
+            let id = original.session.id
+            guard try fetchChatSession(id, in: db) == original.session else { return false }
+            let records = try Self.fetchPersistedChatMessageReadRecords(db, sessionID: id)
+            guard decodePersistedChatMessages(records) == original.messages else { return false }
+            try db.execute(sql: "DELETE FROM sessions WHERE id = ?", arguments: [id.uuidString])
+            return db.changesCount > 0
         }
     }
 

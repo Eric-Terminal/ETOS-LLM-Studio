@@ -14,8 +14,15 @@ extension Persistence {
 
     /// 保存所有聊天会话的列表
     public static func saveChatSessions(_ sessions: [ChatSession]) {
+        saveChatSessions(sessions, removingUnlisted: true)
+    }
+
+    /// 聊天中的创建、编辑和重排可能与后台同步交错。只有显式替换操作可以裁掉未列出的会话。
+    static func saveChatSessions(_ sessions: [ChatSession], removingUnlisted: Bool) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if let store = activeGRDBStore() {
-            store.saveChatSessions(sessions)
+            store.saveChatSessions(sessions, removingUnlisted: removingUnlisted)
             WatchDatabaseSyncService.markDatabaseChanged(.chat)
             postCloudSyncLocalDataDidChange()
             return
@@ -24,7 +31,11 @@ extension Persistence {
         guard allowsLegacyFileFallback else { return }
         migrateLegacySessionDirectoryToCurrentLayoutIfNeeded()
 
-        let sessionsToSave = sessions.filter { !$0.isTemporary }
+        var sessionsToSave = sessions.filter { !$0.isTemporary }
+        if !removingUnlisted {
+            let ids = Set(sessionsToSave.map(\.id))
+            sessionsToSave += loadChatSessions().filter { !ids.contains($0.id) }
+        }
         logger.info("准备保存 \(sessionsToSave.count) 个会话到会话索引。")
 
         do {
@@ -108,6 +119,8 @@ extension Persistence {
 
     /// 保存会话文件夹列表。
     public static func saveSessionFolders(_ folders: [SessionFolder]) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if let store = activeGRDBStore() {
             store.saveSessionFolders(folders)
             WatchDatabaseSyncService.markDatabaseChanged(.chat)
@@ -172,6 +185,8 @@ extension Persistence {
 
     /// 保存会话标签列表。
     public static func saveSessionTags(_ tags: [SessionTag]) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if let store = activeGRDBStore() {
             store.saveSessionTags(tags)
             WatchDatabaseSyncService.markDatabaseChanged(.chat)
@@ -246,6 +261,8 @@ extension Persistence {
 
     /// 保存指定会话的聊天消息
     public static func saveMessages(_ messages: [ChatMessage], for sessionID: UUID) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if let store = activeGRDBStore() {
             store.saveMessages(messages, for: sessionID)
             WatchDatabaseSyncService.markDatabaseChanged(.chat)
@@ -500,6 +517,8 @@ extension Persistence {
 
     /// 追加一条新的用量事件。
     public static func appendUsageAnalyticsEvent(_ event: UsageAnalyticsEvent) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         activeGRDBStore()?.appendUsageAnalyticsEvent(event)
     }
 
@@ -585,6 +604,8 @@ extension Persistence {
 
     /// 删除会话相关的消息持久化文件（当前格式 + legacy）。
     public static func deleteSessionArtifacts(sessionID: UUID) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         LocalLinuxWorkspaceCleanupCoordinator.scheduleForDeletedSession(sessionID)
         if let store = activeGRDBStore() {
             store.deleteSessionArtifacts(sessionID: sessionID)

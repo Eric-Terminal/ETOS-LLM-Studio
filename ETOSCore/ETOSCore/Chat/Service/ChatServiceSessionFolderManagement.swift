@@ -14,6 +14,8 @@ extension ChatService {
     // MARK: - 会话文件夹管理
 
     public func createSessionFolder(name: String, parentID: UUID? = nil) -> SessionFolder? {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return nil }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return nil }
 
@@ -31,6 +33,8 @@ extension ChatService {
     }
 
     public func renameSessionFolder(folderID: UUID, newName: String) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
 
@@ -45,6 +49,8 @@ extension ChatService {
     }
 
     public func deleteSessionFolder(folderID: UUID) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let folders = sessionFoldersSubject.value
         guard folders.contains(where: { $0.id == folderID }) else { return }
 
@@ -69,13 +75,15 @@ extension ChatService {
                updatedCurrent != current {
                 currentSessionSubject.send(updatedCurrent)
             }
-            Persistence.saveChatSessions(sessions)
+            Persistence.saveChatSessions(sessions, removingUnlisted: false)
         }
 
         logger.info("已删除会话文件夹及子目录，共 \(removedIDs.count) 个。")
     }
 
     public func moveSessionFolder(folderID: UUID, toParentID parentID: UUID?) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         var folders = sessionFoldersSubject.value
         guard let folderIndex = folders.firstIndex(where: { $0.id == folderID }) else { return }
         guard folders[folderIndex].parentID != parentID else { return }
@@ -98,6 +106,8 @@ extension ChatService {
     }
 
     public func moveSession(sessionID: UUID, toFolderID folderID: UUID?) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         var sessions = chatSessionsSubject.value
         guard let sessionIndex = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
 
@@ -113,7 +123,7 @@ extension ChatService {
             currentSessionSubject.send(sessions[sessionIndex])
         }
 
-        Persistence.saveChatSessions(sessions)
+        Persistence.saveChatSessions(sessions, removingUnlisted: false)
         logger.info("已移动会话到文件夹。")
     }
 
@@ -184,7 +194,7 @@ extension ChatService {
             if let index = sessions.firstIndex(where: { $0.id == session.id }) {
                 sessions[index] = session
                 chatSessionsSubject.send(sessions)
-                Persistence.saveChatSessions(sessions)
+                Persistence.saveChatSessions(sessions, removingUnlisted: false)
             }
 
             logger.info("已更新当前会话元数据: \(session.name)")

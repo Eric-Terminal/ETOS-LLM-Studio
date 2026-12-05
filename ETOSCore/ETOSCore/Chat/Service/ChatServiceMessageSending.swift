@@ -43,6 +43,8 @@ extension ChatService {
         shortcutSubmission: ShortcutChatSubmission? = nil,
         onMessagesPrepared: ChatSendPresentationHandler? = nil
     ) async {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         await waitForInitialPersistenceStateIfNeeded()
 
         let resolvedTargetSessionID = targetSessionID ?? currentSessionSubject.value?.id
@@ -394,7 +396,7 @@ extension ChatService {
             var updatedSessions = chatSessionsSubject.value
             if let index = updatedSessions.firstIndex(where: { $0.id == currentSession.id }) { updatedSessions[index] = currentSession }
             chatSessionsSubject.send(updatedSessions)
-            Persistence.saveChatSessions(updatedSessions)
+            Persistence.saveChatSessions(updatedSessions, removingUnlisted: false)
             logger.info("临时会话已转为永久会话: \(currentSession.name)")
 
             // 用户发送第一条消息时，立即异步生成标题（无需等待AI响应）

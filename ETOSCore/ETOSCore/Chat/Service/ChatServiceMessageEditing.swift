@@ -5,6 +5,8 @@ extension ChatService {
     /// 编辑器保存是一次历史修改事务；后台准备关联记录，回到主线程时拒绝覆盖期间到达的新消息。
     @MainActor
     public func updateEditedMessage(_ edited: ChatMessage, original: ChatMessage, targetSessionID: UUID? = nil) async throws {
+        guard CloudOverwriteAccess.shared.admitMutation() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let session = currentSessionSubject.value,
               targetSessionID == nil || targetSessionID == session.id,
               messagesForSessionSubject.value.first(where: { $0.id == original.id }) == original else {
@@ -17,7 +19,8 @@ extension ChatService {
                 message.id == edited.id ? ChatMessageAtomicContentSupport.atomized(message) : [message]
             }
         }.value
-        guard currentSessionSubject.value?.id == session.id, messagesForSessionSubject.value == messages else {
+        guard CloudOverwriteAccess.shared.allowsMutation,
+              currentSessionSubject.value?.id == session.id, messagesForSessionSubject.value == messages else {
             throw MessageToolCallEditingError.messageChanged
         }
         publishMessagesIfCurrentSession(updated, for: session.id)

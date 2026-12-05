@@ -82,7 +82,7 @@ struct ToolDescriptionCustomizationTests {
         MCPServerStore.saveMetadata(.init(info: nil, tools: [rawTool], resources: [], resourceTemplates: [], prompts: [], roots: []), for: server.id)
         manager.chatToolsEnabled = true
         manager.toolCallTitleEnabled = false
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         // macOS 加载时会回读全局设置；本用例只在内存中设置请求条件。
         manager.chatToolsEnabled = true
         manager.toolCallTitleEnabled = false

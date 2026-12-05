@@ -40,6 +40,8 @@ public enum FeedbackStore {
     }
 
     public static func saveTickets(_ tickets: [FeedbackTicket]) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         lock.feedbackWithLock {
             writeTicketsWithoutLock(sortTickets(deduplicateByIssueNumber(tickets)))
         }
@@ -48,6 +50,8 @@ public enum FeedbackStore {
     }
 
     public static func upsertTicket(_ ticket: FeedbackTicket) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         lock.feedbackWithLock {
             var current = loadTicketsWithoutLock()
             if let index = current.firstIndex(where: { $0.issueNumber == ticket.issueNumber }) {
@@ -61,7 +65,21 @@ public enum FeedbackStore {
         NotificationCenter.default.post(name: .feedbackTicketsUpdated, object: nil)
     }
 
+    static func deleteSyncedTickets(_ numbers: Set<Int>) -> Int {
+        let count = lock.feedbackWithLock {
+            let existing = loadTicketsWithoutLock()
+            let remaining = existing.filter { !numbers.contains($0.issueNumber) }
+            guard remaining.count < existing.count else { return 0 }
+            writeTicketsWithoutLock(remaining)
+            return existing.count - remaining.count
+        }
+        if count > 0 { NotificationCenter.default.post(name: .feedbackTicketsUpdated, object: nil) }
+        return count
+    }
+
     public static func deleteTicket(issueNumber: Int) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         lock.feedbackWithLock {
             var current = loadTicketsWithoutLock()
             current.removeAll { $0.issueNumber == issueNumber }
@@ -76,6 +94,8 @@ public enum FeedbackStore {
         _ snapshot: FeedbackStatusSnapshot,
         fallbackTicket: FeedbackTicket
     ) -> (previous: FeedbackTicket, updated: FeedbackTicket, tickets: [FeedbackTicket]) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return (fallbackTicket, fallbackTicket, loadTickets()) }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let result = lock.feedbackWithLock {
             var current = loadTicketsWithoutLock()
             let index = current.firstIndex { $0.issueNumber == snapshot.issueNumber }
@@ -96,6 +116,8 @@ public enum FeedbackStore {
 
     @discardableResult
     public static func mergeTickets(_ incoming: [FeedbackTicket]) -> (imported: Int, skipped: Int) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return (0, incoming.count) }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard !incoming.isEmpty else { return (0, 0) }
 
         let result: (Int, Int) = lock.feedbackWithLock {

@@ -45,7 +45,7 @@ extension ChatService {
                let updated = sessions.first(where: { $0.id == current.id }) {
                 currentSessionSubject.send(updated)
             }
-            Persistence.saveChatSessions(sessions)
+            Persistence.saveChatSessions(sessions, removingUnlisted: false)
         }
         return true
     }
@@ -99,7 +99,7 @@ extension ChatService {
             currentSessionSubject.send(updated)
         }
 
-        Persistence.saveChatSessions(sessions)
+        Persistence.saveChatSessions(sessions, removingUnlisted: false)
     }
 
     public func exportWorldbook(id: UUID) throws -> (data: Data, suggestedFileName: String) {

@@ -7,6 +7,7 @@
 // ============================================================================
 
 import Foundation
+import GRDB
 
 enum AppConfigLegacyUserDefaultsMigration {
     private static let migrationLock = NSLock()
@@ -33,7 +34,10 @@ enum AppConfigLegacyUserDefaultsMigration {
         GlobalSystemPromptStore.migrateLegacyUserDefaultsToDatabase()
         ChatAppearanceProfileStore.migrateLegacyUserDefaultsToAppConfig()
 
-        var existingKeys = Set(Persistence.loadAllAppConfigs().map { $0.key })
+        // 迁移只需要判断键是否存在；历史、检查点等大列不能随键列表一起复制。
+        guard var existingKeys = Persistence.withConfigDatabaseRead({ db in
+            Set(try String.fetchAll(db, sql: "SELECT key FROM app_config"))
+        }) else { return }
         migrateAppConfigKeys(from: defaults, existingKeys: &existingKeys)
         migrateRawSettings(from: defaults, existingKeys: &existingKeys)
         migrateDynamicSettings(from: defaults, existingKeys: &existingKeys)

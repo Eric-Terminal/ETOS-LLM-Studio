@@ -76,6 +76,8 @@ public struct ShortcutToolStore {
     }
 
     public static func saveTools(_ tools: [ShortcutToolDefinition]) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if saveToolsToSQLite(tools) {
             cleanupLegacyFileArtifacts()
             shortcutStoreLogger.info("已保存快捷指令工具到 SQLite: \(tools.count)")

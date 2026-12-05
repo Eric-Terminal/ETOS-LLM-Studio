@@ -674,11 +674,9 @@ extension MemoryManager {
     @discardableResult
     func commitMemoryMutations(_ mutations: [MemoryPendingMutation]) -> Bool {
         let committedSnapshot: [MemoryItem]? = mutationQueue.sync {
-            var mergedMemories = cachedMemories
-            for mutation in mutations {
-                mergedMemories.removeAll { $0.id == mutation.record.memoryID }
-                if let after = mutation.after { mergedMemories.append(after) }
-            }
+            var byID = Dictionary(cachedMemories.map { ($0.id, $0) }, uniquingKeysWith: { latest, _ in latest })
+            for mutation in mutations { byID[mutation.record.memoryID] = mutation.after }
+            var mergedMemories = Array(byID.values)
             mergedMemories.sort { $0.createdAt > $1.createdAt }
             guard rawStore.commitMutations(mutations, resultingMemories: mergedMemories) else {
                 return nil

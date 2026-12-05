@@ -548,11 +548,15 @@ public class ChatService {
         return body()
     }
 
-    func setRequestContext(_ context: RequestExecutionContext, for sessionID: UUID) {
-        withRequestStateLock {
+    @discardableResult
+    func setRequestContext(_ context: RequestExecutionContext, for sessionID: UUID) -> Bool {
+        let installed = withRequestStateLock {
+            guard CloudOverwriteAccess.shared.allowsMutation else { return false }
             requestContextBySessionID[sessionID] = context
+            return true
         }
-        setSessionRunning(sessionID, isRunning: true)
+        if installed { setSessionRunning(sessionID, isRunning: true) }
+        return installed
     }
 
     func installRequestContext(_ context: RequestExecutionContext, for sessionID: UUID, groupRound: UUID?) -> Bool {
@@ -561,13 +565,12 @@ public class ChatService {
                 reserveRequestContextIfIdle(context, for: sessionID)
             }
         }
-        setRequestContext(context, for: sessionID)
-        return true
+        return setRequestContext(context, for: sessionID)
     }
 
     func reserveRequestContextIfIdle(_ context: RequestExecutionContext, for sessionID: UUID) -> Bool {
         let reserved = withRequestStateLock { () -> Bool in
-            guard requestContextBySessionID[sessionID] == nil else { return false }
+            guard CloudOverwriteAccess.shared.allowsMutation, requestContextBySessionID[sessionID] == nil else { return false }
             requestContextBySessionID[sessionID] = context
             return true
         }
@@ -1175,6 +1178,68 @@ public class ChatService {
     }
 
     /// 兼容旧调用：取消当前会话请求。
+    func stopGenerationsForCloudOverwrite() async {
+        for id in activeRequestSessionIDs().union(roleplayGroupTurns.states.value.keys) {
+            let task = withRequestStateLock { requestContextBySessionID[id]?.task }
+            await cancelRequest(for: id)
+            _ = await task?.result
+        }
+    }
+
+    /// 磁盘事务提交后只替换仍指向原历史的内存快照。内容比较和排版输入准备均在后台。
+    @concurrent func publishSyncedMessages(_ messages: [ChatMessage], replacing original: [ChatMessage], for id: UUID) async {
+        let cached = runtimeMessagesSnapshot(for: id)
+        guard cached == nil || cached == original else { return }
+        let display = normalizedMessagesForRuntime(messages)
+        await MainActor.run {
+            guard !self.hasActiveRequestContext(for: id) else { return }
+            let applied = self.runtimeMessagesLock.withLock {
+                let current = self.runtimeMessagesBySessionID[id]
+                if let current, let cached {
+                    // 两份数组同时持有缓冲区，任一写入都会产生新的写时复制缓冲区。
+                    let unchanged = current.withUnsafeBufferPointer { live in
+                        cached.withUnsafeBufferPointer { previous in live.baseAddress == previous.baseAddress && live.count == previous.count }
+                    }
+                    guard unchanged else { return false }
+                } else if (current == nil) != (cached == nil) { return false }
+                self.runtimeMessagesBySessionID[id] = messages
+                return true
+            }
+            guard applied else { return }
+            self.sessionMessageUpdates.send((id, messages))
+            if self.currentSessionSubject.value?.id == id { self.messagesForSessionSubject.send(display) }
+        }
+    }
+
+    @concurrent func refreshAfterCloudOverwrite() async {
+        await Persistence.flushPendingMessageWritesForSyncSnapshotAsync()
+        let sessions = Persistence.loadChatSessions()
+        let folders = Persistence.loadSessionFolders()
+        let tags = Persistence.loadSessionTags()
+        let current = currentSessionSubject.value
+        let persistedIDs = Set(sessions.map(\.id))
+        let localDrafts = chatSessionsSubject.value.filter { $0.isTemporary && !persistedIDs.contains($0.id) }
+        let temporary = localDrafts.first ?? ChatSession(id: UUID(), name: NSLocalizedString("新的对话", comment: ""), isTemporary: true)
+        let drafts = localDrafts.isEmpty ? [temporary] : localDrafts
+        let draftIDs = Set(drafts.map(\.id))
+        let live = drafts + sessions
+        let selected = live.first(where: { $0.id == current?.id }) ?? sessions.first ?? temporary
+        let messages = selected.isTemporary ? (runtimeMessagesSnapshot(for: selected.id) ?? []) : Persistence.loadMessages(for: selected.id)
+        let displayMessages = normalizedMessagesForRuntime(messages)
+        await MainActor.run {
+            self.runtimeMessagesLock.withLock {
+                self.runtimeMessagesBySessionID = self.runtimeMessagesBySessionID.filter { draftIDs.contains($0.key) }
+                self.runtimeMessagesBySessionID[selected.id] = messages
+            }
+            self.chatSessionsSubject.send(live)
+            self.sessionFoldersSubject.send(folders)
+            self.sessionTagsSubject.send(tags)
+            self.currentSessionSubject.send(selected)
+            self.sessionMessageUpdates.send((selected.id, messages))
+            self.messagesForSessionSubject.send(displayMessages)
+        }
+    }
+
     public func cancelOngoingRequest() async {
         if let currentSessionID = currentSessionSubject.value?.id {
             await cancelRequest(for: currentSessionID)

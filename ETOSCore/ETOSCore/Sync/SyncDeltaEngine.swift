@@ -10,7 +10,7 @@
 import Foundation
 import Combine
 
-public struct SyncLocalSnapshot {
+public struct SyncLocalSnapshot: Sendable {
     public var package: SyncPackage
     public var manifest: SyncManifest
 
@@ -22,6 +22,7 @@ public struct SyncLocalSnapshot {
 
 public enum SyncDeltaEngine {
     public static let schemaVersion = 2
+    @TaskLocal static var sessionsBeforeRemoteDeletion: [UUID: SyncedSession]?
     private static let tombstoneRetention: TimeInterval = 30 * 24 * 60 * 60
     static let dailyPulseBundleRecordID = "dailyPulse.bundle"
 
@@ -87,7 +88,11 @@ public enum SyncDeltaEngine {
         }
 
         let activeKeys = Set(normalized.map(\.storageKey))
-        tracker.entries = tracker.entries.filter { activeKeys.contains($0.key) }
+        let activeTypes = activeRecordTypes(from: package.options)
+        tracker.entries = tracker.entries.filter { key, _ in
+            guard let type = descriptorFromKey(key)?.type, activeTypes.contains(type) else { return true }
+            return activeKeys.contains(key)
+        }
         SyncVersionTrackerStore.save(tracker, channel: channel, userDefaults: userDefaults)
 
         return SyncManifest(
@@ -206,14 +211,17 @@ public enum SyncDeltaEngine {
     }
 
     @discardableResult
-    public static func apply(
+    @concurrent public static func apply(
         delta: SyncDeltaPackage,
         channel: String,
         remoteManifest: SyncManifest? = nil,
-        chatService: ChatService = .shared,
+        chatService suppliedService: ChatService? = nil,
         memoryManager: MemoryManager? = nil,
         userDefaults: UserDefaults = .standard
     ) async -> SyncMergeSummary {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return .empty }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
+        let chatService = suppliedService ?? .shared
         var summary = SyncMergeSummary.empty
 
         var deletionCheckpoint = SyncCheckpointStore.load(channel: channel, userDefaults: userDefaults)
@@ -239,6 +247,15 @@ public enum SyncDeltaEngine {
             remoteRecordDatesByKey: remoteRecordDatesByKey
         )
 
+        let deletionIDs = Set(filteredDelta.deletions.lazy.filter { $0.type == .session }.compactMap { UUID(uuidString: $0.recordID) })
+        var expectedSessions = sessionsBeforeRemoteDeletion
+        if !deletionIDs.isEmpty, CloudOverwriteAccess.owner == nil, expectedSessions == nil {
+            await Persistence.flushPendingMessageWritesForSyncSnapshotAsync()
+            expectedSessions = Dictionary(chatService.chatSessionsSubject.value.lazy.filter { deletionIDs.contains($0.id) }.map {
+                ($0.id, SyncedSession(session: $0, messages: Persistence.loadMessages(for: $0.id)))
+            }, uniquingKeysWith: { first, _ in first })
+        }
+
         if !filteredDelta.package.options.isEmpty {
             summary = await SyncEngine.apply(
                 package: filteredDelta.package,
@@ -251,7 +268,17 @@ public enum SyncDeltaEngine {
         guard !filteredDelta.deletions.isEmpty else { return summary }
         let resolvedMemoryManager = memoryManager ?? .shared
 
-        var providerDeleted = false
+        var deletedSessionIDs = Set<UUID>()
+        var deletedTagIDs = Set<UUID>()
+        var providerIDs = Set<UUID>()
+        var shortcutIDs = Set<UUID>()
+        var worldbookIDs = Set<UUID>()
+        var feedbackNumbers = Set<Int>()
+        let deletionTypes = Set(filteredDelta.deletions.map(\.type))
+        var serversByID = deletionTypes.contains(.mcpServer)
+            ? Dictionary(MCPServerStore.loadServers().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) : [:]
+        var audioNames = deletionTypes.contains(.audioFile) ? Set(Persistence.getAllAudioFileNames()) : []
+        var imageNames = deletionTypes.contains(.imageFile) ? Set(Persistence.getAllImageFileNames()) : []
         var backgroundDeleted = false
         var dailyPulseDeleted = false
         var usageStatsDeleted = false
@@ -262,24 +289,15 @@ public enum SyncDeltaEngine {
         for deletion in filteredDelta.deletions {
             switch deletion.type {
             case .provider:
-                guard let id = UUID(uuidString: deletion.recordID) else { continue }
-                if let target = ConfigLoader.loadProviders().first(where: { $0.id == id }) {
-                    ConfigLoader.deleteProvider(target)
-                    summary.importedProviders += 1
-                    providerDeleted = true
-                }
+                if let id = UUID(uuidString: deletion.recordID) { providerIDs.insert(id) }
             case .sessionTag:
                 guard let id = UUID(uuidString: deletion.recordID) else { continue }
-                if chatService.sessionTagsSubject.value.contains(where: { $0.id == id }) {
-                    chatService.deleteSessionTag(tagID: id)
-                    summary.importedSessions += 1
-                }
+                deletedTagIDs.insert(id)
             case .session:
                 guard let id = UUID(uuidString: deletion.recordID) else { continue }
-                if applySessionDeletion(sessionID: id, chatService: chatService) {
-                    summary.importedSessions += 1
-                }
+                deletedSessionIDs.insert(id)
             case .background:
+                guard SyncEngine.isSyncFileName(deletion.recordID) else { continue }
                 ConfigLoader.setupBackgroundsDirectory()
                 let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(deletion.recordID)
                 if FileManager.default.fileExists(atPath: url.path) {
@@ -296,19 +314,17 @@ public enum SyncDeltaEngine {
                 memoryIDsToDelete.insert(id)
             case .mcpServer:
                 guard let id = UUID(uuidString: deletion.recordID) else { continue }
-                if let server = MCPServerStore.loadServers().first(where: { $0.id == id }) {
+                if let server = serversByID.removeValue(forKey: id) {
                     MCPServerStore.delete(server)
                     summary.importedMCPServers += 1
                 }
             case .audioFile:
-                let names = Set(Persistence.getAllAudioFileNames())
-                if names.contains(deletion.recordID) {
+                if audioNames.remove(deletion.recordID) != nil {
                     Persistence.deleteAudio(fileName: deletion.recordID)
                     summary.importedAudioFiles += 1
                 }
             case .imageFile:
-                let names = Set(Persistence.getAllImageFileNames())
-                if names.contains(deletion.recordID) {
+                if imageNames.remove(deletion.recordID) != nil {
                     Persistence.deleteImage(fileName: deletion.recordID)
                     summary.importedImageFiles += 1
                 }
@@ -317,29 +333,11 @@ public enum SyncDeltaEngine {
                     summary.importedSkills += 1
                 }
             case .shortcutTool:
-                guard let id = UUID(uuidString: deletion.recordID) else { continue }
-                var tools = ShortcutToolStore.loadTools()
-                let before = tools.count
-                tools.removeAll { $0.id == id }
-                if tools.count != before {
-                    ShortcutToolStore.saveTools(tools)
-                    summary.importedShortcutTools += 1
-                }
+                if let id = UUID(uuidString: deletion.recordID) { shortcutIDs.insert(id) }
             case .worldbook:
-                guard let id = UUID(uuidString: deletion.recordID) else { continue }
-                let existing = WorldbookStore.shared.loadWorldbooks()
-                if existing.contains(where: { $0.id == id }) {
-                    WorldbookStore.shared.deleteWorldbook(id: id)
-                    summary.importedWorldbooks += 1
-                }
+                if let id = UUID(uuidString: deletion.recordID) { worldbookIDs.insert(id) }
             case .feedbackTicket:
-                if let issueNumber = Int(deletion.recordID) {
-                    let existing = FeedbackStore.loadTickets()
-                    if existing.contains(where: { $0.issueNumber == issueNumber }) {
-                        FeedbackStore.deleteTicket(issueNumber: issueNumber)
-                        summary.importedFeedbackTickets += 1
-                    }
-                }
+                if let number = Int(deletion.recordID) { feedbackNumbers.insert(number) }
             case .dailyPulseRun:
                 let delete = await DailyPulsePersistenceQueue.shared.enqueue {
                     [recordID = deletion.recordID, isBundle = deletion.recordID == dailyPulseBundleRecordID] in
@@ -392,6 +390,39 @@ public enum SyncDeltaEngine {
             }
         }
 
+        summary.importedSessions += await applySessionDeletions(deletedSessionIDs, expected: expectedSessions, chatService: chatService)
+        if expectedSessions != nil && !deletedSessionIDs.isEmpty {
+            let retained = chatService.chatSessionsSubject.value.filter { deletedSessionIDs.contains($0.id) }
+            if !retained.isEmpty {
+                var latest = SyncCheckpointStore.load(channel: channel, userDefaults: userDefaults)
+                for session in retained {
+                    let key = SyncRecordDescriptor.key(type: .session, recordID: session.id.uuidString)
+                    if latest.tombstones[key] == tombstoneDatesByKey[key] { latest.tombstones.removeValue(forKey: key) }
+                }
+                SyncCheckpointStore.save(latest, channel: channel, userDefaults: userDefaults)
+            }
+        }
+        if !deletedTagIDs.isEmpty {
+            let removed = Set(chatService.sessionTagsSubject.value.map(\.id)).intersection(deletedTagIDs)
+            if let store = Persistence.activeGRDBStore() {
+                do {
+                    try store.deleteSyncedTags(removed)
+                    await MainActor.run {
+                        chatService.sessionTagsSubject.send(chatService.sessionTagsSubject.value.filter { !removed.contains($0.id) })
+                        var live = chatService.chatSessionsSubject.value
+                        for i in live.indices { live[i].tagIDs.removeAll(where: removed.contains) }
+                        chatService.chatSessionsSubject.send(live)
+                        if let id = chatService.currentSessionSubject.value?.id, let current = live.first(where: { $0.id == id }) {
+                            chatService.currentSessionSubject.send(current)
+                        }
+                    }
+                    summary.importedSessions += removed.count
+                } catch { /* 保留本地状态，供下一次同步重新核对。 */ }
+            } else if Persistence.allowsLegacyFileFallback {
+                for id in removed { chatService.deleteSessionTag(tagID: id) }
+                summary.importedSessions += removed.count
+            }
+        }
         if !memoryIDsToDelete.isEmpty {
             let currentMemories = await resolvedMemoryManager.getAllMemories()
             let targets = currentMemories.filter { memoryIDsToDelete.contains($0.id) }
@@ -405,8 +436,30 @@ public enum SyncDeltaEngine {
             summary.importedMemories += 1
         }
 
-        if providerDeleted {
-            chatService.reloadProviders()
+        if !providerIDs.isEmpty {
+            let original = ConfigLoader.loadProviders()
+            let survivors = original.filter { !providerIDs.contains($0.id) }
+            if survivors.count < original.count, ConfigLoader.commitSyncedProviders(survivors, replacing: original) {
+                for provider in original where providerIDs.contains(provider.id) {
+                    _ = ProviderCredentialStore.shared.deleteAPIKeys(for: provider.id)
+                }
+                summary.importedProviders += original.count - survivors.count
+                await chatService.refreshSyncedProviders()
+            }
+        }
+        if !shortcutIDs.isEmpty {
+            let original = ShortcutToolStore.loadTools()
+            let survivors = original.filter { !shortcutIDs.contains($0.id) }
+            if survivors.count < original.count {
+                ShortcutToolStore.saveTools(survivors)
+                summary.importedShortcutTools += original.count - survivors.count
+            }
+        }
+        if !worldbookIDs.isEmpty {
+            summary.importedWorldbooks += WorldbookStore.shared.deleteSyncedWorldbooks(worldbookIDs)
+        }
+        if !feedbackNumbers.isEmpty {
+            summary.importedFeedbackTickets += FeedbackStore.deleteSyncedTickets(feedbackNumbers)
         }
         if backgroundDeleted {
             NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)

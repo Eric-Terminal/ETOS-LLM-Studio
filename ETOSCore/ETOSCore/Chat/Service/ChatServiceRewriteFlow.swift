@@ -50,6 +50,8 @@ extension ChatService {
         runnableModel: RunnableModel? = nil,
         expectedMessage: ChatMessage? = nil
     ) async throws {
+        guard CloudOverwriteAccess.shared.admitMutation() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         // 初始化和取消旧请求都会挂起，先固定用户提交时的来源与模型。
         let requestedSessionID = sessionID ?? currentSessionSubject.value?.id
         let requestedModel = runnableModel ?? detachedChatCompletionFallbackModel()
@@ -130,20 +132,11 @@ extension ChatService {
             selectionTarget == nil ? .messageRewriteSystem : .messagePartialRewriteSystem
         )
 
-        let insertionIndex = rewriteInsertionIndex(
-            in: updatedMessages,
-            targetIndex: refreshedMessageIndex,
-            attemptID: refreshedMessage.responseAttemptID
-        )
-        updatedMessages.insert(loadingMessage, at: insertionIndex)
-        persistAndPublishMessages(updatedMessages, for: resolvedSessionID)
-
         let loadingMessageID = loadingMessage.id
         let loadingRequestedAt = loadingMessage.requestedAt
 
         let requestToken = UUID()
-        emitSessionRequestStatus(.started, sessionID: resolvedSessionID)
-        setRequestContext(
+        guard setRequestContext(
             RequestExecutionContext(
                 token: requestToken,
                 task: nil,
@@ -151,7 +144,16 @@ extension ChatService {
                 imageGenerationContext: nil
             ),
             for: resolvedSessionID
+        ) else { throw CancellationError() }
+
+        let insertionIndex = rewriteInsertionIndex(
+            in: updatedMessages,
+            targetIndex: refreshedMessageIndex,
+            attemptID: refreshedMessage.responseAttemptID
         )
+        updatedMessages.insert(loadingMessage, at: insertionIndex)
+        persistAndPublishMessages(updatedMessages, for: resolvedSessionID)
+        emitSessionRequestStatus(.started, sessionID: resolvedSessionID)
 
         let requestTask = Task<Void, Error> { [weak self] in
             guard let self else { return }

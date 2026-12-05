@@ -267,6 +267,21 @@ extension ChatService {
         reloadProviders()
     }
 
+    @concurrent func refreshSyncedProviders(preserveCurrent: Bool = true) async {
+        let snapshot = loadProviderConfiguration()
+        let selection = await MainActor.run {
+            if preserveCurrent {
+                self.reloadProviders(from: snapshot, persistSelection: false)
+            } else {
+                self.providers = snapshot.providers
+                self.providersSubject.send(snapshot.providers)
+                self.selectedModelSubject.send(snapshot.selectedModel())
+            }
+            return self.selectedModelSubject.value?.id
+        }
+        if preserveCurrent { persistSelectedRunnableModelID(selection) }
+    }
+
     public func reloadProviders() {
         reloadProviders(from: loadProviderConfiguration(), persistSelection: true)
     }

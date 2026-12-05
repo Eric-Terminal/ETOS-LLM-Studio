@@ -12,6 +12,7 @@ struct WatchWorldbookDetailView: View {
     let worldbookID: UUID
 
     @State private var worldbook: Worldbook?
+    @State private var reloadID = UUID()
     @State private var editingEntryDraft: WatchWorldbookEntryDraft?
     @State private var entryToDelete: WorldbookEntry?
     @State private var nameDraft: String = ""
@@ -275,9 +276,18 @@ struct WatchWorldbookDetailView: View {
     }
 
     private func load() {
-        worldbook = ChatService.shared.loadWorldbooks().first(where: { $0.id == worldbookID })
-        nameDraft = worldbook?.name ?? ""
-        descriptionDraft = worldbook?.description ?? ""
+        let id = UUID()
+        reloadID = id
+        let bookID = worldbookID
+        Task {
+            let book = await Task.detached(priority: .userInitiated) {
+                ChatService.shared.loadWorldbooks().first { $0.id == bookID }
+            }.value
+            guard reloadID == id else { return }
+            worldbook = book
+            nameDraft = book?.name ?? ""
+            descriptionDraft = book?.description ?? ""
+        }
     }
 
     private func saveBasicInfo() {

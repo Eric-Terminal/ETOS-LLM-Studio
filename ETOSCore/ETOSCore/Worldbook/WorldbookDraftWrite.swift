@@ -16,6 +16,8 @@ public enum WorldbookDraftWriteError: LocalizedError {
 
 extension WorldbookStore {
     public func reorderDraft(_ orderedIDs: [UUID], replacing originals: [Worldbook]) throws {
+        guard CloudOverwriteAccess.shared.admitMutation() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         try queue.sync {
             let current = loadWorldbooksUnlocked()
             guard current == originals, orderedIDs.count == current.count,
@@ -37,6 +39,8 @@ extension WorldbookStore {
 
     /// 版本检查与写入使用同一队列，防止详情页或另一编辑器覆盖保存期间的新内容。
     public func saveDraft(_ draft: Worldbook, replacing original: Worldbook?) throws {
+        guard CloudOverwriteAccess.shared.admitMutation() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         try queue.sync {
             var all = loadWorldbooksUnlocked()
             guard original?.id == nil || original?.id == draft.id,

@@ -140,12 +140,12 @@ struct MCPManagerToolExposureTests {
 
     @MainActor
     @Test("MCP 管理器可按绑定回写服务器顺序")
-    func testSetServerOrderReordersManagerAndPersists() {
+    func testSetServerOrderReordersManagerAndPersists() async {
         let previousPersistenceOverride = enableRelationalPersistence()
         defer { restorePersistenceOverride(previousPersistenceOverride) }
 
         let manager = MCPManager.shared
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         let originalOrder = manager.servers.map(\.id)
         guard originalOrder.count > 1 else { return }
         let reorderedIDs = [originalOrder[1], originalOrder[0]] + Array(originalOrder.dropFirst(2))
@@ -158,7 +158,7 @@ struct MCPManagerToolExposureTests {
         manager.setServerOrder(reorderedIDs)
         #expect(manager.servers.map(\.id) == reorderedIDs)
 
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         #expect(manager.servers.map(\.id) == reorderedIDs)
     }
 
@@ -200,7 +200,7 @@ struct MCPManagerToolExposureTests {
 
     @MainActor
     @Test("MCP 聊天总开关关闭时 chatToolsForLLM 返回空数组")
-    func testChatToolsForLLMReturnsEmptyWhenGlobalSwitchDisabled() throws {
+    func testChatToolsForLLMReturnsEmptyWhenGlobalSwitchDisabled() async throws {
         let previousPersistenceOverride = enableRelationalPersistence()
         defer { restorePersistenceOverride(previousPersistenceOverride) }
 
@@ -232,7 +232,7 @@ struct MCPManagerToolExposureTests {
         for server in MCPServerStore.loadServers() {
             MCPServerStore.delete(server)
         }
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         manager.setChatToolsEnabled(true)
         manager.setToolCallTitleEnabled(true)
 
@@ -265,7 +265,7 @@ struct MCPManagerToolExposureTests {
             for: server.id
         )
 
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         let exposedTools = manager.chatToolsForLLM()
         let exposedTool = try #require(exposedTools.first(where: { $0.name == "mcp_tool_alpha" }))
         #expect(exposedTool.name == "mcp_tool_alpha")
@@ -338,7 +338,7 @@ struct MCPManagerToolExposureTests {
         for server in MCPServerStore.loadServers() {
             MCPServerStore.delete(server)
         }
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         manager.setChatToolsEnabled(true)
 
         let remoteServer = MCPServerConfiguration(
@@ -380,7 +380,7 @@ struct MCPManagerToolExposureTests {
             MCPServerStore.saveMetadata(metadata, for: server.id)
         }
 
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         let chatToolDescriptions = manager.chatToolsForLLM().map(\.description)
         #expect(chatToolDescriptions.contains(where: { $0.contains("Remote MCP Server") }))
         #if os(macOS)
@@ -410,7 +410,7 @@ struct MCPManagerToolExposureTests {
 
     @MainActor
     @Test("Chat 保留普通工具但不暴露本地 Linux 工具")
-    func testNonLinuxBuiltInsRemainChatTools() throws {
+    func testNonLinuxBuiltInsRemainChatTools() async throws {
         let previousPersistenceOverride = enableRelationalPersistence()
         defer { restorePersistenceOverride(previousPersistenceOverride) }
 
@@ -441,7 +441,7 @@ struct MCPManagerToolExposureTests {
         for server in MCPServerStore.loadServers() {
             MCPServerStore.delete(server)
         }
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         manager.setChatToolsEnabled(true)
 
         let browserServer = MCPBuiltInAppToolServer.defaultConfiguration(for: .browser)
@@ -465,7 +465,7 @@ struct MCPManagerToolExposureTests {
             )
         }
 
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         let chatTools = manager.chatToolsForLLM(
             includeConversationAgentTools: true,
             includeBrowserAgentTools: true
@@ -491,7 +491,7 @@ struct MCPManagerToolExposureTests {
 
     @MainActor
     @Test("MCP 聊天总开关关闭时不会按缓存乐观恢复并自动连接")
-    func testDisabledGlobalSwitchSkipsLaunchAutoConnect() {
+    func testDisabledGlobalSwitchSkipsLaunchAutoConnect() async {
         let previousPersistenceOverride = enableRelationalPersistence()
         defer { restorePersistenceOverride(previousPersistenceOverride) }
 
@@ -520,7 +520,7 @@ struct MCPManagerToolExposureTests {
         for server in MCPServerStore.loadServers() {
             MCPServerStore.delete(server)
         }
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         manager.setChatToolsEnabled(false)
 
         let server = MCPServerConfiguration(
@@ -552,7 +552,7 @@ struct MCPManagerToolExposureTests {
             for: server.id
         )
 
-        manager.reloadServers()
+        await manager.reloadServersInBackground()
         #expect(manager.status(for: server).connectionState == .idle)
 
         manager.connectSelectedServersIfNeeded()

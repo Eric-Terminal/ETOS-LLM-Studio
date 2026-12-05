@@ -17,6 +17,7 @@ struct WorldbookSettingsView: View {
     var showsSessionBinding = true
 
     @State private var worldbooks: [Worldbook] = []
+    @State private var reloadID = UUID()
     @State private var isImporting = false
     @State private var importError: String?
     @State private var exportError: String?
@@ -474,7 +475,14 @@ struct WorldbookSettingsView: View {
     }
 
     private func reloadWorldbooks() {
-        worldbooks = ChatService.shared.loadWorldbooks().sorted { $0.updatedAt > $1.updatedAt }
+        let id = UUID()
+        reloadID = id
+        Task {
+            let books = await Task.detached(priority: .userInitiated) {
+                ChatService.shared.loadWorldbooks().sorted { $0.updatedAt > $1.updatedAt }
+            }.value
+            if id == reloadID { worldbooks = books }
+        }
     }
 
     private func confirmDeleteWorldbook() {

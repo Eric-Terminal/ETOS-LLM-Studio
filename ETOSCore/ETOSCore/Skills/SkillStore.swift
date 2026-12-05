@@ -202,6 +202,8 @@ public enum SkillStore {
     }
 
     public static func saveSkillFile(skillName: String, relativePath: String, content: String) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let fileURL = resolveSkillFile(skillName: skillName, relativePath: relativePath) else { return false }
         do {
             try fileURL.deletingLastPathComponent().createDirectoryIfNeeded()
@@ -220,6 +222,8 @@ public enum SkillStore {
     }
 
     public static func deleteSkillFile(skillName: String, relativePath: String) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard relativePath != defaultSkillFileName else { return false }
         guard let fileURL = resolveSkillFile(skillName: skillName, relativePath: relativePath),
               FileManager.default.fileExists(atPath: fileURL.path) else {
@@ -242,6 +246,8 @@ public enum SkillStore {
     }
 
     public static func deleteSkill(name: String) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let skillDir = resolveSkillDir(skillName: name),
               FileManager.default.fileExists(atPath: skillDir.path) else {
             return false
@@ -263,6 +269,8 @@ public enum SkillStore {
     }
 
     public static func saveSkillDataFilesAtomically(skillName: String, files: [String: Data]) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let root = setupDirectoryIfNeeded()
         guard let targetDir = SkillPaths.resolveSkillDir(skillsRoot: root, skillName: skillName) else {
             return false
@@ -339,6 +347,8 @@ public enum SkillStore {
         newSkillName: String,
         files: [String: Data]
     ) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let oldName = oldSkillName.trimmingCharacters(in: .whitespacesAndNewlines)
         let newName = newSkillName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard oldName != newName else {

@@ -321,6 +321,14 @@ extension AppConfigStore {
         guard !isReloadingFromPersistentStore else { return }
         guard !isApplyingSnapshot || key.participatesInSync else { return }
         guard Self.cachedValue(for: key) != normalizedValue else { return }
+        if key.participatesInSync && !CloudOverwriteAccess.shared.allowsMutation {
+            if let stored = Self.snapshotCache.value(for: key) {
+                isReloadingFromPersistentStore = true
+                setValue(stored, for: key)
+                isReloadingFromPersistentStore = false
+            }
+            return
+        }
 
         Self.snapshotCache.set(normalizedValue.anyValue, for: key)
         if !didLoadPersistentStore {
@@ -442,18 +450,6 @@ extension AppConfigStore {
         return values
     }
 
-    static func persistentBootstrapValues(userDefaults: UserDefaults) -> [AppConfigKey: AppConfigValue] {
-        guard userDefaults === UserDefaults.standard else { return [:] }
-
-        return Persistence.loadAllAppConfigs().reduce(into: [AppConfigKey: AppConfigValue]()) { result, item in
-            guard let key = AppConfigKey(rawValue: item.key),
-                  let value = appConfigValue(from: item.value, for: key) else {
-                return
-            }
-            result[key] = value
-        }
-    }
-
     static func snapshot(
         from values: [AppConfigKey: AppConfigValue],
         includeLocalOnly: Bool
@@ -509,7 +505,7 @@ extension AppConfigStore {
         return appConfigValue(from: object, for: key)
     }
 
-    static func appConfigValue(from object: Any, for key: AppConfigKey) -> AppConfigValue? {
+    nonisolated static func appConfigValue(from object: Any, for key: AppConfigKey) -> AppConfigValue? {
         switch key.defaultValue {
         case .bool:
             return coerceBool(object).map(AppConfigValue.bool)

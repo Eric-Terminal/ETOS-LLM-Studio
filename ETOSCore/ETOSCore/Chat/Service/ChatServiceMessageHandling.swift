@@ -206,7 +206,7 @@ extension ChatService {
         }
         if let sessionsToPersist {
             await Task.detached(priority: .utility) {
-                Persistence.saveChatSessions(sessionsToPersist)
+                Persistence.saveChatSessions(sessionsToPersist, removingUnlisted: false)
             }.value
         }
     }

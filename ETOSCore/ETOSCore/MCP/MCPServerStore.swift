@@ -12,7 +12,7 @@ import os.log
 
 let mcpStoreLogger = Logger(subsystem: "com.ETOS.LLM.Studio", category: "MCPServerStore")
 
-public struct MCPServerMetadataCache: Codable, Hashable {
+public struct MCPServerMetadataCache: Codable, Hashable, Sendable {
     public var cachedAt: Date
     public var info: MCPServerInfo?
     public var tools: [MCPToolDescription]
@@ -119,6 +119,8 @@ public struct MCPServerStore {
     }
 
     public static func save(_ server: MCPServerConfiguration) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         lock.withLock {
             bootstrapRelationalStoreIfNeeded()
             saveServerToRelationalStore(server)
@@ -128,6 +130,8 @@ public struct MCPServerStore {
     }
 
     public static func saveOrder(_ orderedServers: [MCPServerConfiguration]) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard !orderedServers.isEmpty else { return }
         let normalizedServers = orderedServers.enumerated().map { pair -> MCPServerConfiguration in
             var server = pair.element
@@ -144,6 +148,8 @@ public struct MCPServerStore {
     }
 
     public static func delete(_ server: MCPServerConfiguration) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         lock.withLock {
             bootstrapRelationalStoreIfNeeded()
             deleteServerFromRelationalStore(serverID: server.id)

@@ -445,11 +445,14 @@ extension WorldbookStore {
     }
 
     public static func uniqueSyncName(baseName: String, existing: [String]) -> String {
+        uniqueSyncName(baseName: baseName, existingSet: Set(existing.map { $0.lowercased() }))
+    }
+
+    static func uniqueSyncName(baseName: String, existingSet: Set<String>) -> String {
         let trimmed = baseName.trimmingCharacters(in: .whitespacesAndNewlines)
         let fallback = trimmed.isEmpty
             ? NSLocalizedString("导入世界书", comment: "Imported worldbook fallback name")
             : trimmed
-        let existingSet = Set(existing.map { $0.lowercased() })
 
         if !existingSet.contains(fallback.lowercased()) {
             return fallback

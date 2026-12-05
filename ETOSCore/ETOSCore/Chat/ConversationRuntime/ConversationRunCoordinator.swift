@@ -54,7 +54,7 @@ actor ConversationRunCoordinator {
     }
 
     func signal() async {
-        guard chatService != nil else { return }
+        guard CloudOverwriteAccess.shared.allowsMutation, chatService != nil else { return }
         if isDraining {
             needsAnotherDrain = true
             return
@@ -98,7 +98,7 @@ actor ConversationRunCoordinator {
 
     private func drainPendingEvents() async {
         guard let chatService else { return }
-        while let event = Persistence.claimNextPendingConversationEvent(
+        while CloudOverwriteAccess.shared.allowsMutation, let event = Persistence.claimNextPendingConversationEvent(
                   executorDeviceID: UsageAnalyticsRuntimeContext.currentDeviceIdentifier(),
                   excludingDestinationSessionIDs: occupiedModelSessionIDs(chatService: chatService)
               ) {

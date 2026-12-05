@@ -39,6 +39,8 @@ public actor FontConfigurationLibrary {
     }
 
     public func saveRoutes(_ routes: FontRouteConfiguration, original: FontLibrarySnapshot) throws -> FontLibrarySnapshot {
+        guard CloudOverwriteAccess.shared.admitMutation() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         try validate(original)
         let validIDs = Set(original.assets.map(\.id))
         let chains = FontSemanticRole.allCases.map { routes.chain(for: $0) } + routes.customTextRules.map(\.fontAssetIDs)
@@ -49,6 +51,8 @@ public actor FontConfigurationLibrary {
     }
 
     public func importFile(_ source: URL, original: FontLibrarySnapshot) throws -> FontLibrarySnapshot {
+        guard CloudOverwriteAccess.shared.admitMutation() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         try validate(original)
         guard source.isFileURL, Self.extensions.contains(source.pathExtension.lowercased()) else { throw FontLibraryError.unsupportedFontFileExtension }
         let access = source.startAccessingSecurityScopedResource()
@@ -83,6 +87,8 @@ public actor FontConfigurationLibrary {
     }
 
     public func delete(_ id: UUID, original: FontLibrarySnapshot) throws -> FontLibrarySnapshot {
+        guard CloudOverwriteAccess.shared.admitMutation() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         try validate(original)
         guard let target = original.assets.first(where: { $0.id == id }) else { throw FontConfigurationError.changed }
         let url = root.appendingPathComponent(target.fileName), manager = FileManager.default

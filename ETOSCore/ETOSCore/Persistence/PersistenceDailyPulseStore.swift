@@ -14,6 +14,8 @@ extension Persistence {
 
     /// 保存每日脉冲运行记录。
     public static func saveDailyPulseRuns(_ runs: [DailyPulseRun]) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if let store = activeGRDBStore() {
             store.saveDailyPulseRuns(runs)
             WatchDatabaseSyncService.markDatabaseChanged(.chat)
@@ -61,6 +63,8 @@ extension Persistence {
 
     /// 保存每日脉冲反馈历史。
     public static func saveDailyPulseFeedbackHistory(_ history: [DailyPulseFeedbackEvent]) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if let store = activeGRDBStore() {
             store.saveDailyPulseFeedbackHistory(history)
             WatchDatabaseSyncService.markDatabaseChanged(.chat)
@@ -108,6 +112,8 @@ extension Persistence {
 
     /// 保存待消费的每日脉冲策展输入。
     public static func saveDailyPulsePendingCuration(_ note: DailyPulseCurationNote?) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if let store = activeGRDBStore() {
             store.saveDailyPulsePendingCuration(note)
             WatchDatabaseSyncService.markDatabaseChanged(.chat)
@@ -163,6 +169,8 @@ extension Persistence {
 
     /// 保存每日脉冲外部信号历史。
     public static func saveDailyPulseExternalSignals(_ signals: [DailyPulseExternalSignal]) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if let store = activeGRDBStore() {
             store.saveDailyPulseExternalSignals(signals)
             WatchDatabaseSyncService.markDatabaseChanged(.chat)
@@ -210,6 +218,8 @@ extension Persistence {
 
     /// 保存每日脉冲任务。
     public static func saveDailyPulseTasks(_ tasks: [DailyPulseTask]) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if let store = activeGRDBStore() {
             store.saveDailyPulseTasks(tasks)
             WatchDatabaseSyncService.markDatabaseChanged(.chat)

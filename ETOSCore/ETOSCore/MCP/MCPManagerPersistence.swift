@@ -8,7 +8,7 @@
 import Foundation
 import GRDB
 
-struct MCPManagerStoreSnapshot {
+struct MCPManagerStoreSnapshot: Sendable {
     let servers: [MCPServerConfiguration]
     let metadata: [UUID: MCPServerMetadataCache]
     let signature: String
@@ -51,7 +51,7 @@ public enum MCPConfigurationWriteError: LocalizedError, Equatable {
     }
 }
 
-struct MCPConfigurationPersistenceResult {
+struct MCPConfigurationPersistenceResult: Sendable {
     let revision: UInt64
     let snapshot: MCPManagerStoreSnapshot
 }
@@ -121,7 +121,9 @@ extension MCPManager {
 
     public func reloadServersInBackground() async {
         guard !isRestoringDatabase else { return }
-        applyBackgroundStoreResult(await configurationPersistenceWorker.load())
+        let result = await configurationPersistenceWorker.load()
+        guard !Task.isCancelled else { return }
+        applyBackgroundStoreResult(result)
     }
 
     public func saveServerInBackground(_ server: MCPServerConfiguration, replacing original: MCPServerConfiguration?) async throws {
@@ -151,6 +153,8 @@ extension MCPManager {
 
     public func prepareForDatabaseRestore() async {
         isRestoringDatabase = true
+        observationGeneration &+= 1
+        reloadTask?.cancel()
         configObservationCancellable?.cancel()
         configObservationCancellable = nil
         cancelAllAutoConnectRetries(resetAttempts: true)
@@ -173,7 +177,7 @@ extension MCPManager {
     public func finishDatabaseRestore() async {
         isRestoringDatabase = false
         await reloadServersInBackground()
-        startConfigObservationIfNeeded()
+        await startConfigObservationIfNeeded()
         connectSelectedServersIfNeeded()
     }
 }

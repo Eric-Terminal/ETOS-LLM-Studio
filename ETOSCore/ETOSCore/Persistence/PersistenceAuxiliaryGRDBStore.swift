@@ -40,6 +40,7 @@ final class PersistenceAuxiliaryGRDBStore {
         do {
             let interval = TelemetrySignpost.begin(.databaseSchemaMigration)
             defer { TelemetrySignpost.end(interval) }
+            try DatabaseMaintenanceLaunchDeferral.configureEmptyDatabase(dbPool)
             try migrateSchemaIfNeeded()
         } catch {
             try? dbPool.close()
@@ -161,7 +162,8 @@ final class PersistenceAuxiliaryGRDBStore {
     }
 
     private func scheduleDatabaseMaintenanceIfNeeded() {
-        Task.detached(priority: .userInitiated) { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
+            await AppConfigStore.shared.waitForPersistentStoreLoaded()
             let delay = DatabaseMaintenanceLaunchDeferral.delayNanoseconds
             if delay > 0 {
                 try? await Task.sleep(nanoseconds: delay)
@@ -173,16 +175,9 @@ final class PersistenceAuxiliaryGRDBStore {
         }
     }
 
-    private func runDatabaseMaintenanceIfNeeded() {
+    func runDatabaseMaintenanceIfNeeded() {
         do {
-            try self.dbPool.barrierWriteWithoutTransaction { db in
-                let autoVacuumMode = try Int.fetchOne(db, sql: "PRAGMA auto_vacuum") ?? 0
-                if autoVacuumMode != 2 {
-                    try db.execute(sql: "PRAGMA auto_vacuum=INCREMENTAL")
-                    try db.execute(sql: "VACUUM")
-                    self.logger.info("辅助数据库已升级为 auto_vacuum=INCREMENTAL，并完成一次 VACUUM。")
-                }
-
+            try self.dbPool.writeWithoutTransaction { db in
                 let pageCount = try Int.fetchOne(db, sql: "PRAGMA page_count") ?? 0
                 let freelistCount = try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0
                 guard pageCount > 0 else { return }
@@ -192,8 +187,10 @@ final class PersistenceAuxiliaryGRDBStore {
                     || freeRatio >= Self.incrementalVacuumTriggerRatio
                 guard shouldVacuum, freelistCount > 0 else { return }
 
-                let vacuumPages = min(freelistCount, Self.incrementalVacuumBatchPages)
                 _ = try? db.checkpoint(.passive)
+                // 转换旧库需要全量重写。自动维护仅回收已启用增量模式的库。
+                guard try Int.fetchOne(db, sql: "PRAGMA auto_vacuum") == 2 else { return }
+                let vacuumPages = min(freelistCount, Self.incrementalVacuumBatchPages)
                 try db.execute(sql: "PRAGMA incremental_vacuum(\(vacuumPages))")
 
                 let pageSize = try Int.fetchOne(db, sql: "PRAGMA page_size") ?? 4096

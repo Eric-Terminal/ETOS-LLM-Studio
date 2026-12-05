@@ -114,6 +114,8 @@ public final class MCPManager: ObservableObject {
     var backgroundStoreRevision: UInt64 = 0
     var isRestoringDatabase = false
     var initialLoadTask: Task<Void, Never>?
+    var reloadTask: Task<Void, Never>?
+    var observationGeneration: UInt64 = 0
     var inFlightConnectionTokens: [UUID: UUID] = [:]
     lazy var configurationPersistenceWorker = MCPConfigurationPersistenceWorker(
         appToolDefaults: MCPBuiltInAppToolServer.categories.map { MCPBuiltInAppToolServer.defaultConfiguration(for: $0) }
@@ -135,32 +137,14 @@ public final class MCPManager: ObservableObject {
     let governanceLogLimit = 1200
 
     private init() {
-        #if os(macOS)
         // 启动只使用内存默认值，数据库偏好随后台目录快照一次性应用。
         chatToolsEnabled = false
         toolCallTitleEnabled = true
-        #else
-        chatToolsEnabled = AppConfigStore.boolValue(
-            for: .mcpChatToolsEnabled,
-            legacyUserDefaultsKey: Self.chatToolsEnabledUserDefaultsKey,
-            defaultValue: true
-        )
-        toolCallTitleEnabled = AppConfigStore.boolValue(
-            for: .mcpToolCallTitleEnabled,
-            defaultValue: true
-        )
-        #endif
-        #if os(macOS)
         initialLoadTask = Task { [weak self] in
             await self?.reloadServersInBackground()
-            self?.startConfigObservationIfNeeded()
+            await self?.startConfigObservationIfNeeded()
             self?.connectSelectedServersIfNeeded()
         }
-        #else
-        reloadServers()
-        startConfigObservationIfNeeded()
-        connectSelectedServersIfNeeded()
-        #endif
     }
 
     deinit {
@@ -191,17 +175,17 @@ public final class MCPManager: ObservableObject {
 
     public func reloadServers() {
         guard !isRestoringDatabase else { return }
-        applyStoreSnapshot(MCPManagerStoreSnapshot.load(
-            appToolDefaults: MCPBuiltInAppToolServer.categories.map { MCPBuiltInAppToolServer.defaultConfiguration(for: $0) }
-        ))
+        reloadTask?.cancel()
+        reloadTask = Task { [weak self] in
+            guard !Task.isCancelled else { return }
+            await self?.reloadServersInBackground()
+        }
     }
 
     func applyStoreSnapshot(_ snapshot: MCPManagerStoreSnapshot) {
-        #if os(macOS)
         chatToolsEnabled = snapshot.chatToolsEnabled
         toolCallTitleEnabled = snapshot.toolCallTitleEnabled
         if !chatToolsEnabled { cancelAllAutoConnectRetries(resetAttempts: true) }
-        #endif
         let previousServersByID = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, $0) })
         servers = snapshot.servers
         let currentServersByID = Dictionary(uniqueKeysWithValues: servers.map { ($0.id, $0) })

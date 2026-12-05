@@ -8,6 +8,7 @@
 // ============================================================================
 
 import Foundation
+import GRDB
 
 extension MCPManager {
     func status(for id: UUID) -> MCPServerStatus {
@@ -484,25 +485,35 @@ extension MCPManager {
         return try JSONDecoder().decode(MCPCancelledParams.self, from: data)
     }
 
-    func startConfigObservationIfNeeded() {
+    func startConfigObservationIfNeeded() async {
         guard !isRestoringDatabase, configObservationCancellable == nil else { return }
-        configObservationCancellable = MCPServerStore.observeConfigurationSignature(
-            onError: { [weak self] error in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.appendGovernanceLog(
-                        level: .warning,
-                        category: .lifecycle,
-                        message: String(format: NSLocalizedString("MCP 配置监听失败，将保留当前状态：%@", comment: "MCP governance config observation failed"), error.localizedDescription)
-                    )
+        observationGeneration &+= 1
+        let generation = observationGeneration
+        let subscription = await Task.detached(priority: .utility) { [weak self] in
+            MCPServerStore.observeConfigurationSignature(
+                onError: { [weak self] error in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.observationGeneration == generation else { return }
+                        self.appendGovernanceLog(
+                            level: .warning,
+                            category: .lifecycle,
+                            message: String(format: NSLocalizedString("MCP 配置监听失败，将保留当前状态：%@", comment: "MCP governance config observation failed"), error.localizedDescription)
+                        )
+                    }
+                },
+                onChange: { [weak self] latestSignature in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.observationGeneration == generation else { return }
+                        self.handleConfigObservationSignature(latestSignature)
+                    }
                 }
-            },
-            onChange: { [weak self] latestSignature in
-                Task { @MainActor [weak self] in
-                    self?.handleConfigObservationSignature(latestSignature)
-                }
-            }
-        )
+            )
+        }.value
+        guard !isRestoringDatabase, generation == observationGeneration else {
+            subscription?.cancel()
+            return
+        }
+        configObservationCancellable = subscription
         if configObservationCancellable == nil {
             appendGovernanceLog(
                 level: .warning,
@@ -519,11 +530,7 @@ extension MCPManager {
             category: .lifecycle,
             message: NSLocalizedString("检测到 MCP 配置数据库变化，自动刷新。", comment: "MCP governance config database changed")
         )
-        #if os(macOS)
-        Task { [weak self] in await self?.reloadServersInBackground() }
-        #else
         reloadServers()
-        #endif
     }
 
     func latestProgressTimestamp(for tokenKey: String) -> Date? {

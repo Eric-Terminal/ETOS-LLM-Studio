@@ -11,10 +11,10 @@ final class DailyPulsePersistenceQueue {
     @discardableResult
     func enqueue<Value: Sendable>(_ operation: @escaping @Sendable () -> Value) -> Task<Value, Never> {
         let previous = pending
+        let owner = CloudOverwriteAccess.owner
         let task = Task.detached(priority: .utility) {
             await previous?.value
-            // 已接受的写入不随页面或生成任务取消，否则内存状态会与数据库分离。
-            return operation()
+            return CloudOverwriteAccess.$owner.withValue(owner, operation: operation)
         }
         revision = UUID()
         operationRevision = UUID()

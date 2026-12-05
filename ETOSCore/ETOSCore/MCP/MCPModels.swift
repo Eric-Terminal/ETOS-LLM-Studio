@@ -83,7 +83,7 @@ enum MCPRuntimeDefaults {
     static let maxRetryAttempts = 3
 }
 
-public struct MCPServerInfo: Codable, Hashable {
+public struct MCPServerInfo: Codable, Hashable, Sendable {
     public var name: String
     public var version: String?
     public var capabilities: [String: JSONValue]?

@@ -307,6 +307,8 @@ extension ConfigLoader {
     }
 
     public static func saveProvider(_ provider: Provider) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let normalizedAPIKeys = ProviderCredentialStore.normalizeAPIKeys(provider.apiKeys)
         var persistedProvider = provider
         persistedProvider.apiKeys = normalizedAPIKeys
@@ -335,6 +337,8 @@ extension ConfigLoader {
         _ provider: Provider,
         selectedRunnableModelID: String
     ) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let normalizedAPIKeys = ProviderCredentialStore.normalizeAPIKeys(provider.apiKeys)
         var persistedProvider = provider
         persistedProvider.apiKeys = normalizedAPIKeys
@@ -387,6 +391,8 @@ extension ConfigLoader {
     }
 
     public static func deleteProvider(_ provider: Provider) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard var providers = readProviders() else { return }
         providers.removeAll { $0.id == provider.id }
 

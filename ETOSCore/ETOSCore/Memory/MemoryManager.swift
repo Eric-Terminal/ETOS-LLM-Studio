@@ -264,6 +264,8 @@ public class MemoryManager {
     /// 返回已持久化原文的 ID；嵌入失败仍保留原文，并单独通过错误发布者通知。
     @discardableResult
     public func addMemory(_ request: MemoryWriteRequest) async -> UUID? {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return nil }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let operation = operationBarrier.begin() else { return nil }
         defer { operationBarrier.finish(operation) }
         guard await waitForOperationInitialization() else { return nil }
@@ -332,12 +334,57 @@ public class MemoryManager {
         )
     }
 
+    /// 同步包的正文和审计记录一次性提交；向量沿用既有补偿队列，避免每条记忆重写全库。
+    @concurrent func restoreSyncedMemories(_ incoming: [MemoryItem]) async -> Int {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return 0 }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
+        guard let operation = operationBarrier.begin() else { return 0 }
+        defer { operationBarrier.finish(operation) }
+        guard await waitForOperationInitialization() else { return 0 }
+
+        let authoritative = CloudOverwriteAccess.owner != nil
+        let context = MemoryMutationContext(origin: .sync)
+        let result = mutationQueue.sync { () -> (Int, [MemoryItem]) in
+            var items = cachedMemories
+            var ids = Set(items.map(\.id))
+            var contents = authoritative ? Set<String>() : Set(items.map { SyncEngine.normalizeContent($0.content) })
+            var mutations: [MemoryPendingMutation] = []
+            for var memory in incoming {
+                memory.content = memory.content.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !memory.content.isEmpty else { continue }
+                if !authoritative && !contents.insert(SyncEngine.normalizeContent(memory.content)).inserted { continue }
+                if !ids.insert(memory.id).inserted {
+                    guard !authoritative else { continue }
+                    memory.id = UUID()
+                    ids.insert(memory.id)
+                }
+                memory.embedding = []
+                items.append(memory)
+                let record = MemoryMutationRecord(memoryID: memory.id, operation: .created, context: context,
+                                                  before: nil, after: MemoryVersionSnapshot(memory: memory))
+                mutations.append(MemoryPendingMutation(before: nil, after: memory, record: record))
+            }
+            guard !mutations.isEmpty else { return (0, []) }
+            items.sort { $0.createdAt > $1.createdAt }
+            guard rawStore.commitMutations(mutations, resultingMemories: items) else { return (0, []) }
+            cachedMemories = items
+            return (mutations.count, items)
+        }
+        if result.0 > 0 {
+            internalMemoriesPublisher.send(result.1)
+            scheduleConsistencyCheck(after: consistencyCheckDefaultDelay)
+        }
+        return result.0
+    }
+
     /// 从同步或备份中恢复完整记忆元数据。
     @discardableResult
     public func restoreMemory(
         _ restoredMemory: MemoryItem,
         context: MemoryMutationContext = MemoryMutationContext(origin: .sync)
     ) async -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let operation = operationBarrier.begin() else { return false }
         defer { operationBarrier.finish(operation) }
         guard await waitForOperationInitialization() else { return false }
@@ -389,6 +436,8 @@ public class MemoryManager {
         context: MemoryMutationContext = MemoryMutationContext(),
         expectedSnapshot: MemoryVersionSnapshot? = nil
     ) async -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         if item.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             // 编辑草稿不能借空白正文删除；无预期版本的既有调用仍保留删除语义。
             guard expectedSnapshot == nil, let operation = operationBarrier.begin() else { return false }
@@ -407,6 +456,8 @@ public class MemoryManager {
         expectedSnapshot: MemoryVersionSnapshot?,
         operation: MemoryMutationOperation
     ) async -> (memory: MemoryItem, reembedded: Bool)? {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return nil }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let operationID = operationBarrier.begin() else { return nil }
         defer { operationBarrier.finish(operationID) }
         guard await waitForOperationInitialization() else { return nil }
@@ -478,6 +529,8 @@ public class MemoryManager {
         _ items: [MemoryItem],
         context: MemoryMutationContext = MemoryMutationContext()
     ) async {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let operationID = operationBarrier.begin() else { return }
         defer { operationBarrier.finish(operationID) }
         guard await waitForOperationInitialization() else { return }
@@ -514,6 +567,8 @@ public class MemoryManager {
         _ item: MemoryItem,
         context: MemoryMutationContext = MemoryMutationContext()
     ) async {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let operation = operationBarrier.begin() else { return }
         defer { operationBarrier.finish(operation) }
         guard await waitForOperationInitialization() else { return }
@@ -533,6 +588,8 @@ public class MemoryManager {
         _ item: MemoryItem,
         context: MemoryMutationContext = MemoryMutationContext()
     ) async {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let operation = operationBarrier.begin() else { return }
         defer { operationBarrier.finish(operation) }
         guard await waitForOperationInitialization() else { return }
@@ -576,6 +633,8 @@ public class MemoryManager {
 
     @discardableResult
     public func saveTransferReceipt(_ receipt: MemoryTransferReceipt) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let operation = operationBarrier.begin() else { return false }
         defer { operationBarrier.finish(operation) }
         return rawStore.saveTransferReceipt(receipt)

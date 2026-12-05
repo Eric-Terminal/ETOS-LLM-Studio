@@ -243,6 +243,8 @@ public enum FontLibrary {
 
     @discardableResult
     public static func saveAssets(_ assets: [FontAssetRecord]) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let sorted = assets.sorted { lhs, rhs in
             if lhs.importedAt != rhs.importedAt {
                 return lhs.importedAt > rhs.importedAt
@@ -267,6 +269,8 @@ public enum FontLibrary {
 
     @discardableResult
     public static func saveRouteConfiguration(_ configuration: FontRouteConfiguration) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let data = try? JSONEncoder().encode(configuration) else { return false }
         do {
             try data.write(to: routeConfigURL, options: [.atomic])
@@ -284,6 +288,8 @@ public enum FontLibrary {
 
     @discardableResult
     public static func saveRouteConfigurationData(_ data: Data?) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let directory = Persistence.getFontDirectory()
         if !FileManager.default.fileExists(atPath: directory.path) {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -313,8 +319,11 @@ public enum FontLibrary {
     public static func importFont(
         data: Data,
         fileName: String,
-        preferredDisplayName: String? = nil
+        preferredDisplayName: String? = nil,
+        id: UUID = UUID()
     ) throws -> FontAssetRecord {
+        guard CloudOverwriteAccess.shared.admitMutation() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let normalizedExt = (fileName as NSString).pathExtension.lowercased()
         guard supportedFontFileExtensions.contains(normalizedExt) else {
             throw FontLibraryError.unsupportedFontFileExtension
@@ -343,7 +352,7 @@ public enum FontLibrary {
         registerFontFileIfNeeded(fileName: targetFileName)
 
         let record = FontAssetRecord(
-            fileName: targetFileName,
+            id: id, fileName: targetFileName,
             checksum: checksum,
             displayName: preferredDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
                 ?? postScriptName,
@@ -365,6 +374,8 @@ public enum FontLibrary {
     }
 
     public static func deleteFontAsset(id: UUID) throws {
+        guard CloudOverwriteAccess.shared.admitMutation() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         var assets = loadAssets()
         guard let target = assets.first(where: { $0.id == id }) else { return }
         assets.removeAll { $0.id == id }

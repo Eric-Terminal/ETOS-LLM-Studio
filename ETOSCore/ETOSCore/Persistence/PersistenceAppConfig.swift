@@ -104,14 +104,16 @@ extension Persistence {
         } ?? []
     }
 
-    static func loadAllAppConfigs(from db: Database) throws -> [(key: String, value: Any)] {
+    static func loadAllAppConfigs(from db: Database, keys: [String]? = nil) throws -> [(key: String, value: Any)] {
+        let filter = keys.map { "WHERE key IN (" + Array(repeating: "?", count: $0.count).joined(separator: ",") + ")" } ?? ""
         let rows = try Row.fetchAll(
             db,
             sql: """
             SELECT key, value_text, value_real, value_integer, type_hint
             FROM app_config
+            \(filter)
             ORDER BY key ASC
-            """
+            """, arguments: StatementArguments(keys ?? [])
         )
         return rows.compactMap { row in
             let key: String = row["key"]

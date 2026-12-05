@@ -549,35 +549,48 @@ extension SyncDeltaEngine {
         return (type, parts[1])
     }
 
-    static func applySessionDeletion(sessionID: UUID, chatService: ChatService) -> Bool {
-        var sessions = chatService.chatSessionsSubject.value
-        guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return false }
-        let removed = sessions.remove(at: index)
-        guard !removed.isTemporary else { return false }
-
-        Persistence.deleteSessionArtifacts(sessionID: sessionID)
-        chatService.sessionMessageUpdates.send((sessionID, []))
-        Persistence.saveChatSessions(sessions)
-        chatService.chatSessionsSubject.send(sessions)
-
-        if let current = chatService.currentSessionSubject.value, current.id == sessionID {
-            if let replacement = sessions.first {
-                chatService.currentSessionSubject.send(replacement)
-                chatService.publishMessagesIfCurrentSession(Persistence.loadMessages(for: replacement.id), for: replacement.id)
-            } else {
-                let temp = ChatSession(
-                    id: UUID(),
-                    name: NSLocalizedString("新的对话", comment: "Default new chat session name"),
-                    isTemporary: true
-                )
-                sessions.insert(temp, at: 0)
-                chatService.chatSessionsSubject.send(sessions)
-                chatService.currentSessionSubject.send(temp)
-                chatService.publishMessagesIfCurrentSession([], for: temp.id)
-            }
+    @concurrent static func applySessionDeletions(_ ids: Set<UUID>, expected: [UUID: SyncedSession]?, chatService: ChatService) async -> Int {
+        guard !ids.isEmpty else { return 0 }
+        let candidates = chatService.chatSessionsSubject.value.filter { !$0.isTemporary && ids.contains($0.id) }
+        let store = Persistence.activeGRDBStore()
+        var deleted = Set<UUID>()
+        for session in candidates {
+            if let expected {
+                guard !chatService.hasActiveRequestContext(for: session.id), let original = expected[session.id],
+                      original.session == session else { continue }
+                if let store {
+                    guard (try? store.deleteSyncedSession(replacing: original)) == true else { continue }
+                    LocalLinuxWorkspaceCleanupCoordinator.scheduleForDeletedSession(session.id)
+                } else {
+                    guard Persistence.allowsLegacyFileFallback, Persistence.loadMessages(for: session.id) == original.messages else { continue }
+                    Persistence.deleteSessionArtifacts(sessionID: session.id)
+                }
+            } else { Persistence.deleteSessionArtifacts(sessionID: session.id) }
+            chatService.clearRuntimeMessagesSnapshot(for: session.id)
+            deleted.insert(session.id)
         }
-
-        return true
+        let removed = deleted
+        guard !removed.isEmpty else { return 0 }
+        if Persistence.allowsLegacyFileFallback {
+            Persistence.saveChatSessions(Persistence.loadChatSessions().filter { !removed.contains($0.id) })
+        }
+        let replacement = await MainActor.run { () -> ChatSession? in
+            var latest = chatService.chatSessionsSubject.value.filter { !removed.contains($0.id) }
+            let needsReplacement = chatService.currentSessionSubject.value.map { removed.contains($0.id) } ?? false
+            if latest.isEmpty && needsReplacement {
+                latest.append(ChatSession(id: UUID(), name: NSLocalizedString("新的对话", comment: ""), isTemporary: true))
+            }
+            chatService.chatSessionsSubject.send(latest)
+            for id in removed { chatService.sessionMessageUpdates.send((id, [])) }
+            guard needsReplacement else { return nil }
+            chatService.currentSessionSubject.send(latest.first)
+            return latest.first
+        }
+        if let replacement {
+            let messages = replacement.isTemporary ? [] : Persistence.loadMessages(for: replacement.id)
+            await MainActor.run { chatService.publishMessagesIfCurrentSession(messages, for: replacement.id) }
+        }
+        return removed.count
     }
 
     static func activeRecordTypes(from options: SyncOptions) -> Set<SyncRecordType> {

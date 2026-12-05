@@ -9,6 +9,8 @@ extension ChatService {
     }
 
     public func continueRoleplayGroup(sessionID: UUID, forcedCharacterID: UUID? = nil) async {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard !Task.isCancelled, !hasActiveRequestContext(for: sessionID),
               let session = conversationSession(withID: sessionID),
               let ids = roleplaySpeakers(sessionID: sessionID, history: messagesSnapshot(for: sessionID), input: nil, forced: forcedCharacterID),

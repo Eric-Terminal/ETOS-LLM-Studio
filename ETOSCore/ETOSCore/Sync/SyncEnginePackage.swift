@@ -221,12 +221,15 @@ extension SyncEngine {
 
     /// 将对端发来的同步包合并到本地数据
     @discardableResult
-    public static func apply(
+    @concurrent public static func apply(
         package: SyncPackage,
-        chatService: ChatService = .shared,
+        chatService suppliedService: ChatService? = nil,
         memoryManager: MemoryManager? = nil,
         userDefaults: UserDefaults = .standard
     ) async -> SyncMergeSummary {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return .empty }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
+        let chatService = suppliedService ?? .shared
         var summary = SyncMergeSummary.empty
         var didMergeAudioFilesBeforeSessions = false
         var didMergeImageFilesBeforeSessions = false
@@ -236,7 +239,7 @@ extension SyncEngine {
         let shouldMergeImageFiles = package.options.contains(.imageFiles) || shouldMergeSessionImageFiles
 
         if package.options.contains(.providers) {
-            let result = mergeProviders(package.providers, chatService: chatService)
+            let result = await mergeProviders(package.providers, chatService: chatService)
             summary.importedProviders = result.imported
             summary.skippedProviders = result.skipped
         }
@@ -256,13 +259,13 @@ extension SyncEngine {
         }
 
         if package.options.contains(.sessions) {
-            let tagMerge = mergeSessionTags(package.sessionTags, chatService: chatService)
+            let tagMerge = await mergeSessionTags(package.sessionTags, chatService: chatService)
             let sessionPayloads = remapSessionMediaReferences(
                 remapSessionTagReferences(package.sessions, idMapping: tagMerge.idMapping),
                 audioFiles: didMergeAudioFilesBeforeSessions ? package.audioFiles : [],
                 imageFiles: didMergeImageFilesBeforeSessions ? package.imageFiles : []
             )
-            let result = mergeSessions(
+            let result = await mergeSessions(
                 sessionPayloads,
                 chatService: chatService,
                 sourcePlatform: package.sourcePlatform
@@ -311,7 +314,7 @@ extension SyncEngine {
             summary.importedWorldbooks = result.imported
             summary.skippedWorldbooks = result.skipped
             if !result.idMapping.isEmpty {
-                remapWorldbookIDsInSessions(result.idMapping, chatService: chatService)
+                await remapWorldbookIDsInSessions(result.idMapping, chatService: chatService)
             }
         }
 

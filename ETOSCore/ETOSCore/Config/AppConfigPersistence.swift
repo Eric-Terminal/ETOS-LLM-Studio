@@ -15,21 +15,15 @@ extension AppConfigStore {
     }
 
     nonisolated static func loadPersistentSnapshotFromDatabase(includeLocalOnly: Bool = false) -> [String: Any] {
-        var result: [String: Any] = [:]
-        for key in AppConfigKey.allCases where includeLocalOnly || key.participatesInSync {
-            switch key.defaultValue {
-            case .bool(let defaultValue):
-                result[key.rawValue] = (Persistence.readAppConfigInteger(key: key.rawValue) ?? (defaultValue ? 1 : 0)) != 0
-            case .integer(let defaultValue):
-                let stored = Persistence.readAppConfigInteger(key: key.rawValue) ?? defaultValue
-                result[key.rawValue] = normalizedIntegerValue(stored, for: key)
-            case .real(let defaultValue):
-                let stored = Persistence.readAppConfigReal(key: key.rawValue) ?? defaultValue
-                result[key.rawValue] = normalizedRealValue(stored, for: key)
-            case .text(let defaultValue):
-                let stored = Persistence.readAppConfigText(key: key.rawValue) ?? defaultValue
-                result[key.rawValue] = normalizedTextValue(stored, for: key)
-            }
+        let keys = AppConfigKey.allCases.filter { includeLocalOnly || $0.participatesInSync }
+        guard let rows = Persistence.withConfigDatabaseRead({ db in
+            try Persistence.loadAllAppConfigs(from: db, keys: keys.map(\.rawValue))
+        }) else { return [:] }
+        var result = Dictionary(uniqueKeysWithValues: keys.map { ($0.rawValue, $0.defaultValue.anyValue) })
+        for row in rows {
+            guard let key = AppConfigKey(rawValue: row.key),
+                  let value = appConfigValue(from: row.value, for: key) else { continue }
+            result[row.key] = normalizedAppConfigValue(value, for: key).anyValue
         }
         return result
     }
@@ -44,6 +38,9 @@ extension AppConfigStore {
         userDefaults: UserDefaults = .standard,
         defaultValue: String? = nil
     ) -> String {
+        if userDefaults === UserDefaults.standard, Thread.isMainThread {
+            return snapshotCache.value(for: key) as? String ?? defaultValue ?? defaultText(for: key)
+        }
         if userDefaults === UserDefaults.standard {
             AppConfigLegacyUserDefaultsMigration.migrateStandardUserDefaults()
         }
@@ -74,6 +71,9 @@ extension AppConfigStore {
         userDefaults: UserDefaults = .standard,
         defaultValue: Bool? = nil
     ) -> Bool {
+        if userDefaults === UserDefaults.standard, Thread.isMainThread {
+            return snapshotCache.value(for: key) as? Bool ?? defaultValue ?? defaultBool(for: key)
+        }
         if userDefaults === UserDefaults.standard {
             AppConfigLegacyUserDefaultsMigration.migrateStandardUserDefaults()
         }
@@ -105,6 +105,9 @@ extension AppConfigStore {
         userDefaults: UserDefaults = .standard,
         defaultValue: Int? = nil
     ) -> Int {
+        if userDefaults === UserDefaults.standard, Thread.isMainThread {
+            return snapshotCache.value(for: key) as? Int ?? defaultValue ?? defaultInteger(for: key)
+        }
         if userDefaults === UserDefaults.standard {
             AppConfigLegacyUserDefaultsMigration.migrateStandardUserDefaults()
         }
@@ -137,6 +140,9 @@ extension AppConfigStore {
         userDefaults: UserDefaults = .standard,
         defaultValue: [String]? = nil
     ) -> [String]? {
+        if userDefaults === UserDefaults.standard, Thread.isMainThread {
+            return (snapshotCache.value(for: key) as? String).flatMap(decodeStringArray(from:)) ?? defaultValue ?? defaultStringArray(for: key)
+        }
         if userDefaults === UserDefaults.standard {
             AppConfigLegacyUserDefaultsMigration.migrateStandardUserDefaults()
         }
@@ -175,6 +181,9 @@ extension AppConfigStore {
         legacyUserDefaultsKey: String? = nil,
         userDefaults: UserDefaults = .standard
     ) -> [String: String] {
+        if userDefaults === UserDefaults.standard, Thread.isMainThread {
+            return (snapshotCache.value(for: key) as? String).flatMap(decodeStringDictionary(from:)) ?? defaultStringDictionary(for: key)
+        }
         if userDefaults === UserDefaults.standard {
             AppConfigLegacyUserDefaultsMigration.migrateStandardUserDefaults()
         }
@@ -218,6 +227,8 @@ extension AppConfigStore {
         quickSync: Bool = true
     ) -> Bool {
         let normalizedValue = normalizedAppConfigValue(value, for: key)
+        guard !key.participatesInSync || CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { if key.participatesInSync { CloudOverwriteAccess.shared.finishMutation() } }
         guard persist(normalizedValue, for: key) else { return false }
         publishPersistedValue(normalizedValue, for: key, quickSync: quickSync)
         return true
@@ -309,6 +320,7 @@ extension AppConfigStore {
             return !skippedKeys.contains(key)
         }
 
+        if snapshot[AppConfigKey.appLockEnabled.rawValue] != nil { didReadAppLockSetting = true }
         Self.snapshotCache.merge(acceptedSnapshot)
         markChatComposerDraftPersisted(from: acceptedSnapshot)
         isReloadingFromPersistentStore = true

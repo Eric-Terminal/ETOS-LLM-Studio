@@ -21,6 +21,8 @@ extension ChatService {
         shortcutSubmission: ShortcutChatSubmission? = nil,
         onMessagesPrepared: ChatSendPresentationHandler? = nil
     ) async {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let currentSessionSnapshot = currentSessionSubject.value
         let resolvedSessionID = targetSessionID ?? currentSessionSnapshot?.id
         guard let resolvedSessionID,
@@ -220,7 +222,7 @@ extension ChatService {
                 updatedSessions[index] = currentSession
             }
             chatSessionsSubject.send(updatedSessions)
-            Persistence.saveChatSessions(updatedSessions)
+            Persistence.saveChatSessions(updatedSessions, removingUnlisted: false)
             logger.info("生图请求已跳过自动标题生成: session=\(currentSession.id.uuidString)")
         } else if !currentSession.isTemporary {
             await promoteSessionToTopIfNeeded(sessionID: currentSession.id)
@@ -236,20 +238,8 @@ extension ChatService {
             }
         }
 
-        emitSessionRequestStatus(.started, sessionID: currentSession.id)
-        imageGenerationStatusSubject.send(
-            .started(
-                sessionID: currentSession.id,
-                loadingMessageID: loadingMessage.id,
-                prompt: trimmedPrompt,
-                startedAt: Date(),
-                referenceCount: effectiveReferenceImages.count
-            )
-        )
-        logger.info("生图请求即将发送: session=\(currentSession.id.uuidString)")
-
         let requestToken = UUID()
-        setRequestContext(
+        guard setRequestContext(
             RequestExecutionContext(
                 token: requestToken,
                 task: nil,
@@ -264,7 +254,22 @@ extension ChatService {
                 shortcutInvocation: shortcutReadAloud == true ? ShortcutReplySpeech.invocation : nil
             ),
             for: currentSession.id
+        ) else {
+            await removeMessage(withID: loadingMessage.id, in: currentSession.id)
+            return
+        }
+
+        emitSessionRequestStatus(.started, sessionID: currentSession.id)
+        imageGenerationStatusSubject.send(
+            .started(
+                sessionID: currentSession.id,
+                loadingMessageID: loadingMessage.id,
+                prompt: trimmedPrompt,
+                startedAt: Date(),
+                referenceCount: effectiveReferenceImages.count
+            )
         )
+        logger.info("生图请求即将发送: session=\(currentSession.id.uuidString)")
 
         let requestTask = Task<Void, Error> { [weak self] in
             guard let self else { return }

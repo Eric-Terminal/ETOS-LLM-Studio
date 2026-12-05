@@ -31,6 +31,8 @@ extension Persistence {
     /// - Returns: 保存成功返回文件URL，失败返回nil
     @discardableResult
     public static func saveAudio(_ data: Data, fileName: String) -> URL? {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return nil }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let fileURL = getAudioDirectory().appendingPathComponent(fileName)
         mediaStorageLogger.info("Saving audio file: \(fileName)")
 
@@ -72,6 +74,8 @@ extension Persistence {
     /// 删除指定的音频文件
     /// - Parameter fileName: 文件名（包含扩展名）
     public static func deleteAudio(fileName: String) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let fileURL = getAudioDirectory().appendingPathComponent(fileName)
         mediaStorageLogger.info("Deleting audio file: \(fileName)")
 
@@ -127,6 +131,8 @@ extension Persistence {
     /// - Returns: 保存成功返回文件URL，失败返回nil
     @discardableResult
     public static func saveImage(_ data: Data, fileName: String) -> URL? {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return nil }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let fileURL = getImageDirectory().appendingPathComponent(fileName)
         mediaStorageLogger.info("Saving image file: \(fileName)")
 
@@ -166,6 +172,8 @@ extension Persistence {
     /// 删除指定的图片文件
     /// - Parameter fileName: 文件名（包含扩展名）
     public static func deleteImage(fileName: String) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let fileURL = getImageDirectory().appendingPathComponent(fileName)
         mediaStorageLogger.info("Deleting image file: \(fileName)")
 
@@ -221,6 +229,8 @@ extension Persistence {
     /// - Returns: 保存成功返回文件URL，失败返回nil
     @discardableResult
     public static func saveFile(_ data: Data, fileName: String) -> URL? {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return nil }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let fileURL = getFileDirectory().appendingPathComponent(fileName)
         mediaStorageLogger.info("Saving file attachment: \(fileName)")
 
@@ -294,6 +304,8 @@ extension Persistence {
     /// 删除指定的文件
     /// - Parameter fileName: 文件名（包含扩展名）
     public static func deleteFile(fileName: String) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let fileURL = getFileDirectory().appendingPathComponent(fileName)
         mediaStorageLogger.info("Deleting file attachment: \(fileName)")
 
@@ -403,6 +415,8 @@ extension Persistence {
     /// - Returns: 保存成功返回文件URL，失败返回nil
     @discardableResult
     public static func saveFont(_ data: Data, fileName: String) -> URL? {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return nil }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let fileURL = getFontDirectory().appendingPathComponent(fileName)
         mediaStorageLogger.info("Saving font file: \(fileName)")
 
@@ -433,6 +447,8 @@ extension Persistence {
     /// 删除指定字体文件
     /// - Parameter fileName: 文件名（包含扩展名）
     public static func deleteFont(fileName: String) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let fileURL = getFontDirectory().appendingPathComponent(fileName)
         mediaStorageLogger.info("Deleting font file: \(fileName)")
 

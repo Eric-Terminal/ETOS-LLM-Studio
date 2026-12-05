@@ -115,6 +115,17 @@ public extension CloudSyncManager {
         defer { isPerformingSync = false }
 
         do {
+            if case .useICloud = resolution {
+                try await withLocalOverwrite { id in
+                    try await self.safetyBackupCreator()
+                    let local = await self.buildLocalSnapshot(options: .fullSync)
+                    let fetched = try await self.transport.fetchFullSnapshot()
+                    try await CloudOverwriteAccess.$owner.withValue(id) {
+                        try await self.installCloudSnapshot(fetched, replacing: local)
+                    }
+                }
+                return
+            }
             try await safetyBackupCreator()
             let localSnapshot = await buildLocalSnapshot(options: .fullSync)
             let fetchedRemoteSnapshot = try await transport.fetchFullSnapshot()
@@ -126,21 +137,7 @@ public extension CloudSyncManager {
                 )
             }
 
-            switch resolution {
-            case .useICloud:
-                state = .syncing(NSLocalizedString("正在使用 iCloud 数据替换此设备…", comment: ""))
-                let summary = await replaceLocalData(
-                    with: remoteSnapshot.records,
-                    localSnapshot: localSnapshot
-                )
-                let publishedState = await runOnSnapshotBuildQueue {
-                    Self.makePublishedState(from: remoteSnapshot)
-                }
-                await savePublishedState(publishedState)
-                await transport.commitFetchedChanges(remoteSnapshot)
-                finishAuthoritativeSync(summary: summary)
-
-            case .useThisDevice:
+            do {
                 state = .syncing(NSLocalizedString("正在使用此设备数据重建 iCloud…", comment: ""))
                 let deviceID = await currentDeviceIdentifier()
                 let generation = CloudSyncGeneration(
@@ -209,7 +206,7 @@ extension CloudSyncManager {
         generationID: String?
     ) -> CloudSyncFetchResult {
         CloudSyncFetchResult(
-            records: result.records.filter { $0.payload.generationID == generationID },
+            records: newestRemoteRecordsByLogicalKey(result.records.filter { $0.payload.generationID == generationID }),
             deletedRecordNames: result.deletedRecordNames,
             changeTokenData: result.changeTokenData,
             accountIdentifier: result.accountIdentifier,
@@ -219,10 +216,52 @@ extension CloudSyncManager {
         )
     }
 
-    func adoptAuthoritativeCloudGeneration(
-        _ fetchResult: CloudSyncFetchResult,
-        localSnapshot: SyncLocalSnapshot
-    ) async throws {
+    func adoptAuthoritativeCloudGeneration(_ fetchResult: CloudSyncFetchResult) async throws {
+        try await withLocalOverwrite { id in
+            try await self.safetyBackupCreator()
+            let local = await self.buildLocalSnapshot(options: .fullSync)
+            try await CloudOverwriteAccess.$owner.withValue(id) {
+                try await self.installCloudSnapshot(fetchResult, replacing: local)
+            }
+        }
+    }
+
+    func withLocalOverwrite(_ operation: @MainActor (UUID) async throws -> Void) async throws {
+        let access = CloudOverwriteAccess.shared
+        guard let id = access.begin() else { throw CancellationError() }
+        isRestoringLocalData = true
+        isReplacingWithCloudData = true
+        defer {
+            access.finish(id)
+            isRestoringLocalData = false
+            isReplacingWithCloudData = false
+            Task { await ConversationRunCoordinator.shared.signal() }
+        }
+        let service = await Task.detached(priority: .userInitiated) { ChatService.shared }.value
+        await service.waitForInitialPersistenceStateIfNeeded()
+        await service.stopGenerationsForCloudOverwrite()
+        let mcp = MCPManager.shared
+        await mcp.prepareForDatabaseRestore()
+        await access.waitForMutations()
+        await AppConfigStore.shared.waitForPersistentStoreLoaded()
+        await AppConfigStore.shared.flushPendingWrites()
+        await DailyPulseManager.flushPendingPersistence()
+        access.sealWrites(id)
+        await access.waitForMutations()
+        // 在最后一个已接纳的入队动作之后排空串行写队列。
+        await Persistence.flushPendingMessageWritesForSyncSnapshotAsync()
+        await runOnSnapshotBuildQueue { MemoryManager.flushCurrentInstancePersistenceWritesForSnapshot() }
+        do {
+            try await operation(id)
+        } catch {
+            await CloudOverwriteAccess.$owner.withValue(id) { await mcp.finishDatabaseRestore() }
+            throw error
+        }
+        await CloudOverwriteAccess.$owner.withValue(id) { await mcp.finishDatabaseRestore() }
+    }
+
+    private func installCloudSnapshot(_ fetchResult: CloudSyncFetchResult, replacing localSnapshot: SyncLocalSnapshot) async throws {
+        state = .syncing(NSLocalizedString("正在使用 iCloud 数据替换此设备…", comment: ""))
         let generationID = fetchResult.generation?.id
         let filteredResult = await runOnSnapshotBuildQueue {
             Self.filterRecords(
@@ -230,11 +269,23 @@ extension CloudSyncManager {
                 generationID: generationID
             )
         }
-        try await safetyBackupCreator()
         let summary = await replaceLocalData(
             with: filteredResult.records,
             localSnapshot: localSnapshot
         )
+        // 增量导入允许跳过冲突，权威覆盖则必须核对核心记录实际落地后才能推进游标。
+        await AppConfigStore.shared.flushPendingWrites()
+        await ChatService.shared.refreshAfterCloudOverwrite()
+        let installed = await buildLocalSnapshot(options: .fullSync)
+        let verified = await runOnSnapshotBuildQueue {
+            // 设置键和字体路由带平台默认值。可独立标识的同步实体则须逐项核对。
+            let types: Set<SyncRecordType> = [.session, .sessionTag, .provider, .memory, .worldbook, .shortcutTool,
+                .background, .audioFile, .imageFile, .fontFile, .skill, .feedbackTicket, .mcpServer, .usageStatsDay]
+            let expected = Set(filteredResult.records.lazy.filter { types.contains($0.payload.type) }.map(\.storageKey))
+            let actual = Set(installed.manifest.records.lazy.filter { types.contains($0.type) }.map(\.storageKey))
+            return expected == actual
+        }
+        guard verified else { throw CloudSyncManagerError.generationVerificationFailed }
         let publishedState = await runOnSnapshotBuildQueue {
             Self.makePublishedState(from: filteredResult)
         }
@@ -280,7 +331,7 @@ extension CloudSyncManager {
         }
 
         // 这次删除只是权威替换的中间态，不能让其墓碑拦截随后重放的云端记录。
-        let defaults = userDefaults
+        nonisolated(unsafe) let defaults = userDefaults
         await runOnSnapshotBuildQueue {
             SyncCheckpointStore.removeAllTombstones(
                 channel: "cloud.sync.records",
@@ -338,14 +389,11 @@ extension CloudSyncManager {
         from snapshot: SyncLocalSnapshot,
         generation: CloudSyncGeneration
     ) -> [CloudSyncRecordChange] {
-        snapshot.manifest.records
+        let packages = SyncDeltaEngine.recordPackages(from: snapshot.package, keys: Set(snapshot.manifest.records.map(\.storageKey)))
+        return snapshot.manifest.records
             .sorted { $0.storageKey < $1.storageKey }
             .compactMap { descriptor in
-                let package = SyncDeltaEngine.makeScopedPackage(
-                    from: snapshot.package,
-                    includeRecordKeys: [descriptor.storageKey]
-                )
-                guard !package.options.isEmpty else { return nil }
+                guard let package = packages[descriptor.storageKey] else { return nil }
                 let payload = CloudSyncRecordPayload(
                     generationID: generation.id,
                     type: descriptor.type,

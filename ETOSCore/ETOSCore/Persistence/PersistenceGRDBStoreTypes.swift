@@ -104,6 +104,14 @@ struct UsageDayKeyFilter {
 }
 
 enum DatabaseMaintenanceLaunchDeferral {
+    static func configureEmptyDatabase(_ pool: DatabasePool) throws {
+        try pool.writeWithoutTransaction { db in
+            if try Bool.fetchOne(db, sql: "SELECT NOT EXISTS (SELECT 1 FROM sqlite_master)") == true {
+                try db.execute(sql: "PRAGMA auto_vacuum=INCREMENTAL")
+            }
+        }
+    }
+
     #if os(watchOS)
     static let delayNanoseconds: UInt64 = 30_000_000_000
     #else

@@ -32,6 +32,8 @@ extension ChatService {
         prefill: Bool = false,
         targetSessionID: UUID? = nil
     ) async {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let visibleSession = currentSessionSubject.value
         guard let sessionID = targetSessionID ?? visibleSession?.id,
               let currentSession = visibleSession?.id == sessionID ? visibleSession : conversationSession(withID: sessionID) else { return }
@@ -459,19 +461,8 @@ extension ChatService {
             referenceImages = explicitReferenceImages
         }
 
-        emitSessionRequestStatus(.started, sessionID: currentSession.id)
-        imageGenerationStatusSubject.send(
-            .started(
-                sessionID: currentSession.id,
-                loadingMessageID: preparedRetry.loadingMessage.id,
-                prompt: prompt,
-                startedAt: Date(),
-                referenceCount: referenceImages.count
-            )
-        )
-
         let requestToken = UUID()
-        setRequestContext(
+        guard setRequestContext(
             RequestExecutionContext(
                 token: requestToken,
                 task: nil,
@@ -483,6 +474,20 @@ extension ChatService {
                 )
             ),
             for: currentSession.id
+        ) else {
+            await removeMessage(withID: preparedRetry.loadingMessage.id, in: currentSession.id)
+            return
+        }
+
+        emitSessionRequestStatus(.started, sessionID: currentSession.id)
+        imageGenerationStatusSubject.send(
+            .started(
+                sessionID: currentSession.id,
+                loadingMessageID: preparedRetry.loadingMessage.id,
+                prompt: prompt,
+                startedAt: Date(),
+                referenceCount: referenceImages.count
+            )
         )
 
         let requestTask = Task<Void, Error> { [weak self] in

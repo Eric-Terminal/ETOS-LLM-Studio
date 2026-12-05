@@ -73,8 +73,8 @@ public final class CloudSyncManager: ObservableObject {
     public static let autoSyncEnabledKey = "cloudSync.autoSyncEnabled"
 
     private static let realtimeSyncDebounceNanoseconds: UInt64 = 5_000_000_000
-    private static let deviceIdentifierKey = "cloudSync.deviceIdentifier"
-    private static let publishedStateKey = "cloudSync.publishedRecordState.v3"
+    nonisolated private static let deviceIdentifierKey = "cloudSync.deviceIdentifier"
+    nonisolated private static let publishedStateKey = "cloudSync.publishedRecordState.v3"
 
     @Published public internal(set) var state: SyncState = .idle
     @Published public internal(set) var lastSummary: SyncMergeSummary = .empty
@@ -92,7 +92,8 @@ public final class CloudSyncManager: ObservableObject {
     private var realtimeSyncCancellables: Set<AnyCancellable> = []
     private var pendingRealtimeSyncTask: Task<Void, Never>?
     @Published public internal(set) var isPerformingSync = false
-    var isRestoringLocalData = false
+    @Published public internal(set) var isRestoringLocalData = false
+    @Published public internal(set) var isReplacingWithCloudData = false
     var needsSyncAfterCurrentRun = false
     var isApplyingRemoteRecords = false
     var suppressRealtimeSyncUntil: Date?
@@ -304,10 +305,7 @@ public final class CloudSyncManager: ObservableObject {
                 if !fetchResult.isFullSnapshot {
                     fetchResult = try await transport.fetchFullSnapshot()
                 }
-                try await adoptAuthoritativeCloudGeneration(
-                    fetchResult,
-                    localSnapshot: localBeforePull
-                )
+                try await adoptAuthoritativeCloudGeneration(fetchResult)
                 return
             }
 
@@ -392,13 +390,17 @@ public final class CloudSyncManager: ObservableObject {
                 deletingRecordNames: outgoing.deletedRecordNames
             )
 
-            for record in outgoing.records {
-                publishedState.recordsByKey[record.storageKey] = CloudSyncPublishedRecordState(change: record)
+            let beforeCommit = publishedState
+            publishedState = await runOnSnapshotBuildQueue {
+                var updated = beforeCommit
+                let removed = Set(outgoing.deletedRecordNames)
+                if !removed.isEmpty { updated.recordsByKey = updated.recordsByKey.filter { !removed.contains($0.value.recordName) } }
+                for record in outgoing.records {
+                    updated.recordsByKey[record.storageKey] = CloudSyncPublishedRecordState(change: record)
+                }
+                updated.hasCompletedInitialPull = true
+                return updated
             }
-            for recordName in outgoing.deletedRecordNames {
-                removePublishedRecord(named: recordName, from: &publishedState)
-            }
-            publishedState.hasCompletedInitialPull = true
             await savePublishedState(publishedState)
             await transport.commitFetchedChanges(fetchResult)
 
@@ -447,7 +449,7 @@ public final class CloudSyncManager: ObservableObject {
     }
 
     func currentDeviceIdentifier() async -> String {
-        let defaults = userDefaults
+        nonisolated(unsafe) let defaults = userDefaults
         return await runOnSnapshotBuildQueue {
             if let existing = Self.loadTextState(
                 userDefaults: defaults,
@@ -533,9 +535,17 @@ public final class CloudSyncManager: ObservableObject {
                 deletionTimestamp: deletionTimestamp
             )
         }
+        let expected = await runOnSnapshotBuildQueue {
+            let ids = Set(remoteDeletions.lazy.filter { $0.type == .session }.compactMap { UUID(uuidString: $0.recordID) })
+            guard !ids.isEmpty else { return [UUID: SyncedSession]() }
+            return Dictionary(localSnapshotBeforePull.package.sessions.lazy.filter { ids.contains($0.session.id) }
+                .map { ($0.session.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
         var aggregate = SyncMergeSummary.empty
         for batch in batches {
-            let summary = await deltaApplier(batch.delta, batch.manifest)
+            let summary = await SyncDeltaEngine.$sessionsBeforeRemoteDeletion.withValue(expected) {
+                await deltaApplier(batch.delta, batch.manifest)
+            }
             aggregate.accumulate(summary)
         }
 
@@ -593,12 +603,9 @@ public final class CloudSyncManager: ObservableObject {
         }
 
         var remoteDeletions: [SyncDeleteRecord] = []
+        let byName = Dictionary(publishedState.recordsByKey.values.map { ($0.recordName, $0) }, uniquingKeysWith: { first, _ in first })
         for recordName in deletedRecordNames.sorted() {
-            guard let state = publishedState.recordsByKey.values.first(where: {
-                $0.recordName == recordName
-            }) else {
-                continue
-            }
+            guard let state = byName[recordName] else { continue }
             publishedState.recordsByKey[state.storageKey] = nil
             if localPending.upserts.contains(state.storageKey) {
                 continue
@@ -678,15 +685,10 @@ public final class CloudSyncManager: ObservableObject {
         )
         var records: [CloudSyncRecordChange] = []
 
-        for descriptor in localByKey.values.sorted(by: Self.sortDescriptors) {
-            if publishedState.recordsByKey[descriptor.storageKey]?.checksum == descriptor.checksum {
-                continue
-            }
-            let package = SyncDeltaEngine.makeScopedPackage(
-                from: localSnapshot.package,
-                includeRecordKeys: [descriptor.storageKey]
-            )
-            guard !package.options.isEmpty else { continue }
+        let changed = localByKey.values.filter { publishedState.recordsByKey[$0.storageKey]?.checksum != $0.checksum }
+        let packages = SyncDeltaEngine.recordPackages(from: localSnapshot.package, keys: Set(changed.map(\.storageKey)))
+        for descriptor in changed.sorted(by: Self.sortDescriptors) {
+            guard let package = packages[descriptor.storageKey] else { continue }
             let recordName = publishedState.recordsByKey[descriptor.storageKey]?.recordName
                 ?? Self.cloudRecordName(
                     for: descriptor,
@@ -712,7 +714,7 @@ public final class CloudSyncManager: ObservableObject {
         return (records, deletedRecordNames)
     }
 
-    nonisolated private static func newestRemoteRecordsByLogicalKey(
+    nonisolated static func newestRemoteRecordsByLogicalKey(
         _ records: [CloudSyncRecordChange]
     ) -> [CloudSyncRecordChange] {
         var byKey: [String: CloudSyncRecordChange] = [:]
@@ -856,24 +858,10 @@ public final class CloudSyncManager: ObservableObject {
         return "\(generationPrefix)record.\(descriptor.type.rawValue).\(Data(key.utf8).sha256Hex)"
     }
 
-    private func removePublishedRecord(
-        named recordName: String,
-        from state: inout CloudSyncPublishedState
-    ) {
-        guard let key = state.recordsByKey.first(where: { $0.value.recordName == recordName })?.key else {
-            return
-        }
-        state.recordsByKey[key] = nil
-    }
 
-    func runOnSnapshotBuildQueue<T>(
-        _ operation: @escaping () -> T
-    ) async -> T {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: operation())
-            }
-        }
+    /// 切换到并发执行器但继续使用原任务，以保留覆盖所有者和取消状态。
+    @concurrent nonisolated func runOnSnapshotBuildQueue<T: Sendable>(_ operation: @Sendable () -> T) async -> T {
+        operation()
     }
 
     private func observeRealtimeSyncNotification(_ name: Notification.Name, reason: String) {
@@ -893,7 +881,7 @@ public final class CloudSyncManager: ObservableObject {
     }
 
     func loadPublishedState() async -> CloudSyncPublishedState {
-        let defaults = userDefaults
+        nonisolated(unsafe) let defaults = userDefaults
         return await runOnSnapshotBuildQueue {
             guard let data = Self.loadDataState(
                 userDefaults: defaults,
@@ -907,7 +895,7 @@ public final class CloudSyncManager: ObservableObject {
     }
 
     func savePublishedState(_ state: CloudSyncPublishedState) async {
-        let defaults = userDefaults
+        nonisolated(unsafe) let defaults = userDefaults
         await runOnSnapshotBuildQueue {
             guard let data = try? JSONEncoder().encode(state) else { return }
             Self.saveDataState(

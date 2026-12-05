@@ -44,14 +44,14 @@ extension SyncEngine {
     static func makeForkedSession(
         from session: ChatSession,
         sourcePlatform: String?,
-        existingSessions: [ChatSession]
+        existingNames: Set<String>
     ) -> ChatSession {
         ChatSession(
             id: UUID(),
             name: makeForkedSessionName(
                 for: session,
                 sourcePlatform: sourcePlatform,
-                existingNames: Set(existingSessions.map(\.name))
+                existingNames: existingNames
             ),
             topicPrompt: session.topicPrompt,
             enhancedPrompt: session.enhancedPrompt,
@@ -380,7 +380,7 @@ extension SyncEngine {
         return String(hasher.finalize())
     }
 
-    static func messageSyncSignature(_ message: ChatMessage) -> String {
+    private static func messageSyncSignature(_ message: ChatMessage) -> Int {
         var hasher = Hasher()
         hasher.combine(message.role.rawValue)
         for version in message.getAllVersions() {
@@ -453,7 +453,7 @@ extension SyncEngine {
         hasher.combine(message.responseMetrics?.tokenPerSecond ?? -1)
         hasher.combine(message.responseMetrics?.isTokenPerSecondEstimated ?? false)
         hasher.combine(message.responseMetrics?.reasoningSummary ?? "")
-        return String(hasher.finalize())
+        return hasher.finalize()
     }
 
     static func attachmentReferenceFingerprint(
@@ -654,7 +654,8 @@ extension SyncEngine {
 
     static func mergeOrderedUUIDs(_ local: [UUID], _ incoming: [UUID]) -> [UUID] {
         var merged = local
-        for value in incoming where !merged.contains(value) {
+        var seen = Set(local)
+        for value in incoming where seen.insert(value).inserted {
             merged.append(value)
         }
         return merged
@@ -670,7 +671,8 @@ extension SyncEngine {
             return rhs
         case let (lhs?, rhs?):
             var merged = lhs
-            for value in rhs where !merged.contains(value) {
+            var seen = Set(lhs)
+            for value in rhs where seen.insert(value).inserted {
                 merged.append(value)
             }
             return merged

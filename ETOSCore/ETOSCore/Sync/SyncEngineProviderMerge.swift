@@ -773,25 +773,15 @@ extension SyncEngine {
         }
     }
 
-    static func reassignProviderIdentifiersIfNeeded(_ provider: Provider, existingProviders: [Provider]) -> Provider {
+    static func reassignProviderIdentifiersIfNeeded(_ provider: Provider, duplicateID: Bool, modelIDs: inout Set<UUID>) -> Provider {
         var copied = provider
-        if existingProviders.contains(where: { $0.id == copied.id }) {
-            copied.id = UUID()
-            copied.models = copied.models.map { model in
-                var clone = model
-                clone.id = UUID()
-                return clone
-            }
-            return copied
-        }
-
-        var seenModelIDs = Set(existingProviders.flatMap { $0.models.map(\.id) })
+        if duplicateID { copied.id = UUID() }
         copied.models = copied.models.map { model in
             var clone = model
-            if seenModelIDs.contains(clone.id) {
+            if duplicateID || modelIDs.contains(clone.id) {
                 clone.id = UUID()
             }
-            seenModelIDs.insert(clone.id)
+            modelIDs.insert(clone.id)
             return clone
         }
         return copied

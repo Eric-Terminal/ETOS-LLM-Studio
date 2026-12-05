@@ -435,7 +435,7 @@ public struct MCPSamplingResponse: Codable, Hashable {
     }
 }
 
-public struct MCPRoot: Codable, Hashable {
+public struct MCPRoot: Codable, Hashable, Sendable {
     public let uri: String
     public let name: String?
 

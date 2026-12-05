@@ -13,6 +13,8 @@ import os.log
 extension ChatService {
     @discardableResult
     public func createSessionTag(name: String, color: SessionTagColor? = nil) -> SessionTag? {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return nil }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return nil }
 
@@ -31,6 +33,8 @@ extension ChatService {
     }
 
     public func updateSessionTag(_ tag: SessionTag, name: String, color: SessionTagColor?) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else { return }
 
@@ -60,6 +64,8 @@ extension ChatService {
     }
 
     public func deleteSessionTag(tagID: UUID) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         var tags = sessionTagsSubject.value
         guard tags.contains(where: { $0.id == tagID }) else { return }
         tags.removeAll { $0.id == tagID }
@@ -79,13 +85,15 @@ extension ChatService {
                let updatedCurrent = sessions.first(where: { $0.id == current.id }) {
                 currentSessionSubject.send(updatedCurrent)
             }
-            Persistence.saveChatSessions(sessions)
+            Persistence.saveChatSessions(sessions, removingUnlisted: false)
         }
 
         logger.info("已删除会话标签。")
     }
 
     public func setSessionTags(sessionID: UUID, tagIDs: [UUID]) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         for color in systemColors(in: tagIDs) {
             _ = ensureSystemColorTag(for: color)
         }
@@ -105,11 +113,13 @@ extension ChatService {
         if let current = currentSessionSubject.value, current.id == sessionID {
             currentSessionSubject.send(sessions[index])
         }
-        Persistence.saveChatSessions(sessions)
+        Persistence.saveChatSessions(sessions, removingUnlisted: false)
         logger.info("已更新会话标签绑定。")
     }
 
     public func toggleSessionColorMarker(sessionID: UUID, color: SessionTagColor?) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let systemColorTagIDs = SessionTag.systemColorTagIDs
         let currentTagIDs = chatSessionsSubject.value.first(where: { $0.id == sessionID })?.tagIDs ?? []
 
@@ -132,6 +142,8 @@ extension ChatService {
     }
 
     public func toggleSessionTag(sessionID: UUID, tagID: UUID) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard sessionTagsSubject.value.contains(where: { $0.id == tagID }) else { return }
         let currentTagIDs = chatSessionsSubject.value.first(where: { $0.id == sessionID })?.tagIDs ?? []
         if currentTagIDs.contains(tagID) {

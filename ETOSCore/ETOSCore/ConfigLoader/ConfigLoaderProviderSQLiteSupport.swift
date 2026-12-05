@@ -45,6 +45,23 @@ extension ConfigLoader {
         return didSave
     }
 
+    static func commitSyncedProviders(_ providers: [Provider], replacing original: [Provider]) -> Bool {
+        let expected = Dictionary(uniqueKeysWithValues: original.map { ($0.id, $0) })
+        let saved = Persistence.withConfigDatabaseWrite { db in
+            let latest = try loadProvidersFromRelationalStore(db)
+            guard latest.count == expected.count, latest.allSatisfy({ expected[$0.id] == $0 }) else { return false }
+            try replaceProvidersInRelationalStore(db, providers: providers)
+            return true
+        } == true
+        if saved {
+            removeLegacyProviderBlobs()
+            cleanupLegacyProviderFiles()
+            WatchDatabaseSyncService.markDatabaseChanged(.config)
+            NotificationCenter.default.post(name: .providerConfigurationDidChange, object: nil)
+        }
+        return saved
+    }
+
     static func replaceProvidersInRelationalStore(_ db: Database, providers: [Provider]) throws {
         try ProviderBalanceStore.invalidateChangedAccounts(providers, in: db)
         try clearProviderChildTables(db)

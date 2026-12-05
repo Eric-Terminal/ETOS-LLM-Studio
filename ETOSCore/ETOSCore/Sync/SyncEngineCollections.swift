@@ -15,72 +15,64 @@ extension SyncEngine {
     static func mergeSessionTags(
         _ incoming: [SessionTag],
         chatService: ChatService
-    ) -> (imported: Int, skipped: Int, idMapping: [UUID: UUID]) {
+    ) async -> (imported: Int, skipped: Int, idMapping: [UUID: UUID]) {
         guard !incoming.isEmpty else { return (0, 0, [:]) }
 
-        var local = chatService.sessionTagsSubject.value
+        struct Name: Hashable {
+            let value: String
+            let system: Bool
+
+            init(_ tag: SessionTag) {
+                value = SyncEngine.normalizedSessionTagName(tag.name)
+                system = tag.isSystemColorTag
+            }
+        }
+        let initial = chatService.sessionTagsSubject.value
+        var byID = Dictionary(initial.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var idByName = Dictionary(initial.map { (Name($0), $0.id) }, uniquingKeysWith: { first, _ in first })
+        var changed: [UUID: SessionTag] = [:]
+        var idMapping: [UUID: UUID] = [:]
         var imported = 0
         var skipped = 0
-        var idMapping: [UUID: UUID] = [:]
-        var changed = false
-
-        for incomingTag in incoming {
-            let trimmedName = incomingTag.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedName.isEmpty else {
-                skipped += 1
-                continue
-            }
-
-            var tag = incomingTag
-            tag.name = trimmedName
-
-            if let existingIndex = local.firstIndex(where: { $0.id == tag.id }) {
-                idMapping[tag.id] = local[existingIndex].id
-                if shouldAdoptIncomingSessionTag(local: local[existingIndex], incoming: tag),
-                   !local.contains(where: { candidate in
-                       candidate.id != tag.id
-                           && shouldMergeSessionTagsByName(candidate, tag)
-                   }) {
-                    local[existingIndex].name = tag.name
-                    local[existingIndex].color = tag.color
-                    local[existingIndex].updatedAt = tag.updatedAt
-                    imported += 1
-                    changed = true
-                } else {
-                    skipped += 1
+        for var tag in incoming {
+            tag.name = tag.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !tag.name.isEmpty else { skipped += 1; continue }
+            let name = Name(tag)
+            let matchesName = CloudOverwriteAccess.owner == nil ? idByName[name] : nil
+            let target = byID[tag.id] ?? matchesName.flatMap { byID[$0] }
+            idMapping[tag.id] = target?.id ?? tag.id
+            if let target {
+                guard shouldAdoptIncomingSessionTag(local: target, incoming: tag),
+                      matchesName == nil || matchesName == target.id else { skipped += 1; continue }
+                if idByName[Name(target)] == target.id { idByName.removeValue(forKey: Name(target)) }
+                if tag.id != target.id {
+                    tag = SessionTag(id: target.id, name: target.name, color: tag.color, updatedAt: tag.updatedAt)
                 }
-                continue
             }
-
-            if let sameNameIndex = local.firstIndex(where: { shouldMergeSessionTagsByName($0, tag) }) {
-                idMapping[tag.id] = local[sameNameIndex].id
-                if shouldAdoptIncomingSessionTag(local: local[sameNameIndex], incoming: tag) {
-                    local[sameNameIndex].color = tag.color
-                    local[sameNameIndex].updatedAt = tag.updatedAt
-                    imported += 1
-                    changed = true
-                } else {
-                    skipped += 1
-                }
-                continue
-            }
-
-            local.append(tag)
-            idMapping[tag.id] = tag.id
+            byID[tag.id] = tag
+            idByName[Name(tag)] = tag.id
+            changed[tag.id] = tag
             imported += 1
-            changed = true
         }
 
-        if changed {
-            local = local.sorted { left, right in
-                let order = left.name.localizedStandardCompare(right.name)
-                if order != .orderedSame {
-                    return order == .orderedAscending
-                }
-                return left.id.uuidString < right.id.uuidString
+        if !changed.isEmpty {
+            let applied: [SessionTag]
+            if let store = Persistence.activeGRDBStore() {
+                do { applied = try store.upsertSyncedTags(Array(changed.values)) }
+                catch { return (0, incoming.count, [:]) }
+            } else {
+                guard Persistence.allowsLegacyFileFallback else { return (0, incoming.count, [:]) }
+                applied = Array(changed.values)
+                Persistence.saveSessionTags(Array(byID.values))
             }
-            Persistence.saveSessionTags(local)
-            chatService.sessionTagsSubject.send(local)
+            await MainActor.run {
+                var live = Dictionary(chatService.sessionTagsSubject.value.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                for tag in applied where (live[tag.id]?.updatedAt ?? .distantPast) <= tag.updatedAt { live[tag.id] = tag }
+                chatService.sessionTagsSubject.send(live.values.sorted {
+                    let order = $0.name.localizedStandardCompare($1.name)
+                    return order == .orderedSame ? $0.id.uuidString < $1.id.uuidString : order == .orderedAscending
+                })
+            }
         }
 
         return (imported, skipped, idMapping)
@@ -124,40 +116,8 @@ extension SyncEngine {
     ) async -> (imported: Int, skipped: Int) {
         guard !incoming.isEmpty else { return (0, 0) }
 
-        let existingMemories = await memoryManager.getAllMemories()
-        var normalizedContents = Set(existingMemories.map { normalizeContent($0.content) })
-        var existingIDs = Set(existingMemories.map { $0.id })
-        var imported = 0
-        var skipped = 0
-
-        for var memory in incoming {
-            let normalized = normalizeContent(memory.content)
-            guard !normalized.isEmpty else {
-                skipped += 1
-                continue
-            }
-
-            if normalizedContents.contains(normalized) {
-                skipped += 1
-                continue
-            }
-
-            if existingIDs.contains(memory.id) {
-                memory.id = UUID()
-            }
-
-            let success = await memoryManager.restoreMemory(memory)
-
-            if success {
-                imported += 1
-                normalizedContents.insert(normalized)
-                existingIDs.insert(memory.id)
-            } else {
-                skipped += 1
-            }
-        }
-
-        return (imported, skipped)
+        let imported = await memoryManager.restoreSyncedMemories(incoming)
+        return (imported, incoming.count - imported)
     }
 
     static func mergeConversationUserProfile(
@@ -299,7 +259,8 @@ extension SyncEngine {
     static func mergeMCPServers(_ incoming: [MCPServerConfiguration]) -> (imported: Int, skipped: Int) {
         guard !incoming.isEmpty else { return (0, 0) }
 
-        var local = MCPServerStore.loadServers()
+        let local = MCPServerStore.loadServers()
+        var ids = Set(local.map(\.id))
         var imported = 0
         var skipped = 0
         var localContentHashes = Set(local.map { computeMCPServerContentHash($0) })
@@ -312,17 +273,17 @@ extension SyncEngine {
                 continue
             }
             let incomingHash = computeMCPServerContentHash(server)
-            if localContentHashes.contains(incomingHash) {
+            if CloudOverwriteAccess.owner == nil && localContentHashes.contains(incomingHash) {
                 skipped += 1
                 continue
             }
 
-            if local.firstIndex(where: { $0.id == server.id }) != nil {
+            if ids.contains(server.id) {
                 server.id = UUID()
             }
 
             MCPServerStore.save(server)
-            local.append(server)
+            ids.insert(server.id)
             localContentHashes.insert(incomingHash)
             imported += 1
         }
@@ -337,7 +298,8 @@ extension SyncEngine {
 
         var imported = 0
         var skipped = 0
-        let existingFileNames = Set(Persistence.getAllAudioFileNames())
+        let authoritative = CloudOverwriteAccess.owner != nil
+        var existingFileNames = authoritative ? Set<String>() : Set(Persistence.getAllAudioFileNames())
         var existingChecksums = Set<String>()
         for fileName in existingFileNames {
             if let data = Persistence.loadAudio(fileName: fileName) {
@@ -346,7 +308,8 @@ extension SyncEngine {
         }
 
         for audio in incoming {
-            if existingChecksums.contains(audio.checksum) {
+            guard isSyncFileName(audio.filename) else { skipped += 1; continue }
+            if !authoritative && existingChecksums.contains(audio.checksum) {
                 skipped += 1
                 continue
             }
@@ -361,6 +324,7 @@ extension SyncEngine {
             if Persistence.saveAudio(audio.data, fileName: targetFileName) != nil {
                 imported += 1
                 existingChecksums.insert(audio.checksum)
+                existingFileNames.insert(targetFileName)
             } else {
                 skipped += 1
             }
@@ -374,7 +338,8 @@ extension SyncEngine {
 
         var imported = 0
         var skipped = 0
-        let existingFileNames = Set(Persistence.getAllImageFileNames())
+        let authoritative = CloudOverwriteAccess.owner != nil
+        var existingFileNames = authoritative ? Set<String>() : Set(Persistence.getAllImageFileNames())
         var existingChecksums = Set<String>()
         for fileName in existingFileNames {
             if let data = Persistence.loadImage(fileName: fileName) {
@@ -383,7 +348,8 @@ extension SyncEngine {
         }
 
         for image in incoming {
-            if existingChecksums.contains(image.checksum) {
+            guard isSyncFileName(image.filename) else { skipped += 1; continue }
+            if !authoritative && existingChecksums.contains(image.checksum) {
                 skipped += 1
                 continue
             }
@@ -398,6 +364,7 @@ extension SyncEngine {
             if Persistence.saveImage(image.data, fileName: targetFileName) != nil {
                 imported += 1
                 existingChecksums.insert(image.checksum)
+                existingFileNames.insert(targetFileName)
             } else {
                 skipped += 1
             }
@@ -411,6 +378,7 @@ extension SyncEngine {
         audioFiles: [SyncedAudio],
         imageFiles: [SyncedImage]
     ) -> [SyncedSession] {
+        guard CloudOverwriteAccess.owner == nil else { return sessions }
         guard !sessions.isEmpty else { return sessions }
         let audioMapping = existingAudioFileNameByIncomingName(audioFiles)
         let imageMapping = existingImageFileNameByIncomingName(imageFiles)
@@ -507,7 +475,8 @@ extension SyncEngine {
                 let record = try FontLibrary.importFont(
                     data: fontFile.data,
                     fileName: fontFile.filename,
-                    preferredDisplayName: fontFile.displayName
+                    preferredDisplayName: fontFile.displayName,
+                    id: CloudOverwriteAccess.owner != nil ? fontFile.assetID : UUID()
                 )
 
                 _ = FontLibrary.setAssetEnabled(id: record.id, isEnabled: fontFile.isEnabled)
@@ -668,17 +637,18 @@ extension SyncEngine {
         guard !incoming.isEmpty else { return (0, 0) }
 
         var local = ShortcutToolStore.loadTools()
+        var names = Set(local.map { ShortcutToolNaming.normalizeExecutableName($0.name) })
         var imported = 0
         var skipped = 0
 
         for incomingTool in incoming {
-            if local.contains(where: { $0.isEquivalent(to: incomingTool) }) {
-                skipped += 1
+            if CloudOverwriteAccess.owner != nil {
+                local.append(incomingTool)
+                imported += 1
                 continue
             }
-
             let incomingName = ShortcutToolNaming.normalizeExecutableName(incomingTool.name)
-            if local.contains(where: { ShortcutToolNaming.normalizeExecutableName($0.name) == incomingName }) {
+            if !names.insert(incomingName).inserted {
                 skipped += 1
                 continue
             }
@@ -709,11 +679,21 @@ extension SyncEngine {
 
         let store = WorldbookStore.shared
         var local = store.loadWorldbooks()
+        if CloudOverwriteAccess.owner != nil {
+            store.saveWorldbooks(local + incoming)
+            return (incoming.count, 0, [:])
+        }
+        func nameKey(_ name: String) -> String {
+            name.trimmingCharacters(in: .whitespacesAndNewlines).folding(options: .caseInsensitive, locale: .current)
+        }
+        var idByName = Dictionary(local.map { (nameKey($0.name), $0.id) }, uniquingKeysWith: { first, _ in first })
+        var existingNames = Set(local.map { $0.name.lowercased() })
         var imported = 0
         var skipped = 0
         var idMapping: [UUID: UUID] = [:]
 
-        var localHashes = Set(local.map(\.contentHash))
+        var idByHash = Dictionary(local.map { ($0.contentHash, $0.id) }, uniquingKeysWith: { first, _ in first })
+        var localIDs = Set(local.map(\.id))
         var globalEntrySignatures = Set(
             local.flatMap { book in
                 book.entries.map { worldbookEntrySignature($0) }
@@ -722,15 +702,13 @@ extension SyncEngine {
 
         for var incomingBook in incoming {
             let originalIncomingID = incomingBook.id
-            if localHashes.contains(incomingBook.contentHash) {
-                if let existing = local.first(where: { $0.contentHash == incomingBook.contentHash }) {
-                    idMapping[originalIncomingID] = existing.id
-                }
+            if let existingID = idByHash[incomingBook.contentHash] {
+                idMapping[originalIncomingID] = existingID
                 skipped += 1
                 continue
             }
 
-            if local.contains(where: { $0.id == incomingBook.id }) {
+            if localIDs.contains(incomingBook.id) {
                 incomingBook.id = UUID()
             }
 
@@ -745,27 +723,23 @@ extension SyncEngine {
             }
             incomingBook.entries = dedupedEntries
             guard !incomingBook.entries.isEmpty else {
-                if let sameName = local.first(where: {
-                    $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        .localizedCaseInsensitiveCompare(incomingBook.name.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
-                }) {
-                    idMapping[originalIncomingID] = sameName.id
+                if let sameNameID = idByName[nameKey(incomingBook.name)] {
+                    idMapping[originalIncomingID] = sameNameID
                 }
                 skipped += 1
                 continue
             }
 
-            let hasSameName = local.contains(where: {
-                $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .localizedCaseInsensitiveCompare(incomingBook.name.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
-            })
-            if hasSameName {
-                incomingBook.name = WorldbookStore.uniqueSyncName(baseName: incomingBook.name, existing: local.map(\.name))
+            if idByName[nameKey(incomingBook.name)] != nil {
+                incomingBook.name = WorldbookStore.uniqueSyncName(baseName: incomingBook.name, existingSet: existingNames)
             }
+            existingNames.insert(incomingBook.name.lowercased())
+            idByName[nameKey(incomingBook.name)] = incomingBook.id
 
             incomingBook.updatedAt = Date()
             local.append(incomingBook)
-            localHashes.insert(incomingBook.contentHash)
+            idByHash[incomingBook.contentHash] = incomingBook.id
+            localIDs.insert(incomingBook.id)
             idMapping[originalIncomingID] = incomingBook.id
             imported += 1
         }
@@ -784,51 +758,49 @@ extension SyncEngine {
 
     static func deduplicateWorldbookEntries(_ entries: [WorldbookEntry]) -> [WorldbookEntry] {
         var result: [WorldbookEntry] = []
+        var ids = Set<UUID>()
         var seen = Set<String>()
         for var entry in entries {
             let signature = worldbookEntrySignature(entry)
             if seen.contains(signature) {
                 continue
             }
-            if result.contains(where: { $0.id == entry.id }) {
+            if ids.contains(entry.id) {
                 entry.id = UUID()
             }
+            ids.insert(entry.id)
             seen.insert(signature)
             result.append(entry)
         }
         return result
     }
 
-    static func remapWorldbookIDsInSessions(
+    static func mappedWorldbooks(_ ids: [UUID], using mapping: [UUID: UUID]) -> [UUID] {
+        var seen = Set<UUID>()
+        return ids.map { mapping[$0] ?? $0 }.filter { seen.insert($0).inserted }
+    }
+
+    @concurrent static func remapWorldbookIDsInSessions(
         _ idMapping: [UUID: UUID],
         chatService: ChatService
-    ) {
-        guard !idMapping.isEmpty else { return }
-        var sessions = chatService.chatSessionsSubject.value
-        var changed = false
-
-        for index in sessions.indices {
-            let oldIDs = sessions[index].lorebookIDs
-            guard !oldIDs.isEmpty else { continue }
-            let mapped = oldIDs.map { idMapping[$0] ?? $0 }
-            var deduped: [UUID] = []
-            var seen = Set<UUID>()
-            for id in mapped where !seen.contains(id) {
-                seen.insert(id)
-                deduped.append(id)
-            }
-            if deduped != oldIDs {
-                sessions[index].lorebookIDs = deduped
-                changed = true
-            }
+    ) async {
+        let changes = idMapping.filter { $0.key != $0.value }
+        guard !changes.isEmpty else { return }
+        if let store = Persistence.activeGRDBStore() {
+            do { try store.remapSyncedWorldbooks(changes) } catch { return }
+        } else if Persistence.allowsLegacyFileFallback {
+            var sessions = Persistence.loadChatSessions()
+            for i in sessions.indices { sessions[i].lorebookIDs = mappedWorldbooks(sessions[i].lorebookIDs, using: changes) }
+            Persistence.saveChatSessions(sessions)
         }
-
-        guard changed else { return }
-        Persistence.saveChatSessions(sessions)
-        chatService.chatSessionsSubject.send(sessions)
-        if let current = chatService.currentSessionSubject.value,
-           let mappedCurrent = sessions.first(where: { $0.id == current.id }) {
-            chatService.currentSessionSubject.send(mappedCurrent)
+        await MainActor.run {
+            var sessions = chatService.chatSessionsSubject.value
+            for i in sessions.indices { sessions[i].lorebookIDs = mappedWorldbooks(sessions[i].lorebookIDs, using: changes) }
+            chatService.chatSessionsSubject.send(sessions)
+            if var current = chatService.currentSessionSubject.value {
+                current.lorebookIDs = mappedWorldbooks(current.lorebookIDs, using: changes)
+                chatService.currentSessionSubject.send(current)
+            }
         }
     }
 }

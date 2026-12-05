@@ -225,7 +225,7 @@ extension SyncEngine {
     }
 
     @MainActor
-    private static func reloadAppConfigBackedManagersIfNeeded(changedKeys: Set<String>) {
+    private static func reloadAppConfigBackedManagersIfNeeded(changedKeys: Set<String>) async {
         if changedKeys.contains(AppConfigKey.appToolsChatToolsEnabled.rawValue)
             || changedKeys.contains(AppConfigKey.appToolsEnabledToolIDs.rawValue)
             || changedKeys.contains(AppConfigKey.appToolsToolApprovalPolicies.rawValue) {
@@ -240,7 +240,7 @@ extension SyncEngine {
         if changedKeys.contains(AppConfigKey.modelOrderRunnableModels.rawValue)
             || changedKeys.contains(AppConfigKey.providerOrderIDs.rawValue)
             || changedKeys.contains(AppConfigKey.selectedRunnableModelID.rawValue) {
-            ChatService.shared.reloadAppConfigBackedModelState()
+            await ChatService.shared.refreshSyncedProviders(preserveCurrent: false)
         }
         if changedKeys.contains(AppConfigKey.messageRegexRules.rawValue) {
             MessageRegexRuleStore.shared.reload(notify: true)

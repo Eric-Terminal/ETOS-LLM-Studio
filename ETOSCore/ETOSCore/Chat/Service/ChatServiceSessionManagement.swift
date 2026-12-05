@@ -133,6 +133,8 @@ extension ChatService {
     /// 将当前临时对话转为正式会话，并一次性写入完整消息快照。
     @discardableResult
     public func saveCurrentTemporaryChat() -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard var currentSession = currentSessionSubject.value,
               isTemporaryChatEnabled(for: currentSession.id) else {
             return false
@@ -166,13 +168,15 @@ extension ChatService {
         }
         chatSessionsSubject.send(updatedSessions)
         persistMessages(messages, for: currentSession.id)
-        Persistence.saveChatSessions(updatedSessions)
+        Persistence.saveChatSessions(updatedSessions, removingUnlisted: false)
         persistLastActiveSessionIDIfNeeded(currentSession)
         logger.info("临时对话已落盘: \(currentSession.id.uuidString)")
         return true
     }
 
     public func createNewSession() {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let sourceSessionID = currentSessionSubject.value?.id
         var updatedSessions = chatSessionsSubject.value
 
@@ -201,7 +205,7 @@ extension ChatService {
 
             if didMutateList {
                 chatSessionsSubject.send(updatedSessions)
-                Persistence.saveChatSessions(updatedSessions)
+                Persistence.saveChatSessions(updatedSessions, removingUnlisted: false)
             }
 
             // 始终切换到复用的临时会话，并刷新其消息列表（通常为空）。
@@ -270,6 +274,8 @@ extension ChatService {
 
         var updatedSessions = chatSessionsSubject.value
         updatedSessions.insert(newSession, at: 0)
+        guard CloudOverwriteAccess.shared.admitMutation() else { return newSession }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         chatSessionsSubject.send(updatedSessions)
         storeRuntimeMessagesSnapshot(initialMessages, for: newSession.id)
         if activate {
@@ -277,7 +283,7 @@ extension ChatService {
             publishMessagesIfCurrentSession(initialMessages, for: newSession.id)
         }
         persistMessages(initialMessages, for: newSession.id)
-        Persistence.saveChatSessions(updatedSessions)
+        Persistence.saveChatSessions(updatedSessions, removingUnlisted: false)
         logger.info("创建了正式会话并写入初始消息: \(newSession.name)")
         return newSession
     }
@@ -298,6 +304,8 @@ extension ChatService {
 
     /// 同步入口供已在后台执行的管理操作使用；界面必须使用 deleteSessionsAsync。
     public func deleteSessions(_ sessionsToDelete: [ChatSession]) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         var currentSessions = chatSessionsSubject.value
         let currentModeBeforeDeletion = currentSessionSubject.value.map {
             Persistence.localAgentMode(sessionID: $0.id)
@@ -393,6 +401,8 @@ extension ChatService {
 
     @discardableResult
     public func branchSession(from sourceSession: ChatSession, copyMessages: Bool) -> ChatSession {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return sourceSession }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let newSession = ChatSession(
             id: UUID(),
             name: String(
@@ -439,7 +449,7 @@ extension ChatService {
         chatSessionsSubject.send(updatedSessions)
         inheritLocalAgentMode(from: sourceSession.id, to: newSession.id)
         setCurrentSession(newSession)
-        Persistence.saveChatSessions(updatedSessions)
+        Persistence.saveChatSessions(updatedSessions, removingUnlisted: false)
         logger.info("保存了会话列表。")
         return newSession
     }
@@ -452,6 +462,8 @@ extension ChatService {
     /// - Returns: 新创建的分支会话
     @discardableResult
     public func branchSessionFromMessage(from sourceSession: ChatSession, upToMessage: ChatMessage, copyPrompts: Bool) -> ChatSession {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return sourceSession }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let newSession = ChatSession(
             id: UUID(),
             name: String(
@@ -526,7 +538,7 @@ extension ChatService {
         chatSessionsSubject.send(updatedSessions)
         inheritLocalAgentMode(from: sourceSession.id, to: newSession.id)
         setCurrentSession(newSession)
-        Persistence.saveChatSessions(updatedSessions)
+        Persistence.saveChatSessions(updatedSessions, removingUnlisted: false)
         logger.info("保存了会话列表。")
         return newSession
     }
@@ -545,6 +557,8 @@ extension ChatService {
     }
 
     public func deleteLastMessage(for session: ChatSession) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         var messages = Persistence.loadMessages(for: session.id)
         if !messages.isEmpty {
             let lastMessage = messages.removeLast()
@@ -561,6 +575,8 @@ extension ChatService {
     }
 
     public func deleteMessage(_ message: ChatMessage, targetSessionID: UUID? = nil) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let sessionID = targetSessionID ?? currentSessionSubject.value?.id else { return }
         var messages = messagesSnapshot(for: sessionID)
         guard let messageIndex = messages.firstIndex(where: { $0.id == message.id }) else { return }
@@ -593,6 +609,8 @@ extension ChatService {
     /// 删除指定会话中的单个或一组轮次消息，同步清理配对的隐藏工具结果记录。
     @discardableResult
     public func deleteTurnStepMessages(withIDs messageIDs: Set<UUID>, targetSessionID: UUID? = nil) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard !messageIDs.isEmpty,
               let sessionID = targetSessionID ?? currentSessionSubject.value?.id else { return false }
         var messages = messagesSnapshot(for: sessionID)
@@ -624,6 +642,8 @@ extension ChatService {
     }
 
     public func deleteAllVersions(of message: ChatMessage, targetSessionID: UUID? = nil) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let sessionID = targetSessionID ?? currentSessionSubject.value?.id else { return }
         var messages = messagesSnapshot(for: sessionID)
         guard let messageIndex = messages.firstIndex(where: { $0.id == message.id }) else { return }
@@ -656,6 +676,8 @@ extension ChatService {
     }
 
     public func updateMessageContent(_ message: ChatMessage, with newContent: String) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let currentSession = currentSessionSubject.value else { return }
         var messages = messagesForSessionSubject.value
         guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return }
@@ -667,6 +689,8 @@ extension ChatService {
 
     /// 更新单条消息（包括内容和思考过程）
     public func updateMessage(_ updatedMessage: ChatMessage) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let currentSession = currentSessionSubject.value else { return }
         var messages = messagesForSessionSubject.value
         guard let index = messages.firstIndex(where: { $0.id == updatedMessage.id }) else { return }
@@ -681,6 +705,8 @@ extension ChatService {
 
     /// 更新整个消息列表（用于版本管理等批量操作）
     public func updateMessages(_ messages: [ChatMessage], for sessionID: UUID) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         persistAndPublishMessages(messages, for: sessionID)
         logger.info("已更新会话消息列表: \(sessionID.uuidString)")
     }
@@ -688,6 +714,8 @@ extension ChatService {
     /// 桌面历史操作显式指定来源；回复尝试切换整条工具链，旧格式仍切换正文版本。
     @discardableResult
     public func selectMessageVersion(at index: Int, of original: ChatMessage, sessionID: UUID) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard !hasActiveRequestContext(for: sessionID), conversationSession(withID: sessionID) != nil else { return false }
         let source = messagesSnapshot(for: sessionID)
         guard let position = source.firstIndex(where: { $0.id == original.id }), source[position] == original else { return false }
@@ -707,6 +735,8 @@ extension ChatService {
     }
 
     public func updateSession(_ session: ChatSession) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         var session = session
         if isTemporaryChatEnabled(for: session.id) {
             // 编辑标题、提示词等元数据不能隐式关闭临时模式；只有显式保存才允许落盘。
@@ -725,14 +755,16 @@ extension ChatService {
                 logger.info("  - 同步更新了当前活动会话的状态。")
             }
 
-            Persistence.saveChatSessions(currentSessions)
+            Persistence.saveChatSessions(currentSessions, removingUnlisted: false)
             logger.info("更新了会话详情: \(session.name)")
         }
     }
 
     public func forceSaveSessions() {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let sessions = chatSessionsSubject.value
-        Persistence.saveChatSessions(sessions)
+        Persistence.saveChatSessions(sessions, removingUnlisted: false)
         logger.info("已强制保存所有会话。")
     }
 

@@ -9,34 +9,14 @@
 import Foundation
 
 extension SyncEngine {
-    static func containsSessionHash(
-        _ hash: String,
-        sessions: [ChatSession],
-        messagesBySessionID: inout [UUID: [ChatMessage]]
-    ) -> Bool {
-        for session in sessions {
-            let messages = messagesForSession(session.id, cache: &messagesBySessionID)
-            if computeSessionContentHash(session: session, messages: messages) == hash {
-                return true
-            }
-        }
-        return false
-    }
-
-    static func messagesForSession(_ sessionID: UUID, cache: inout [UUID: [ChatMessage]]) -> [ChatMessage] {
+    static func messagesForSession(_ sessionID: UUID, cache: inout [UUID: [ChatMessage]],
+                                   load: (UUID) -> [ChatMessage]) -> [ChatMessage] {
         if let cached = cache[sessionID] {
             return cached
         }
-        let loaded = Persistence.loadMessages(for: sessionID)
+        let loaded = load(sessionID)
         cache[sessionID] = loaded
         return loaded
-    }
-
-    static func sessionMergeCandidateIndex(for incomingSession: ChatSession, localSessions: [ChatSession]) -> Int? {
-        if let exactIDMatch = localSessions.firstIndex(where: { $0.id == incomingSession.id }) {
-            return exactIDMatch
-        }
-        return localSessions.firstIndex(where: { $0.isEquivalentIgnoringSyncSuffix(to: incomingSession) })
     }
 
     static func mergeSessionDeep(

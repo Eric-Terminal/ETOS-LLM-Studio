@@ -131,6 +131,8 @@ public final class AppConfigStore: ObservableObject {
     var pendingChatComposerDraftWriteID: UUID?
     var persistedChatComposerDraftValue: AppConfigValue = .text("")
     @Published public internal(set) var didLoadPersistentStore = false
+    // 无法读取数据库时仍应以钥匙串中已有凭据保护会话。
+    var didReadAppLockSetting = false
     var locallyChangedKeysBeforePersistentLoad: Set<AppConfigKey> = []
     nonisolated static var shouldSkipQuickSyncForCurrentProcess: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -635,11 +637,7 @@ public final class AppConfigStore: ObservableObject {
     }
 
     public init(userDefaults: UserDefaults = .standard) {
-        let userDefaultsInitialValues = Self.initialValues(userDefaults: userDefaults)
-        let persistentInitialValues = Self.persistentBootstrapValues(userDefaults: userDefaults)
-        let initialValues = userDefaultsInitialValues.merging(persistentInitialValues) { _, persistent in
-            persistent
-        }
+        let initialValues = Self.initialValues(userDefaults: userDefaults)
         Self.snapshotCache.replace(with: Self.snapshot(from: initialValues, includeLocalOnly: true))
 
         if case .text(let mode) = initialValues[.toolPresentationMode] {

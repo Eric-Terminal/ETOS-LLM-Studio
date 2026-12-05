@@ -19,6 +19,8 @@ extension ChatService {
         sourceSessionID: UUID?,
         sourceMessageID: UUID?
     ) async -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard !hasActiveRequestContext(for: run.sessionID) else {
             return false
         }
@@ -180,7 +182,7 @@ extension ChatService {
             includedMessageIDs: Set(requestMessages.map(\.id))
         )
 
-        setRequestContext(
+        guard setRequestContext(
             RequestExecutionContext(
                 token: requestToken,
                 task: nil,
@@ -192,7 +194,7 @@ extension ChatService {
                 shortcutManagesNotifications: run.shortcutManagesNotifications
             ),
             for: run.sessionID
-        )
+        ) else { return false }
         _ = Persistence.updateConversationRunStatus(
             id: run.id,
             status: .running,

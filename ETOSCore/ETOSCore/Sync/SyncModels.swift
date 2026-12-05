@@ -11,7 +11,7 @@ import Foundation
 // MARK: - 同步选项
 
 /// 同步项选择集合，允许组合多个类别
-public struct SyncOptions: OptionSet, Codable {
+public struct SyncOptions: OptionSet, Codable, Sendable {
     public let rawValue: Int
     
     public init(rawValue: Int) {
@@ -68,7 +68,7 @@ public struct SyncOptions: OptionSet, Codable {
 // MARK: - 数据载荷
 
 /// 单条会话的完整导出结构，包含元数据及消息记录
-public struct SyncedSession: Codable {
+public struct SyncedSession: Codable, Sendable {
     public var session: ChatSession
     public var messages: [ChatMessage]
     
@@ -79,7 +79,7 @@ public struct SyncedSession: Codable {
 }
 
 /// 背景图片同步载荷
-public struct SyncedBackground: Codable {
+public struct SyncedBackground: Codable, Sendable {
     public var filename: String
     public var data: Data
     public var checksum: String
@@ -92,7 +92,7 @@ public struct SyncedBackground: Codable {
 }
 
 /// 音频文件同步载荷
-public struct SyncedAudio: Codable {
+public struct SyncedAudio: Codable, Sendable {
     public var filename: String
     public var data: Data
     public var checksum: String
@@ -105,7 +105,7 @@ public struct SyncedAudio: Codable {
 }
 
 /// 图片文件同步载荷
-public struct SyncedImage: Codable {
+public struct SyncedImage: Codable, Sendable {
     public var filename: String
     public var data: Data
     public var checksum: String
@@ -209,7 +209,7 @@ public struct SyncedSkillBundle: Codable, Hashable, Sendable {
 }
 
 /// 字体文件同步载荷
-public struct SyncedFontFile: Codable {
+public struct SyncedFontFile: Codable, Sendable {
     public var assetID: UUID
     public var displayName: String
     public var postScriptName: String
@@ -263,7 +263,7 @@ public struct SyncedFontFile: Codable {
 }
 
 /// 同步包，依据选项包含不同的数据集合
-public struct SyncPackage: Codable {
+public struct SyncPackage: Codable, Sendable {
     public var options: SyncOptions
     public var sourcePlatform: String?
     public var providers: [Provider]
@@ -461,7 +461,7 @@ public struct SyncDeleteRecord: Codable, Hashable, Sendable {
 }
 
 /// 差异数据包，仅承载需要 upsert/delete 的变更。
-public struct SyncDeltaPackage: Codable {
+public struct SyncDeltaPackage: Codable, Sendable {
     public var schemaVersion: Int
     public var generatedAt: Date
     public var sourceDeviceID: String?
@@ -511,7 +511,7 @@ public struct SyncEnvelopeV2: Codable {
 }
 
 /// 同步合并摘要，便于 UI 呈现结果
-public struct SyncMergeSummary: Equatable {
+public struct SyncMergeSummary: Equatable, Sendable {
     public var importedProviders: Int
     public var skippedProviders: Int
     public var importedSessions: Int

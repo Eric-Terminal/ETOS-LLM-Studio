@@ -129,6 +129,8 @@ public final class WorldbookStore: @unchecked Sendable {
     }
 
     public func saveWorldbooks(_ worldbooks: [Worldbook]) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         queue.sync { () -> Void in
             saveWorldbooksUnlocked(worldbooks)
         }
@@ -147,6 +149,8 @@ public final class WorldbookStore: @unchecked Sendable {
     }
 
     public func upsertWorldbook(_ worldbook: Worldbook) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         queue.sync {
             var all = loadWorldbooksUnlocked()
             if let index = all.firstIndex(where: { $0.id == worldbook.id }) {
@@ -163,6 +167,8 @@ public final class WorldbookStore: @unchecked Sendable {
 
     @discardableResult
     public func deleteWorldbook(id: UUID, expected: Worldbook? = nil) -> Bool {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return false }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let deleted = queue.sync {
             var all = loadWorldbooksUnlocked()
             if let expected, all.first(where: { $0.id == id }) != expected { return false }
@@ -176,7 +182,24 @@ public final class WorldbookStore: @unchecked Sendable {
         return true
     }
 
+    func deleteSyncedWorldbooks(_ ids: Set<UUID>) -> Int {
+        let count = queue.sync {
+            let existing = loadWorldbooksUnlocked()
+            let remaining = existing.filter { !ids.contains($0.id) }
+            guard remaining.count < existing.count, saveWorldbooksUnlocked(remaining) else { return 0 }
+            return existing.count - remaining.count
+        }
+        if count > 0 {
+            WatchDatabaseSyncService.markDatabaseChanged(.config)
+            NotificationCenter.default.post(name: Self.didChangeNotification, object: nil)
+            NotificationCenter.default.post(name: .cloudSyncLocalDataDidChange, object: nil)
+        }
+        return count
+    }
+
     public func assignWorldbooks(sessionID: UUID, worldbookIDs: [UUID]) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         var sessions = Persistence.loadChatSessions()
         guard let index = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
         sessions[index].lorebookIDs = deduplicateUUIDs(worldbookIDs)
@@ -189,6 +212,8 @@ public final class WorldbookStore: @unchecked Sendable {
         dedupeByContent: Bool = true,
         diagnostics: WorldbookImportDiagnostics? = nil
     ) -> WorldbookImportReport {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return WorldbookImportReport(importedEntries: 0, skippedEntries: worldbook.entries.count, failedEntries: 0) }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         let report = queue.sync {
             var all = loadWorldbooksUnlocked()
 

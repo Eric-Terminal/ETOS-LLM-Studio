@@ -14,6 +14,7 @@ struct WorldbookDetailView: View {
     let worldbookID: UUID
 
     @State private var worldbook: Worldbook?
+    @State private var reloadID = UUID()
     @State private var nameDraft: String = ""
     @State private var descriptionDraft: String = ""
     @State private var editingEntryDraft: WorldbookEntryDraft?
@@ -217,16 +218,20 @@ struct WorldbookDetailView: View {
     }
 
     private func reload() {
-        guard var book = ChatService.shared.loadWorldbooks().first(where: { $0.id == worldbookID }) else {
-            worldbook = nil
-            nameDraft = ""
-            descriptionDraft = ""
-            return
+        let id = UUID()
+        reloadID = id
+        let bookID = worldbookID
+        Task {
+            let book = await Task.detached(priority: .userInitiated) {
+                guard var book = ChatService.shared.loadWorldbooks().first(where: { $0.id == bookID }) else { return nil as Worldbook? }
+                book.entries = Self.normalizedEntryOrder(book.entries)
+                return book
+            }.value
+            guard reloadID == id else { return }
+            worldbook = book
+            nameDraft = book?.name ?? ""
+            descriptionDraft = book?.description ?? ""
         }
-        book.entries = normalizedEntryOrder(book.entries)
-        worldbook = book
-        nameDraft = book.name
-        descriptionDraft = book.description
     }
 
     private func updateWorldbook(_ mutate: (inout Worldbook) -> Void) {
@@ -317,7 +322,7 @@ struct WorldbookDetailView: View {
             } else {
                 worldbook.entries.append(entry)
             }
-            worldbook.entries = normalizedEntryOrder(worldbook.entries)
+            worldbook.entries = Self.normalizedEntryOrder(worldbook.entries)
         }
         reload()
     }
@@ -325,7 +330,7 @@ struct WorldbookDetailView: View {
     private func deleteEntry(id: UUID) {
         updateWorldbook { worldbook in
             worldbook.entries.removeAll { $0.id == id }
-            worldbook.entries = normalizedEntryOrder(worldbook.entries)
+            worldbook.entries = Self.normalizedEntryOrder(worldbook.entries)
         }
         reload()
     }
@@ -333,13 +338,13 @@ struct WorldbookDetailView: View {
     private func moveEntries(from source: IndexSet, to destination: Int) {
         guard var book = worldbook else { return }
         book.entries.move(fromOffsets: source, toOffset: destination)
-        book.entries = normalizedEntryOrder(book.entries)
+        book.entries = Self.normalizedEntryOrder(book.entries)
         book.updatedAt = Date()
         ChatService.shared.saveWorldbook(book)
         worldbook = book
     }
 
-    private func normalizedEntryOrder(_ entries: [WorldbookEntry]) -> [WorldbookEntry] {
+    nonisolated private static func normalizedEntryOrder(_ entries: [WorldbookEntry]) -> [WorldbookEntry] {
         var normalized: [WorldbookEntry] = entries
         normalized.sort {
             if $0.order == $1.order {

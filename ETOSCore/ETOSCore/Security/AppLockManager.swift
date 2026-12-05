@@ -133,11 +133,17 @@ public final class AppLockManager: ObservableObject {
         self.state = Self.resolvedState(appConfig: resolvedAppConfig, credential: credential)
         self.usesNumericPassword = credential?.isNumericPassword == true
         normalizeTimeoutIfNeeded()
+        if !resolvedAppConfig.didLoadPersistentStore {
+            Task { [weak self] in
+                await resolvedAppConfig.waitForPersistentStoreLoaded()
+                self?.refreshState()
+            }
+        }
     }
 
     public var isEnabled: Bool {
         guard !DatabaseEncryptionManager.shared.isManualUnlockModeEnabled else { return false }
-        return appConfig.appLockEnabled && credentialStore.loadCredential() != nil
+        return (appConfig.appLockEnabled || !appConfig.didReadAppLockSetting) && credentialStore.loadCredential() != nil
     }
 
     public var timeoutSeconds: Int {
@@ -359,7 +365,7 @@ public final class AppLockManager: ObservableObject {
         appConfig: AppConfigStore,
         credential: AppLockCredentialRecord?
     ) -> LockState {
-        guard appConfig.appLockEnabled,
+        guard appConfig.appLockEnabled || !appConfig.didReadAppLockSetting,
               !DatabaseEncryptionManager.shared.isManualUnlockModeEnabled,
               credential != nil else {
             return .disabled

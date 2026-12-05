@@ -21,6 +21,8 @@ extension Persistence {
         _ message: ChatMessage,
         to sessionID: UUID
     ) throws -> ChatMessage {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let store = activeGRDBStore() else {
             throw ConversationRuntimeError.persistenceUnavailable
         }
@@ -33,6 +35,8 @@ extension Persistence {
         _ messages: [ChatMessage],
         to sessionID: UUID
     ) throws -> [ChatMessage] {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let store = activeGRDBStore() else {
             throw ConversationRuntimeError.persistenceUnavailable
         }
@@ -46,6 +50,8 @@ extension Persistence {
         to sessionID: UUID,
         afterMessageID: UUID? = nil
     ) throws -> ChatMessage {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let store = activeGRDBStore() else {
             throw ConversationRuntimeError.persistenceUnavailable
         }
@@ -59,6 +65,8 @@ extension Persistence {
     }
 
     public static func deleteConversationMessage(id messageID: UUID, from sessionID: UUID) throws -> Bool {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { throw CancellationError() }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let store = activeGRDBStore() else {
             throw ConversationRuntimeError.persistenceUnavailable
         }
@@ -72,6 +80,8 @@ extension Persistence {
         _ mutations: [(message: ChatMessage, afterMessageID: UUID?)],
         for sessionID: UUID
     ) {
+        guard CloudOverwriteAccess.shared.admitPersistenceWrite() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
         guard let store = activeGRDBStore() else { return }
         store.messageWriteQueue.async {
             for mutation in mutations {
