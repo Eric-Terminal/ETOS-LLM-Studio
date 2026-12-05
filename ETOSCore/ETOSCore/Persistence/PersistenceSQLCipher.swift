@@ -286,6 +286,11 @@ extension Persistence {
         }
     }
 
+    private enum RawDatabaseReadStepResult<Value> {
+        case opened(Value)
+        case openFailed(Error)
+    }
+
     static func withRawDatabase<T>(
         at databaseURL: URL,
         readOnly: Bool,
@@ -298,11 +303,7 @@ extension Persistence {
                 : [false]
             var lastOpenError: Error?
             for encrypted in attempts {
-                enum StepResult {
-                    case opened(T)
-                    case openFailed(Error)
-                }
-                let result: StepResult = try {
+                let result: RawDatabaseReadStepResult<T> = {
                     do {
                         return try withReadOnlyInspectionQueue(at: databaseURL, encrypted: encrypted) { queue in
                             do {

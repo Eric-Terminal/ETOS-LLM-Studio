@@ -229,7 +229,7 @@ private struct MacWidgetWebView: NSViewRepresentable {
         InlineHTMLContentRegistry.shared.remove(coordinator.content)
     }
 
-    private struct RenderKey: Equatable {
+    struct RenderKey: Equatable {
         let widgetID: UUID
         let reloadToken: UUID
     }

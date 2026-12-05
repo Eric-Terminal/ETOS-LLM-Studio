@@ -12,7 +12,7 @@ extension Persistence {
 
     /// 在启动就绪后从后台调用。日常启动没有隔离文件时，只枚举目录。
     public static func suggestedQuarantinedDatabaseRecovery() -> QuarantinedDatabaseAutoRecoverySuggestion? {
-        databaseReplacementLock.withLock {
+        databaseReplacementLock.withLock { () -> QuarantinedDatabaseAutoRecoverySuggestion? in
             guard canSuggestQuarantineRecovery else { return nil }
             let entries = quarantineEntries(excluding: dismissedQuarantineIDs)
             guard !entries.isEmpty, let ignored = try? currentDismissedQuarantineIDs() else { return nil }
@@ -21,8 +21,12 @@ extension Persistence {
             var items: [QuarantinedDatabaseItem] = []
             for kind in QuarantinedDatabaseKind.allCases {
                 guard let group = candidates[kind], activeDatabaseIsEmptyForSuggestion(kind) else { continue }
-                let newestFirst = group.map { (entry: $0, date: quarantineDate(for: $0)) }.sorted {
-                    $0.date == $1.date ? $0.entry.id < $1.entry.id : $0.date > $1.date
+                let datedEntries = group.map { (entry: $0, date: quarantineDate(for: $0)) }
+                let newestFirst = datedEntries.sorted { lhs, rhs in
+                    if lhs.date == rhs.date {
+                        return lhs.entry.id < rhs.entry.id
+                    }
+                    return lhs.date > rhs.date
                 }
                 for (entry, _) in newestFirst {
                     guard let item = try? validatedAutoRecoveryItem(entry) else { continue }
