@@ -212,6 +212,7 @@ private final class ManagedWidgetPanel: NSObject, NSToolbarDelegate {
         loadingCancellable?.cancel()
         loadingCancellable = nil
         panel.delegate = nil
+        panel.contentViewController = nil
     }
 
     func teardown() {
@@ -274,19 +275,22 @@ private final class ManagedWidgetPanel: NSObject, NSToolbarDelegate {
     ) -> NSToolbarItem? {
         switch itemIdentifier {
         case ItemID.pin:
-            let label = NSLocalizedString("窗口置顶", value: "Keep on Top", comment: "独立卡片窗口置顶按钮")
+            let stableLabel = NSLocalizedString("窗口置顶", value: "Keep on Top", comment: "独立卡片窗口置顶按钮")
+            let stateLabel = model.isPinned
+                ? NSLocalizedString("widget.window.unpin", value: "Unpin from Top", comment: "取消浮动窗口置顶")
+                : stableLabel
             let button = makeToolbarButton(
                 symbolName: model.isPinned ? "pin.fill" : "pin",
-                accessibilityDescription: label,
+                accessibilityDescription: stateLabel,
                 action: #selector(togglePinAction)
             )
             button.contentTintColor = model.isPinned ? .controlAccentColor : nil
-            button.toolTip = label
+            button.toolTip = stateLabel
             pinButton = button
 
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = label
-            item.paletteLabel = label
+            item.label = stableLabel
+            item.paletteLabel = stableLabel
             item.view = button
             return item
 

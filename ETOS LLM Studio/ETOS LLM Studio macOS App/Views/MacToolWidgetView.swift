@@ -224,8 +224,7 @@ private struct MacWidgetWebView: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
-        webView.navigationDelegate = nil
-        webView.stopLoading()
+        webView.unloadInlineHTML()
         InlineHTMLContentRegistry.shared.remove(coordinator.content)
     }
 

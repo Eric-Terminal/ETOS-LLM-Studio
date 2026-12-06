@@ -6,6 +6,42 @@ import ETOSCore
 
 @MainActor
 struct InlineHTMLWebViewSupportTests {
+    @Test("卸载网页会销毁媒体元素、游离音频和定时器所属的脚本上下文")
+    func unloadDiscardsMediaDocument() async throws {
+        let view = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        let loader = HTMLTestLoader()
+        view.navigationDelegate = loader
+        try await loader.load("""
+        <video preload="none" src="data:,video"><source src="data:,source"></video>
+        <iframe srcdoc="<audio preload='none' src='data:,audio'></audio>"></iframe><script>
+        window.detachedAudio = new Audio();
+        window.timer = setInterval(() => {}, 1000);
+        </script>
+        """, in: view)
+        let hasAudio = "typeof window.detachedAudio !== 'undefined'"
+        let before = try await view.evaluateJavaScript(hasAudio) as? Bool
+        #expect(before == true)
+        for _ in 0..<2 {
+            _ = try await view.evaluateJavaScript(InlineHTMLMediaCleanup.script, contentWorld: .page)
+        }
+        let cleared = try await view.evaluateJavaScript("""
+        document.querySelector('video').paused && !document.querySelector('video[src], source[src]') &&
+        frames[0].document.querySelector('audio').paused && !frames[0].document.querySelector('audio[src]')
+        """) as? Bool
+        #expect(cleared == true)
+        view.unloadInlineHTML()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        var discarded = false
+        while !discarded && ContinuousClock.now < deadline {
+            let state = try? await view.evaluateJavaScript(
+                "typeof window.detachedAudio === 'undefined' && typeof window.timer === 'undefined' && document.body?.childElementCount === 0"
+            )
+            discarded = state as? Bool == true
+            if !discarded { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        #expect(discarded)
+    }
+
     @Test("复制网页纯文本读取交互后的 DOM，代码仍保留生成方原文")
     func copiesCurrentVisibleText() async throws {
         let code = "<p id='text'>初始文字</p><p hidden>隐藏文字</p><script>const secret = '脚本内容';</script>"

@@ -204,6 +204,36 @@ struct ToolWidgetProtocolTests {
     }
 
     #if os(iOS) || os(macOS)
+    @Test("被替换和重复关闭的浮窗释放网页注册，残留宿主无法重新载入")
+    @MainActor
+    func closingRetainedWebSessionIsFinal() async throws {
+        let controller = ToolWidgetFloatingController()
+        let sessionID = UUID(), messageID = UUID()
+        let first = try #require(CompletedToolWidget(message: result(#"{"widget_id":"a","widget_code":"旧页"}"#))?.payload)
+        let second = try #require(CompletedToolWidget(message: result(#"{"widget_id":"b","widget_code":"新页"}"#))?.payload)
+        await controller.open(payload: first, sessionID: sessionID)
+        let old = try #require(controller.states[sessionID]?.webSession)
+        old.content.messageID = messageID
+        let registry = InlineHTMLContentRegistry.shared
+        #expect(registry.contents(messageID: messageID, versionIndex: 0) == [old.content])
+        await controller.open(payload: second, sessionID: sessionID)
+        #expect(registry.contents(messageID: messageID, versionIndex: 0).isEmpty)
+        #expect(old.webView.navigationDelegate == nil)
+        let active = try #require(controller.states[sessionID]?.webSession)
+        active.content.messageID = messageID
+        active.close()
+        controller.close(sessionID: sessionID)
+        controller.close(sessionID: sessionID)
+        active.close()
+        active.update(payload: first, html: "不得重新加载")
+        active.reload()
+        #expect(controller.states[sessionID] == nil)
+        #expect(!active.isLoading && active.content.code == second.widgetCode)
+        #expect(active.content.capturePNG == nil && active.content.readText == nil)
+        #expect(active.webView.configuration.userContentController.userScripts.isEmpty)
+        #expect(registry.contents(messageID: messageID, versionIndex: 0).isEmpty)
+    }
+
     @Test("浮窗按会话跟随可见版本，最小化和展开复用同一个网页")
     @MainActor
     func floating() async throws {

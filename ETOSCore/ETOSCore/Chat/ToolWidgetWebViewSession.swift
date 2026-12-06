@@ -33,6 +33,9 @@ public final class ToolWidgetWebViewSession: NSObject, ObservableObject, WKNavig
     private var isInteractiveScrollingEnabled = true
     #endif
     private var comparison: Task<Void, Never>?
+    private var isClosed = false
+    private var currentNavigation: WKNavigation?
+    private var isMediaSuspendedForReplacement = false
 
     public override init() {
         let configuration = WKWebViewConfiguration()
@@ -104,12 +107,12 @@ public final class ToolWidgetWebViewSession: NSObject, ObservableObject, WKNavig
 
     /// 重新加载当前缓存的完整 HTML 文档。
     public func reload() {
-        guard !content.html.isEmpty else { return }
-        isLoading = true
-        webView.loadHTMLString(content.html, baseURL: nil)
+        guard !isClosed, !content.html.isEmpty else { return }
+        navigate(to: content.html)
     }
 
     func update(payload: ToolWidgetPayload, html: String) {
+        guard !isClosed else { return }
         comparison?.cancel()
         if let prefersDarkColorScheme {
             #if os(iOS)
@@ -138,8 +141,19 @@ public final class ToolWidgetWebViewSession: NSObject, ObservableObject, WKNavig
         content.title = payload.versionedTitle
         content.code = payload.widgetCode
         content.html = html
+        navigate(to: html)
+    }
+
+    private func navigate(to html: String) {
+        if currentNavigation != nil {
+            if !isMediaSuspendedForReplacement {
+                isMediaSuspendedForReplacement = true
+                webView.setAllMediaPlaybackSuspended(true, completionHandler: nil)
+            }
+            webView.stopInlineHTMLMedia()
+        }
         isLoading = true
-        webView.loadHTMLString(html, baseURL: nil)
+        currentNavigation = webView.loadHTMLString(html, baseURL: nil)
     }
 
     #if os(iOS)
@@ -160,25 +174,36 @@ public final class ToolWidgetWebViewSession: NSObject, ObservableObject, WKNavig
     }
 
     public func close() {
+        guard !isClosed else { return }
+        isClosed = true
         comparison?.cancel()
+        currentNavigation = nil
         isLoading = false
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.stopLoading()
+        webView.unloadInlineHTML()
         webView.removeFromSuperview()
         InlineHTMLContentRegistry.shared.remove(content)
     }
 
     public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard !isClosed, navigation === currentNavigation else { return }
         isLoading = true
     }
 
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // 新文档提交后旧脚本已失效，只有最新的导航可以恢复播放。
+        guard !isClosed, navigation === currentNavigation, isMediaSuspendedForReplacement else { return }
+        isMediaSuspendedForReplacement = false
+        webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
+    }
+
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard !isClosed, navigation === currentNavigation else { return }
         isLoading = false
         syncScrollableAttribute()
     }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard !isClosed, navigation === currentNavigation else { return }
         isLoading = false
     }
 
@@ -187,6 +212,7 @@ public final class ToolWidgetWebViewSession: NSObject, ObservableObject, WKNavig
         didFailProvisionalNavigation navigation: WKNavigation!,
         withError error: Error
     ) {
+        guard !isClosed, navigation === currentNavigation else { return }
         isLoading = false
     }
 

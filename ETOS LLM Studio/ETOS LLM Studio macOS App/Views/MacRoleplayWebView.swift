@@ -112,12 +112,7 @@ final class MacRoleplayWebCoordinator: NSObject, WKScriptMessageHandler, WKNavig
         observers.removeAll()
         pendingCalls = []
         pendingVariableUpdate = nil
-        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "etosRoleplay")
-        webView?.navigationDelegate = nil
-        webView?.uiDelegate = nil
-        webView?.stopLoading()
-        // 已加载页面的定时器也必须停止，不能仅取消尚未完成的资源下载。
-        webView?.loadHTMLString("", baseURL: nil)
+        webView?.unloadInlineHTML()
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

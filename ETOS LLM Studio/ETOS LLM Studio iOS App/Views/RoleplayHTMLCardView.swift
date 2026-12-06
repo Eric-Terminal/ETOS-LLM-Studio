@@ -391,10 +391,7 @@ struct RoleplayHTMLWebView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: "etosRoleplay")
-        webView.navigationDelegate = nil
-        webView.uiDelegate = nil
-        webView.stopLoading()
+        webView.unloadInlineHTML()
         coordinator.webView = nil
         if let content = coordinator.inlineContent { InlineHTMLContentRegistry.shared.remove(content) }
     }

@@ -69,7 +69,7 @@ private struct ToolWidgetSessionFloatingContainer: View {
     @State private var hasUnreadVersionPulse = false
     @State private var pulseClearTask: Task<Void, Never>?
 
-    private let headerHeight: CGFloat = 34
+    private let headerHeight: CGFloat = 38
     private let collapsedPillSize = CGSize(width: 76, height: 38)
 
     private var effectiveContainerSize: CGSize {
@@ -80,7 +80,7 @@ private struct ToolWidgetSessionFloatingContainer: View {
     }
 
     private var miniPanelSize: CGSize {
-        let baseWidth: CGFloat = effectiveContainerSize.width >= 600 ? 248 : 228
+        let baseWidth: CGFloat = effectiveContainerSize.width >= 600 ? 256 : 236
         let maxAllowedWidth = max(192, effectiveContainerSize.width - 28)
         let width = min(baseWidth, maxAllowedWidth)
         let safeRatio = max(0.35, min(3.2, CGFloat(state.payload.inlineAspectRatio.value)))
@@ -150,6 +150,7 @@ private struct ToolWidgetSessionFloatingContainer: View {
                                 controller.setExpanded(true, sessionID: sessionID)
                             },
                             onClose: {
+                                state.webSession.close()
                                 withAnimation(settleAnimation) {
                                     controller.close(sessionID: sessionID)
                                 }
@@ -195,6 +196,11 @@ private struct ToolWidgetSessionFloatingContainer: View {
                     showsReturnToFloatingButton: true,
                     onDismissPreview: {
                         controller.setExpanded(false, sessionID: sessionID)
+                    },
+                    onCloseFloatingWindow: {
+                        activeState.webSession.close()
+                        controller.setExpanded(false, sessionID: sessionID)
+                        controller.close(sessionID: sessionID)
                     }
                 )
                 .modifier(ToolWidgetExpandedSheetPresentationModifier())
@@ -240,6 +246,45 @@ private struct ToolWidgetSessionFloatingContainer: View {
                 }
             )
         )
+        .contextMenu {
+            Button {
+                hasUnreadVersionPulse = false
+                withAnimation(settleAnimation) {
+                    controller.setMinimized(false, sessionID: sessionID)
+                }
+            } label: {
+                Label(
+                    NSLocalizedString("widget.floating.expand_mini", value: "Expand Mini Window", comment: "将贴边胶囊展开为悬浮小窗"),
+                    systemImage: "pip.exit"
+                )
+            }
+
+            Button {
+                hasUnreadVersionPulse = false
+                withAnimation(settleAnimation) {
+                    controller.setExpanded(true, sessionID: sessionID)
+                }
+            } label: {
+                Label(
+                    NSLocalizedString("widget.preview.expand", value: "Expand Preview", comment: "将卡片放大到大尺寸交互面板"),
+                    systemImage: "arrow.up.left.and.arrow.down.right"
+                )
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                state.webSession.close()
+                withAnimation(settleAnimation) {
+                    controller.close(sessionID: sessionID)
+                }
+            } label: {
+                Label(
+                    NSLocalizedString("widget.floating.close", value: "Close Floating Window", comment: "彻底关闭悬浮窗并停止加载"),
+                    systemImage: "xmark.circle"
+                )
+            }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             String(
@@ -364,14 +409,14 @@ private struct ToolWidgetMiniWindowView<HeaderGesture: Gesture>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 HStack(spacing: 5) {
                     Image(systemName: "sparkles.rectangle.stack")
-                        .etFont(.system(size: 11, weight: .semibold))
+                        .etFont(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(TelegramColors.attachButtonColor)
 
                     Text(payload.resolvedTitle)
-                        .etFont(.system(size: 11, weight: .semibold))
+                        .etFont(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
 
@@ -383,7 +428,7 @@ private struct ToolWidgetMiniWindowView<HeaderGesture: Gesture>: View {
                             .scaleEffect(0.75)
                     }
 
-                    Spacer(minLength: 2)
+                    Spacer(minLength: 6)
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -394,7 +439,7 @@ private struct ToolWidgetMiniWindowView<HeaderGesture: Gesture>: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction(.default, onExpand)
 
-                HStack(spacing: 2) {
+                HStack(spacing: 4) {
                     miniHeaderActionButton(
                         systemImage: "minus",
                         accessibilityLabel: NSLocalizedString("最小化", value: "Minimize", comment: "将悬浮卡片小窗折叠为贴边胶囊"),
@@ -408,6 +453,7 @@ private struct ToolWidgetMiniWindowView<HeaderGesture: Gesture>: View {
                     miniHeaderActionButton(
                         systemImage: "xmark",
                         accessibilityLabel: NSLocalizedString("关闭", comment: "关闭悬浮卡片小窗"),
+                        isCloseAction: true,
                         action: onClose
                     )
                 }
@@ -443,13 +489,19 @@ private struct ToolWidgetMiniWindowView<HeaderGesture: Gesture>: View {
     private func miniHeaderActionButton(
         systemImage: String,
         accessibilityLabel: String,
+        isCloseAction: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .etFont(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 24, height: 28)
+                .etFont(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(isCloseAction ? Color.primary.opacity(0.78) : Color.secondary)
+                .frame(width: 24, height: 24)
+                .background(
+                    Circle()
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.06))
+                )
+                .frame(width: 28, height: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -491,6 +543,7 @@ struct ToolWidgetExpandedPreviewContainer: View {
     let isLiquidGlassEnabled: Bool
     let showsReturnToFloatingButton: Bool
     let onDismissPreview: () -> Void
+    var onCloseFloatingWindow: (() -> Void)? = nil
 
     @State private var showsActionsSheet = false
     @State private var showsImmersiveFullscreen = false
@@ -565,13 +618,43 @@ struct ToolWidgetExpandedPreviewContainer: View {
                         )
                     }
 
-                    Button {
-                        showsActionsSheet = true
-                    } label: {
-                        Label(
-                            NSLocalizedString("内联内容", comment: "打开内联内容导出与源码菜单"),
-                            systemImage: "ellipsis.circle"
-                        )
+                    if let onCloseFloatingWindow {
+                        Menu {
+                            Button {
+                                showsActionsSheet = true
+                            } label: {
+                                Label(
+                                    NSLocalizedString("内联内容", comment: "打开内联内容导出与源码菜单"),
+                                    systemImage: "square.and.arrow.up"
+                                )
+                            }
+
+                            Divider()
+
+                            Button(role: .destructive) {
+                                webSession.close()
+                                onCloseFloatingWindow()
+                            } label: {
+                                Label(
+                                    NSLocalizedString("widget.floating.close", value: "Close Floating Window", comment: "彻底关闭悬浮窗并停止加载"),
+                                    systemImage: "xmark.circle"
+                                )
+                            }
+                        } label: {
+                            Label(
+                                NSLocalizedString("更多", comment: ""),
+                                systemImage: "ellipsis.circle"
+                            )
+                        }
+                    } else {
+                        Button {
+                            showsActionsSheet = true
+                        } label: {
+                            Label(
+                                NSLocalizedString("内联内容", comment: "打开内联内容导出与源码菜单"),
+                                systemImage: "ellipsis.circle"
+                            )
+                        }
                     }
                 }
             }
@@ -655,6 +738,21 @@ struct ToolWidgetExpandedPreviewContainer: View {
                                 : NSLocalizedString("关闭", comment: "关闭卡片预览"),
                             systemImage: showsReturnToFloatingButton ? "pip.enter" : "xmark"
                         )
+                    }
+
+                    if let onCloseFloatingWindow {
+                        Button(role: .destructive) {
+                            webSession.close()
+                            showsImmersiveFullscreen = false
+                            DispatchQueue.main.async {
+                                onCloseFloatingWindow()
+                            }
+                        } label: {
+                            Label(
+                                NSLocalizedString("widget.floating.close", value: "Close Floating Window", comment: "彻底关闭悬浮窗并停止加载"),
+                                systemImage: "xmark.circle"
+                            )
+                        }
                     }
                 } label: {
                     Image(systemName: "ellipsis")

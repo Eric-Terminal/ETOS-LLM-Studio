@@ -151,7 +151,7 @@ struct WatchRuntimeHTMLWebView: _UIViewRepresentable {
     }
 
     static func dismantleUIView(_ uiView: NSObject, coordinator: Coordinator) {
-        WatchWebKitRuntime.removeMessageHandler(from: uiView)
+        WatchWebKitRuntime.unload(uiView)
         coordinator.webView = nil
         coordinator.inlineContent?.capturePNG = nil
         coordinator.inlineContent?.readText = nil
@@ -668,12 +668,31 @@ private enum WatchWebKitRuntime {
         }
     }
 
-    static func removeMessageHandler(from webView: NSObject) {
-        guard let controller = userContentController(from: webView) else { return }
-        let selector = NSSelectorFromString("removeScriptMessageHandlerForName:")
-        if controller.responds(to: selector) {
-            controller.perform(selector, with: "etosRoleplay" as NSString)
+    static func unload(_ webView: NSObject) {
+        let load = NSSelectorFromString("loadHTMLString:baseURL:")
+        guard webView.responds(to: load) else { return }
+        if let controller = userContentController(from: webView) {
+            let removeHandler = NSSelectorFromString("removeScriptMessageHandlerForName:")
+            if controller.responds(to: removeHandler) {
+                controller.perform(removeHandler, with: "etosRoleplay" as NSString)
+            }
+            let removeScripts = NSSelectorFromString("removeAllUserScripts")
+            if controller.responds(to: removeScripts) { controller.perform(removeScripts) }
         }
+        // perform 只能传对象。按原生签名传入 BOOL，避免将 NSNumber 当作标志位。
+        let suspend = NSSelectorFromString("setAllMediaPlaybackSuspended:completionHandler:")
+        if webView.responds(to: suspend) {
+            typealias Suspend = @convention(c) (NSObject, Selector, Bool, (@convention(block) () -> Void)?) -> Void
+            unsafeBitCast(webView.method(for: suspend), to: Suspend.self)(webView, suspend, true, nil)
+        }
+        for name in ["pauseAllMediaPlaybackWithCompletionHandler:", "closeAllMediaPresentationsWithCompletionHandler:"] {
+            let selector = NSSelectorFromString(name)
+            if webView.responds(to: selector) { webView.perform(selector, with: nil) }
+        }
+        evaluate(InlineHTMLMediaCleanup.script, in: webView)
+        let stop = NSSelectorFromString("stopLoading")
+        if webView.responds(to: stop) { webView.perform(stop) }
+        webView.perform(load, with: "" as NSString, with: nil)
     }
 
     static func evaluate(_ javaScript: String, in webView: NSObject) {

@@ -292,8 +292,7 @@ struct ToolWidgetWebView: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
-        webView.navigationDelegate = nil
-        webView.stopLoading()
+        webView.unloadInlineHTML()
         if let content = coordinator.inlineContent { InlineHTMLContentRegistry.shared.remove(content) }
     }
 
