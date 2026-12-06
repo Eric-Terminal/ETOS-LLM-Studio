@@ -350,53 +350,128 @@ extension ChatServiceTests {
         await cleanup()
     }
 
-    @Test("流式断线、意外 EOF 与 SSE 503 从已收到正文预填充，并保留中断版本", arguments: ["disconnect", "eof", "sse503"])
+    @Test("智能判断在正文后断流时保留正文并报告中断，也不切换密钥", arguments: ["disconnect", "eof", "sse503"])
     @MainActor
-    func automaticRetryContinuesPartialStream(failure: String) async throws {
+    func smartRetryPreservesPartialStream(failure: String) async throws {
         await cleanup()
         let config = AppConfigStore.shared
         let previous = config.maximumRequestRetries
-        let previousEchoMode = config.reasoningContentEchoMode
+        let previousSmartDetection = config.requestRetrySmartDetectionEnabled
         config.maximumRequestRetries = 1
-        config.reasoningContentEchoMode = ReasoningContentEchoMode.never.rawValue
+        config.requestRetrySmartDetectionEnabled = true
         defer {
             config.maximumRequestRetries = previous
-            config.reasoningContentEchoMode = previousEchoMode
+            config.requestRetrySmartDetectionEnabled = previousSmartDetection
         }
-        let service = automaticRetryService()
+        var provider = dummyModel.provider
+        provider.id = UUID()
+        provider.apiKeys = ["first-key", "second-key"]
+        provider.multiKeyEnabled = true
+        provider.maximumKeyRetries = 1
+        let service = automaticRetryService(provider: provider)
         let errorEvent = failure == "sse503" ? "data: {\"error\":{\"code\":503,\"message\":\"service unavailable\"}}\n\n" : ""
         AutomaticRetryURLProtocol.configure([
             .init(status: 200, body: "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"原推理\",\"content\":\"前半段\"}}]}\n\n" + errorEvent, networkError: failure == "disconnect" ? .networkConnectionLost : nil),
             .init(status: 200, body: "data: {\"choices\":[{\"delta\":{\"content\":\"后半段\"}}]}\n\ndata: [DONE]\n\n")
         ])
         await sendAutomaticallyRetriedMessage(using: service, streaming: true)
-        let requests = AutomaticRetryURLProtocol.requests
-        #expect(requests.count == 2)
-        let body = try #require(requests.last?.httpBody)
-        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        let sent = try #require(json["messages"] as? [[String: Any]])
-        #expect(sent.last?["role"] as? String == "assistant")
-        #expect(sent.last?["content"] as? String == "前半段")
-        #expect(sent.last?["reasoning_content"] as? String == "原推理")
+        #expect(AutomaticRetryURLProtocol.requests.count == 1)
         let stored = service.messagesForSessionSubject.value
-        let visible = ChatResponseAttemptSupport.visibleMessages(from: stored)
-        #expect(visible.last?.content == "前半段后半段")
-        #expect(stored.contains { $0.content == "前半段" })
+        #expect(stored.filter { $0.role == .assistant }.map(\.content) == ["前半段"])
+        #expect(stored.last?.role == .error)
         #expect(!stored.contains { $0.requestRetryStatus != nil })
         let session = try #require(service.currentSessionSubject.value)
-        #expect(Persistence.loadMessages(for: session.id).contains { $0.content == "前半段后半段" })
+        await Persistence.flushPendingMessageWritesForSyncSnapshotAsync()
+        #expect(Persistence.loadMessages(for: session.id).contains { $0.role == .assistant && $0.content == "前半段" })
         await cleanup()
     }
 
-    @Test("两种判断模式达到上限均保留正文和错误，未新增正文的重试不重复创建版本", arguments: [true, false])
+    @Test("智能判断允许在正文前恢复，保留已有推理且不把它带入新版", arguments: ["empty", "http503", "reasoning", "inline"])
     @MainActor
-    func automaticRetryStopsAtLimit(smartDetection: Bool) async throws {
+    func smartRetryRecoversBeforeVisibleText(failure: String) async throws {
+        await cleanup()
+        let config = AppConfigStore.shared
+        let previousMaximum = config.maximumRequestRetries
+        let previousSmartDetection = config.requestRetrySmartDetectionEnabled
+        config.maximumRequestRetries = 1
+        config.requestRetrySmartDetectionEnabled = true
+        defer {
+            config.maximumRequestRetries = previousMaximum
+            config.requestRetrySmartDetectionEnabled = previousSmartDetection
+        }
+        let reply: AutomaticRetryURLProtocol.Reply
+        switch failure {
+        case "http503": reply = .init(status: 503, body: "暂时不可用")
+        case "reasoning": reply = .init(status: 200, body: "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"推理中\"}}]}\n\n")
+        case "inline": reply = .init(status: 200, body: "data: {\"choices\":[{\"delta\":{\"content\":\"<think>推理中\"}}]}\n\n")
+        default: reply = .init(status: 200, body: "")
+        }
+        let service = automaticRetryService()
+        AutomaticRetryURLProtocol.configure([reply, .init(status: 200, body: "data: {\"choices\":[{\"delta\":{\"content\":\"恢复成功\"}}]}\n\ndata: [DONE]\n\n")])
+        await sendAutomaticallyRetriedMessage(using: service, streaming: true)
+        let requests = AutomaticRetryURLProtocol.requests
+        #expect(requests.count == 2)
+        #expect(requests.first?.httpBody == requests.last?.httpBody)
+        let stored = service.messagesForSessionSubject.value
+        let visible = ChatResponseAttemptSupport.visibleMessages(from: stored)
+        #expect(visible.last?.content == "恢复成功")
+        #expect(visible.last?.reasoningContent == nil)
+        let hasReasoning = failure == "reasoning" || failure == "inline"
+        #expect(stored.filter { $0.role == .assistant }.count == (hasReasoning ? 2 : 1))
+        if hasReasoning {
+            #expect(stored.contains { $0.reasoningContent == "推理中" || $0.content == "<think>推理中" })
+        }
+        await cleanup()
+    }
+
+    @Test("显式预填充后的推理中断可以重试，新请求与占位仅恢复原始前缀")
+    @MainActor
+    func smartRetryKeepsOnlyExplicitPrefill() async throws {
+        await cleanup()
+        let config = AppConfigStore.shared
+        let previousMaximum = config.maximumRequestRetries
+        let previousSmartDetection = config.requestRetrySmartDetectionEnabled
+        config.maximumRequestRetries = 1
+        config.requestRetrySmartDetectionEnabled = true
+        defer {
+            config.maximumRequestRetries = previousMaximum
+            config.requestRetrySmartDetectionEnabled = previousSmartDetection
+        }
+        let service = automaticRetryService()
+        let session = try #require(service.currentSessionSubject.value)
+        let original = ChatMessage(role: .assistant, content: "已有前缀 ", reasoningContent: "原推理")
+        service.updateMessages([ChatMessage(role: .user, content: "问题"), original], for: session.id)
+        AutomaticRetryURLProtocol.configure([
+            .init(status: 200, body: "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"中断推理\"}}]}\n\n"),
+            .init(status: 200, body: "data: {\"choices\":[{\"delta\":{\"content\":\"后续正文\"}}]}\n\ndata: [DONE]\n\n")
+        ])
+        await service.retryMessage(
+            original, aiTemperature: 0, aiTopP: 1, systemPrompt: "", maxChatHistory: 0, enableStreaming: true,
+            enhancedPrompt: nil, enableMemory: false, enableMemoryWrite: false, includeSystemTime: false, prefill: true
+        )
+        let requests = AutomaticRetryURLProtocol.requests
+        #expect(requests.count == 2)
+        let body = try #require(requests.last?.httpBody)
+        #expect(body == requests.first?.httpBody)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let sent = try #require(json["messages"] as? [[String: Any]])
+        #expect(sent.last?["content"] as? String == original.content)
+        let stored = service.messagesForSessionSubject.value
+        #expect(stored.contains { $0.reasoningContent == "原推理中断推理" })
+        let selected = try #require(ChatResponseAttemptSupport.visibleMessages(from: stored).last)
+        #expect(selected.content == "已有前缀 后续正文")
+        #expect(selected.reasoningContent == original.reasoningContent)
+    }
+
+    @Test("关闭智能判断后保留中断旧版，未新增内容的后续重试不重复创建版本")
+    @MainActor
+    func automaticRetryStopsAtLimit() async throws {
         await cleanup()
         let config = AppConfigStore.shared
         let previous = config.maximumRequestRetries
         let previousSmartDetection = config.requestRetrySmartDetectionEnabled
         config.maximumRequestRetries = 2
-        config.requestRetrySmartDetectionEnabled = smartDetection
+        config.requestRetrySmartDetectionEnabled = false
         defer {
             config.maximumRequestRetries = previous
             config.requestRetrySmartDetectionEnabled = previousSmartDetection
@@ -404,14 +479,15 @@ extension ChatServiceTests {
         let service = automaticRetryService()
         AutomaticRetryURLProtocol.configure([
             .init(status: 200, body: "data: {\"choices\":[{\"delta\":{\"content\":\"保留正文\"}}]}\n\n", networkError: .networkConnectionLost),
-            .init(status: smartDetection ? 503 : 400, body: "暂时不可用"),
-            .init(status: smartDetection ? 503 : 400, body: "仍不可用")
+            .init(status: 400, body: "暂时不可用"),
+            .init(status: 400, body: "仍不可用")
         ])
         await sendAutomaticallyRetriedMessage(using: service, streaming: true)
         #expect(AutomaticRetryURLProtocol.requests.count == 3)
         let stored = service.messagesForSessionSubject.value
         let visible = ChatResponseAttemptSupport.visibleMessages(from: stored)
-        #expect(visible.contains { $0.content == "保留正文" && $0.canPrefill })
+        #expect(stored.contains { $0.content == "保留正文" && $0.canPrefill })
+        #expect(!visible.contains { $0.content == "保留正文" })
         #expect(visible.last?.role == .error)
         let user = try #require(visible.first { $0.role == .user })
         #expect(ChatResponseAttemptSupport.orderedAttemptIDs(for: user.id, in: stored).count == 2)
@@ -425,13 +501,18 @@ extension ChatServiceTests {
         await cleanup()
         let config = AppConfigStore.shared
         let previous = config.maximumRequestRetries
+        let previousSmartDetection = config.requestRetrySmartDetectionEnabled
         config.maximumRequestRetries = 1
-        defer { config.maximumRequestRetries = previous }
+        config.requestRetrySmartDetectionEnabled = false
+        defer {
+            config.maximumRequestRetries = previous
+            config.requestRetrySmartDetectionEnabled = previousSmartDetection
+        }
         let service = automaticRetryService()
         let partial = #"{"choices":[{"delta":{"content":"已有正文","tool_calls":[{"index":0,"id":"unfinished","type":"function","function":{"name":"save_memory","arguments":"{"}}]}}]}"#
         AutomaticRetryURLProtocol.configure([
             .init(status: 200, body: "data: \(partial)\n\n", networkError: .networkConnectionLost),
-            .init(status: 200, body: "data: {\"choices\":[{\"delta\":{\"content\":\"续写\"}}]}\n\ndata: [DONE]\n\n")
+            .init(status: 200, body: "data: {\"choices\":[{\"delta\":{\"content\":\"重新生成的完整回复\"}}]}\n\ndata: [DONE]\n\n")
         ])
         await sendAutomaticallyRetriedMessage(using: service, streaming: true)
         let requests = AutomaticRetryURLProtocol.requests
@@ -439,12 +520,17 @@ extension ChatServiceTests {
         let body = try #require(requests.last?.httpBody)
         let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
         let sent = try #require(json["messages"] as? [[String: Any]])
-        #expect(sent.last?["content"] as? String == "已有正文")
-        #expect(sent.last?["tool_calls"] == nil)
+        #expect(body == requests.first?.httpBody)
+        #expect(sent.contains { $0["role"] as? String == "user" })
+        #expect(sent.allSatisfy { $0["tool_calls"] == nil })
         let stored = service.messagesForSessionSubject.value
-        #expect(ChatResponseAttemptSupport.visibleMessages(from: stored).last?.content == "已有正文续写")
+        #expect(stored.filter { $0.role == .assistant }.map(\.content) == ["已有正文", "重新生成的完整回复"])
+        #expect(ChatResponseAttemptSupport.visibleMessages(from: stored).last?.content == "重新生成的完整回复")
         #expect(!stored.contains { $0.role == .tool })
-        #expect(stored.flatMap { $0.toolCalls ?? [] }.allSatisfy { $0.result == nil })
+        #expect(stored.allSatisfy { ($0.toolCalls ?? []).isEmpty })
+        let session = try #require(service.currentSessionSubject.value)
+        let history = Persistence.loadMessages(for: session.id)
+        #expect(history.filter { $0.role == .assistant }.map(\.content) == ["已有正文", "重新生成的完整回复"])
         await cleanup()
     }
 
@@ -513,15 +599,15 @@ extension ChatServiceTests {
         await cleanup()
     }
 
-    @Test("关闭智能判断后含媒体的中断回复保留旧版，并重新发送当前请求")
+    @Test("仅收到媒体时智能判断保留原回复，关闭后用新版本重发", arguments: [true, false])
     @MainActor
-    func automaticRetryRestartsInterruptedMediaResponse() async throws {
+    func automaticRetryRestartsInterruptedMediaResponse(smartDetection: Bool) async throws {
         await cleanup()
         let config = AppConfigStore.shared
         let previousMaximum = config.maximumRequestRetries
         let previousSmartDetection = config.requestRetrySmartDetectionEnabled
         config.maximumRequestRetries = 1
-        config.requestRetrySmartDetectionEnabled = false
+        config.requestRetrySmartDetectionEnabled = smartDetection
         defer {
             config.maximumRequestRetries = previousMaximum
             config.requestRetrySmartDetectionEnabled = previousSmartDetection
@@ -529,7 +615,7 @@ extension ChatServiceTests {
         let service = automaticRetryService()
         let session = try #require(service.currentSessionSubject.value)
         let user = ChatMessage(role: .user, content: "生成图片")
-        var interrupted = ChatMessage(role: .assistant, content: "已收到的部分")
+        var interrupted = ChatMessage(role: .assistant, content: "")
         interrupted.imageFileNames = ["interrupted.png"]
         interrupted.toolCalls = [InternalToolCall(id: "unfinished", toolName: "save_memory", arguments: "{")]
         service.persistAndPublishMessages([user, interrupted], for: session.id)
@@ -543,15 +629,12 @@ extension ChatServiceTests {
                 providerName: "测试路由", modelID: "test", requestSource: .chat,
                 isStreaming: true, requestedAt: Date()
             ),
-            initialPrefill: nil,
-            rebuildRequest: { _ in
-                Issue.record("含媒体的中断响应不应构建文本预填充请求")
-                return nil
-            }
+            initialPrefill: nil
         ) { attemptRequest, _, loadingID, logContext, retryHandler in
             attempts += 1
             if attempts == 1 {
-                #expect(await retryHandler(ChatService.NetworkError.badStatusCode(code: 400, responseBody: nil)))
+                let retries = await retryHandler(URLError(.networkConnectionLost))
+                #expect(retries == !smartDetection)
             } else {
                 #expect(attemptRequest == request)
                 let messages = service.messagesSnapshot(for: session.id)
@@ -564,7 +647,7 @@ extension ChatServiceTests {
                 service.persistRequestLog(context: logContext, status: .success, tokenUsage: nil, finishedAt: Date())
             }
         }
-        #expect(attempts == 2)
+        #expect(attempts == (smartDetection ? 1 : 2))
         await cleanup()
     }
 

@@ -67,10 +67,10 @@ struct OpenAIAdapterAdvancedTests {
         #expect(firstDelta.argumentsFragment == "{")
     }
 
-    @Test("OpenAI 流式 usage-only 片段可解析 token 用量")
-    func testStreamingUsageOnlyChunkParsesTokenUsage() throws {
+    @Test("纯用量分片允许 choices 为空数组、null 或缺失", arguments: [#""choices":[],"#, #""choices":null,"#, ""])
+    func testStreamingUsageOnlyChunkParsesTokenUsage(choicesField: String) throws {
         let line = """
-        data: {"id":"chatcmpl-usage","object":"chat.completion.chunk","choices":[],"usage":{"prompt_tokens":11,"completion_tokens":29,"total_tokens":40,"prompt_tokens_details":{"cached_tokens":6},"completion_tokens_details":{"reasoning_tokens":3}}}
+        data: {"id":"chatcmpl-usage","object":"chat.completion.chunk",\(choicesField)"usage":{"prompt_tokens":11,"completion_tokens":29,"total_tokens":40,"prompt_tokens_details":{"cached_tokens":6},"completion_tokens_details":{"reasoning_tokens":3}}}
         """
         let part = try #require(adapter.parseStreamingResponse(line: line))
         let usage = try #require(part.tokenUsage)
@@ -81,13 +81,14 @@ struct OpenAIAdapterAdvancedTests {
         #expect(usage.thinkingTokens == 3)
         #expect(part.content == nil)
         #expect(part.reasoningContent == nil)
+        #expect(part.streamTermination == nil)
     }
 
     @Test("OpenAI 流式结束标记和 finish_reason 会确认请求完成")
     func testOpenAIStreamingTerminationSignalsCompleteRequest() throws {
         let donePart = try #require(adapter.parseStreamingResponse(line: "data: [DONE]"))
         let finishReasonLine = """
-        data: {"choices":[{"delta":{},"finish_reason":"stop"}]}
+        data: {"choices":[{"delta":{},"finish_reason":null},{"finish_reason":"stop"}]}
         """
         let finishReasonPart = try #require(adapter.parseStreamingResponse(line: finishReasonLine))
         let failedPart = try #require(adapter.parseStreamingResponse(

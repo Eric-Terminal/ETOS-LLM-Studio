@@ -51,7 +51,7 @@ extension ChatService {
             visibleMessages: visibleMessages
         )
         guard !prefill || targetMessage.canPrefill else { return nil }
-        // 自动重发含媒体的当前请求时，把残缺内容留在旧版，不复制到新请求的前缀。
+        // 自动重发当前请求时，已经生成的内容只保留在中断版本中。
         let continuesCurrentVersion = !prefill && !restartingCurrentRequest && shouldContinueCurrentRetryVersion(
             targetMessage: targetMessage,
             targetIndex: targetIndex,

@@ -73,7 +73,6 @@ extension ChatService {
         requestLogContext: RequestLogContext,
         initialPrefill: ChatMessage?,
         initialAPIKey: String? = nil,
-        rebuildRequest: (ChatMessage) -> URLRequest?,
         prepareKeyRetryRequest: (URLRequest) async throws -> URLRequest = { $0 },
         operation: (URLRequest, String?, UUID, RequestLogContext, @escaping (Error) async -> Bool) async -> Void
     ) async {
@@ -88,12 +87,12 @@ extension ChatService {
         var currentAPIKey = initialAPIKey ?? provider.selectedAPIKey(in: request)
         var currentLoadingID = loadingMessageID
         var currentLogContext = requestLogContext
-        var prefix = initialPrefill?.content ?? ""
 
         defer { setRequestRetryStatus(nil, messageID: currentLoadingID, sessionID: sessionID) }
         while !Task.isCancelled {
             var failure: Error?
             var retryKind: ChatRequestRetryStatus.Kind = .automatic
+            var preserveInterruptedVersion = false
             RequestTransactionLogRegistry.bindRequest(
                 currentRequest, requestID: currentLogContext.requestID,
                 requestedAt: currentLogContext.requestedAt, providerName: currentLogContext.providerName,
@@ -101,8 +100,21 @@ extension ChatService {
             )
             await operation(currentRequest, currentAPIKey, currentLoadingID, currentLogContext) { error in
                 guard !Task.isCancelled else { return false }
-                let message = self.messagesSnapshot(for: sessionID).first { $0.id == currentLoadingID }
-                let hasGeneratedMedia = !(message?.imageFileNames ?? []).isEmpty || message?.audioFileName != nil
+                var hasGeneratedMedia = false
+                if var delta = self.messagesSnapshot(for: sessionID).first(where: { $0.id == currentLoadingID }) {
+                    // 显式预填充属于请求输入，只有其后的内容才算本次尝试的输出。
+                    if let prefix = initialPrefill?.content, !prefix.isEmpty,
+                       let range = delta.content.range(of: prefix, options: [.anchored, .literal]) {
+                        delta.content.removeSubrange(range)
+                    }
+                    let parsed = self.parseResponseThoughtTags(from: delta, interrupted: true)
+                    let hasGeneratedText = !parsed.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    hasGeneratedMedia = !(delta.imageFileNames ?? []).isEmpty || delta.audioFileName != nil
+                    if smartDetectionEnabled && (hasGeneratedText || hasGeneratedMedia) { return false }
+                    let reasoning = delta.reasoningContent ?? ""
+                    preserveInterruptedVersion = hasGeneratedText || hasGeneratedMedia || !parsed.reasoning.isEmpty
+                        || (!reasoning.isEmpty && reasoning != (initialPrefill?.reasoningContent ?? ""))
+                }
                 if keyRetryCount < maximumKeyRetries, !hasGeneratedMedia,
                    ProviderAPIKeyRetryPolicy.isRetryable(error) {
                     retryKind = .apiKey
@@ -110,19 +122,22 @@ extension ChatService {
                     return true
                 }
                 guard retryCount < maximumRetries,
-                      ChatRequestRetryPolicy.isRetryable(error, smartDetectionEnabled: smartDetectionEnabled),
-                      !smartDetectionEnabled || !hasGeneratedMedia else { return false }
+                      ChatRequestRetryPolicy.isRetryable(error, smartDetectionEnabled: smartDetectionEnabled) else { return false }
                 retryKind = .automatic
                 failure = error
                 return true
             }
             guard let failure else { return }
-            await finalizeInterruptedReasoningMessageIfNeeded(loadingMessageID: currentLoadingID, in: sessionID)
-            _ = await persistAndPublishStreamingMessages(
-                messagesSnapshot(for: sessionID), loadingMessageID: currentLoadingID, sessionID: sessionID
+            var interrupted = messagesSnapshot(for: sessionID)
+            if let index = interrupted.firstIndex(where: { $0.id == currentLoadingID }) {
+                interrupted[index] = finalizeInterruptedReasoningMessage(
+                    interrupted[index], discardingPartialToolCalls: currentLogContext.isStreaming
+                )
+            }
+            let persisted = await persistAndPublishStreamingMessages(
+                interrupted, loadingMessageID: currentLoadingID, sessionID: sessionID
             )
-            let partial = messagesSnapshot(for: sessionID).first { $0.id == currentLoadingID }
-            let hasGeneratedMedia = !(partial?.imageFileNames ?? []).isEmpty || partial?.audioFileName != nil
+            let partial = persisted.first { $0.id == currentLoadingID }
             let statusCode: Int?
             if case NetworkError.badStatusCode(let code, _) = failure { statusCode = code } else { statusCode = nil }
             persistRequestLog(
@@ -160,18 +175,12 @@ extension ChatService {
                 try Task.checkCancellation()
             } catch { return }
 
-            if let partial, hasGeneratedMedia || (!partial.content.isEmpty && partial.content != prefix) {
-                // 流式工具参数可能只收到一半；保留在旧版本中，不作为已完成调用重放。
-                var retryTarget = hasGeneratedMedia ? partial : ChatMessage(id: partial.id, role: .assistant, content: partial.content)
-                retryTarget.roleplayCharacterID = partial.roleplayCharacterID
-                retryTarget.roleplayCharacterNameSnapshot = partial.roleplayCharacterNameSnapshot
-                retryTarget.reasoningContent = partial.reasoningContent
-                retryTarget.toolCalls = nil
+            if let partial, preserveInterruptedVersion {
                 setRequestRetryStatus(nil, messageID: currentLoadingID, sessionID: sessionID)
                 guard let retry = prepareMessageRetry(
-                    targetMessage: retryTarget, in: messagesSnapshot(for: sessionID),
-                    prefill: !hasGeneratedMedia, restartingCurrentRequest: hasGeneratedMedia
-                ), let rebuilt = hasGeneratedMedia ? currentRequest : rebuildRequest(retryTarget) else {
+                    targetMessage: partial, in: messagesSnapshot(for: sessionID),
+                    prefill: false, restartingCurrentRequest: true
+                ) else {
                     recordChatFailure(.other, source: currentLogContext.requestSource)
                     addErrorMessage(NSLocalizedString("错误: 无法构建 API 请求。", comment: ""), sessionID: sessionID)
                     emitSessionRequestStatus(.error, sessionID: sessionID)
@@ -181,11 +190,9 @@ extension ChatService {
                 persistAndPublishMessages(retry.storedMessages, for: sessionID)
                 currentLoadingID = retry.loadingMessage.id
                 updateRequestLoadingMessageID(currentLoadingID, for: sessionID)
-                currentRequest = provider.preservingAuthentication(from: currentRequest, in: rebuilt)
-                // 图片和音频无法拼接为文本前缀；保留中断版本，重新执行当前请求。
-                if !hasGeneratedMedia { prefix = retryTarget.content }
             }
 
+            resetPartialResponseForRetry(messageID: currentLoadingID, sessionID: sessionID, initialPrefill: initialPrefill)
             if retryKind == .apiKey {
                 (currentRequest, currentAPIKey) = provider.rotatingAPIKey(in: currentRequest, apiFormat: apiFormat, after: currentAPIKey)
                 do {
@@ -198,7 +205,6 @@ extension ChatService {
                     return
                 }
             }
-            resetPartialResponseForRetry(messageID: currentLoadingID, sessionID: sessionID, prefix: prefix)
             setRequestRetryStatus(
                 ChatRequestRetryStatus(
                     attempt: retryKind == .apiKey ? keyRetryCount : retryCount,
@@ -225,11 +231,11 @@ extension ChatService {
         _ = publishStreamingMessages(messages, loadingMessageID: messageID, sessionID: sessionID)
     }
 
-    private func resetPartialResponseForRetry(messageID: UUID, sessionID: UUID, prefix: String) {
+    private func resetPartialResponseForRetry(messageID: UUID, sessionID: UUID, initialPrefill: ChatMessage?) {
         var messages = messagesSnapshot(for: sessionID)
         guard let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
-        messages[index].content = prefix
-        if prefix.isEmpty { messages[index].reasoningContent = nil }
+        messages[index].content = initialPrefill?.content ?? ""
+        messages[index].reasoningContent = initialPrefill?.reasoningContent
         messages[index].toolCalls = nil
         messages[index].toolCallsPlacement = nil
         messages[index].reasoningProviderSpecificFields = nil

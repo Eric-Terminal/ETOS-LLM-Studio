@@ -73,6 +73,7 @@ struct MacCoreSettingsView: View {
                     Slider(value: $configuration.aiTopP, in: 0...1) { Text(NSLocalizedString("Top P", comment: "")) }
                         .disabled(!configuration.aiTopPEnabled)
                 }
+                ChatRequestRetrySettingsSection()
             }
         }
         .formStyle(.grouped)
@@ -86,7 +87,7 @@ struct MacCoreSettingsView: View {
         switch page {
         case .conversation: NSLocalizedString("mac.settings.conversation.help", value: "Configure automatic conversation titles, the history message limit sent with each request, and long-term memory switches. Changes save immediately; open Context Compression to set token reminder thresholds.", comment: "Mac 会话设置说明")
         case .prompts: NSLocalizedString("mac.settings.prompts.help", value: "Manage chat avatars, global prompt presets, the default system prompt (with optional current time injection), tool descriptions, and Agent prompts. Direct changes on this page save immediately for future requests, while session-specific prompts take precedence when set.", comment: "Mac 提示词设置说明")
-        case .output: NSLocalizedString("mac.settings.output.help", value: "Streaming displays replies live as tokens arrive. Temperature and Top P are sent only when their switches are enabled (higher temperature increases variety; lower values keep output focused). Changes save immediately.", comment: "Mac 输出设置说明")
+        case .output: NSLocalizedString("mac.settings.output.help", value: "Streaming displays replies live as tokens arrive. Temperature and Top P are sent only when their switches are enabled (higher temperature increases variety; lower values keep output focused). Automatic Retry can recover from temporary network or server errors; set retries to 0 to turn it off. Changes save immediately.", comment: "Mac 输出设置说明")
         }
     }
 
@@ -113,7 +114,9 @@ struct MacCoreSettingsView: View {
             .bool("temperature_enabled", label: NSLocalizedString("启用温度参数", comment: ""), get: { configuration.aiTemperatureEnabled }, set: { configuration.aiTemperatureEnabled = $0 }),
             .double("temperature", label: NSLocalizedString("温度", comment: ""), range: 0...2, get: { configuration.aiTemperature }, set: { configuration.aiTemperature = $0 }),
             .bool("top_p_enabled", label: NSLocalizedString("启用 Top P", comment: ""), get: { configuration.aiTopPEnabled }, set: { configuration.aiTopPEnabled = $0 }),
-            .double("top_p", label: NSLocalizedString("Top P", comment: ""), range: 0...1, get: { configuration.aiTopP }, set: { configuration.aiTopP = $0 })
+            .double("top_p", label: NSLocalizedString("Top P", comment: ""), range: 0...1, get: { configuration.aiTopP }, set: { configuration.aiTopP = $0 }),
+            .integer("maximum_request_retries", label: NSLocalizedString("最大重试次数", comment: ""), range: ChatRequestRetryPolicy.allowedMaximumRetries, get: { configuration.maximumRequestRetries }, set: { configuration.maximumRequestRetries = $0 }),
+            .bool("request_retry_smart_detection", label: NSLocalizedString("智能判断", comment: "自动重试错误筛选开关"), get: { configuration.requestRetrySmartDetectionEnabled }, set: { configuration.requestRetrySmartDetectionEnabled = $0 })
         ]
         }
     }

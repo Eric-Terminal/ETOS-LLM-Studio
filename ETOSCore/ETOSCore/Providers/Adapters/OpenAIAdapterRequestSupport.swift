@@ -522,7 +522,7 @@ extension OpenAIAdapter {
             }
             if let mappings = responseFieldMappings, !mappings.isEmpty {
                 let mapped = ProviderMappedResponse(payload, format: .chat, streaming: true, mappings: mappings)
-                let native = payload["choices"] == nil ? nil : parseChatChunk(data: data, dataString: dataString)
+                let native = parseChatChunk(data: data, dataString: dataString)
                 return mapped.streamingPart(native) { parseChatChunk(data: $0, dataString: dataString) }
             }
             if let error = payload["error"] as? [String: Any] {
@@ -539,11 +539,8 @@ extension OpenAIAdapter {
         do {
             let chunk = try JSONDecoder().decode(OpenAIResponse.self, from: data)
             let tokenUsage = makeTokenUsage(from: chunk.usage)
-            let streamTermination: ChatMessagePart.StreamTermination? = {
-                guard let finishReason = chunk.choices.first?.finish_reason,
-                      !finishReason.isEmpty else { return nil }
-                return .completed
-            }()
+            let streamTermination: ChatMessagePart.StreamTermination? =
+                chunk.choices.contains { !($0.finish_reason ?? "").isEmpty } ? .completed : nil
 
             guard let delta = chunk.choices.first?.delta else {
                 if tokenUsage != nil || streamTermination != nil {

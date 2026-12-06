@@ -213,9 +213,17 @@ extension ChatService {
 
     // MARK: - 消息生命周期与重试恢复
 
-    func finalizeInterruptedReasoningMessage(_ message: ChatMessage, completedAt: Date = Date()) -> ChatMessage {
+    func finalizeInterruptedReasoningMessage(
+        _ message: ChatMessage, completedAt: Date = Date(), discardingPartialToolCalls: Bool = false
+    ) -> ChatMessage {
         var updated = message
         updated.isReceivingStream = false
+        // 流式参数可能只有半截。保留已有终态的调用，避免历史分支重放未执行的参数。
+        if message.isReceivingStream || discardingPartialToolCalls, let calls = message.toolCalls {
+            let finished = calls.filter { $0.result != nil || $0.resultDisposition != nil }
+            updated.toolCalls = finished.isEmpty ? nil : finished
+            if finished.isEmpty { updated.toolCallsPlacement = nil }
+        }
         let reasoning = (updated.reasoningContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !reasoning.isEmpty else { return updated }
 

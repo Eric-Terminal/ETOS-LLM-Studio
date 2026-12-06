@@ -133,6 +133,14 @@ extension OpenAIAdapter {
             let completion_tokens_details: CompletionTokensDetails?
         }
         let usage: Usage?
+
+        private enum CodingKeys: String, CodingKey { case choices, usage }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            choices = try container.decodeIfPresent([Choice].self, forKey: .choices) ?? []
+            usage = try container.decodeIfPresent(Usage.self, forKey: .usage)
+        }
     }
 
     struct OpenAITranscriptionResponse: Decodable {

@@ -436,21 +436,25 @@ extension ChatService {
         }
     }
 
-    func parseResponseThoughtTags(from message: ChatMessage, trimWhitespace: Bool = true) -> (content: String, reasoning: String) {
+    func parseResponseThoughtTags(
+        from message: ChatMessage, trimWhitespace: Bool = true, interrupted: Bool = false
+    ) -> (content: String, reasoning: String) {
         // Interactions 已单独解析 thought；修改正文会让带签名的原生步骤无法匹配后续历史。
         guard message.providerResponseMetadata?[GeminiInteractionsAdapter.stepsKey] == nil,
               message.providerResponseMetadata?[AnthropicSearchReplay.key] == nil else {
             return (message.content, "")
         }
-        return parseThoughtTags(from: message.content, trimWhitespace: trimWhitespace)
+        return parseThoughtTags(from: message.content, trimWhitespace: trimWhitespace, interrupted: interrupted)
     }
 
     /// 仅当思考标签位于回复开头时，才解析并移除其中内容。
-    func parseThoughtTags(from text: String, trimWhitespace: Bool = true) -> (content: String, reasoning: String) {
+    func parseThoughtTags(
+        from text: String, trimWhitespace: Bool = true, interrupted: Bool = false
+    ) -> (content: String, reasoning: String) {
         var scanIndex = text.startIndex
         var reasoningSegments: [String] = []
 
-        while let block = leadingThoughtBlock(in: text, from: scanIndex) {
+        while let block = leadingThoughtBlock(in: text, from: scanIndex, interrupted: interrupted) {
             reasoningSegments.append(block.reasoning)
             scanIndex = block.upperBound
         }
@@ -462,7 +466,9 @@ extension ChatService {
         return (trimWhitespace ? remainingContent.trimmingCharacters(in: .whitespacesAndNewlines) : remainingContent, reasoningSegments.joined(separator: "\n\n"))
     }
 
-    private func leadingThoughtBlock(in text: String, from startIndex: String.Index) -> (reasoning: String, upperBound: String.Index)? {
+    private func leadingThoughtBlock(
+        in text: String, from startIndex: String.Index, interrupted: Bool
+    ) -> (reasoning: String, upperBound: String.Index)? {
         let tagNames = ["thought", "thinking", "think"]
         var tagStart = startIndex
         while tagStart < text.endIndex, text[tagStart].isWhitespace {
@@ -476,7 +482,7 @@ extension ChatService {
             let bodyStart = text.index(tagStart, offsetBy: startTag.count)
             let endTag = "</\(tagName)>"
             guard let endRange = text.range(of: endTag, range: bodyStart..<text.endIndex) else {
-                return nil
+                return interrupted ? (String(text[bodyStart...]), text.endIndex) : nil
             }
             return (String(text[bodyStart..<endRange.lowerBound]), endRange.upperBound)
         }

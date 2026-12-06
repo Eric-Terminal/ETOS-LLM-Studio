@@ -711,7 +711,7 @@ extension ChatService {
         if let selectedGeminiAPIKey {
             commonPayload[GeminiAdapter.apiKeyControlKey] = selectedGeminiAPIKey
         } else if let apiKey = runnableModel.provider.nextAPIKey() {
-            // 首次构建、Responses 回退和续写重建属于同一尝试，只消费一次轮换。
+            // 首次构建和 Responses 回退属于同一尝试，只消费一次轮换。
             commonPayload[providerAPIKeyControlKey] = apiKey
         }
         if adapter is OpenAIAdapter {
@@ -801,28 +801,13 @@ extension ChatService {
             )
         }()
 
-        // 恢复时沿用已完成的脚本和工具；仅续写前缀及换 Key 后的视频引用需要更新。
-        let messagesBeforePrefill = assistantPrefill == nil ? messagesToSend : Array(messagesToSend.dropLast())
+        // 重发沿用原始请求，只有切换凭据时才需要重新绑定视频引用。
         await withAutomaticRequestRetries(
             request: request, provider: runnableModel.provider,
             apiFormat: runnableModel.effectiveAPIFormat, loadingMessageID: loadingMessageID,
             sessionID: currentSessionID, requestLogContext: requestLogContext,
             initialPrefill: assistantPrefill,
             initialAPIKey: selectedGeminiAPIKey ?? (commonPayload[providerAPIKeyControlKey] as? String),
-            rebuildRequest: { prefix in
-                var recoveryPayload = commonPayload
-                recoveryPayload[OpenAIAdapter.responsesForceFullInputControlKey] = true
-                recoveryPayload[OpenAIAdapter.assistantPrefillMessageIDControlKey] = prefix.id.uuidString
-                return adapter.buildChatRequest(
-                    for: runnableModel, commonPayload: recoveryPayload,
-                    messages: messagesBeforePrefill + [ChatMessage(
-                        id: prefix.id, role: .assistant, content: prefix.content,
-                        reasoningContent: prefix.reasoningContent
-                    )],
-                    tools: effectiveTools, audioAttachments: audioAttachments,
-                    imageAttachments: imageAttachments, fileAttachments: fileAttachments
-                )
-            },
             prepareKeyRetryRequest: { retryRequest in
                 guard let previousKey = selectedGeminiAPIKey,
                       let geminiAdapter = (adapter as? GeminiAdapter) ?? (adapter as? GeminiInteractionsAdapter)?.geminiAdapter,
@@ -841,7 +826,7 @@ extension ChatService {
                 return updated
             }
         ) { attemptRequest, attemptAPIKey, attemptLoadingID, attemptLogContext, retryHandler in
-            // 自动续写可能创建新占位，仍沿用这次请求的档位快照。
+            // 新回复版本沿用这次请求的档位快照。
             setMessageThinkingSweep(
                 usesRainbow: usesRainbowThinkingSweep, messageID: attemptLoadingID, sessionID: currentSessionID
             )

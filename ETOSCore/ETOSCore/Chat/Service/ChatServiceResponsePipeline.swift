@@ -686,7 +686,7 @@ extension ChatService {
                     errorKind: "cancelled"
                 )
             } else {
-                // 重试前刷新未发布的尾部 token，确保预填充从真实接收边界开始。
+                // 将最后一批增量纳入中断判断和历史版本。
                 messages = flushPendingStreamingMessages(
                     messages, loadingMessageID: loadingMessageID,
                     sessionID: currentSessionID, coalescer: &streamingPublishCoalescer
