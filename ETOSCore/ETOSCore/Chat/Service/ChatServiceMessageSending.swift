@@ -155,7 +155,7 @@ extension ChatService {
         }.value
         let messageContent = preparedInput.content
         let requestTimestamp = preparedInput.requestedAt
-        let savedImageFileNames = preparedInput.imageFileNames
+        let savedImages = preparedInput.savedImages
         let messageIDsBySource = preparedInput.messageIDsBySource
         var userMessages = preparedInput.messages
         var primaryUserMessage = preparedInput.primaryMessage
@@ -596,9 +596,7 @@ extension ChatService {
                 periodicTimeLandmarkIntervalMinutes: periodicTimeLandmarkIntervalMinutes,
                 enableResponseSpeedMetrics: enableResponseSpeedMetrics,
                 currentAudioAttachment: audioAttachment,
-                currentImageAttachments: imageAttachments.filter {
-                    savedImageFileNames.contains($0.fileName)
-                },
+                currentImageAttachments: savedImages,
                 currentFileAttachments: fileAttachments
             )
         }

@@ -70,46 +70,8 @@ extension ChatViewModel {
 
     func removeImageAttachment(fileName: String, fromMessageID messageID: UUID) {
         guard let sessionID = currentSession?.id else { return }
-        guard let messageIndex = allMessagesForSession.firstIndex(where: { $0.id == messageID }) else { return }
-
-        var updatedMessages = allMessagesForSession
-        var updatedMessage = updatedMessages[messageIndex]
-        guard var imageFileNames = updatedMessage.imageFileNames else { return }
-
-        imageFileNames.removeAll { $0 == fileName }
-        updatedMessage.imageFileNames = imageFileNames.isEmpty ? nil : imageFileNames
-        var excludedImageFileNames = updatedMessage.modelExcludedImageFileNames ?? []
-        excludedImageFileNames.removeAll { $0 == fileName }
-        updatedMessage.modelExcludedImageFileNames = excludedImageFileNames.isEmpty ? nil : excludedImageFileNames
-
-        let hasRemainingPayload = (
-            !updatedMessage.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                && !ChatMessageAtomicContentSupport.isAttachmentPlaceholder(updatedMessage.content)
-        )
-            || !(updatedMessage.reasoningContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || !(updatedMessage.toolCalls ?? []).isEmpty
-            || !(updatedMessage.imageFileNames ?? []).isEmpty
-            || updatedMessage.audioFileName != nil
-            || !(updatedMessage.fileFileNames ?? []).isEmpty
-        if !hasRemainingPayload {
-            chatService.deleteMessage(updatedMessage)
-            saveCurrentSessionDetails()
-            return
-        }
-
-        updatedMessages[messageIndex] = updatedMessage
-
-        chatService.updateMessages(updatedMessages, for: sessionID)
+        chatService.removeImageAttachment(fileName: fileName, fromMessageID: messageID, sessionID: sessionID)
         saveCurrentSessionDetails()
-
-        let isStillReferenced = updatedMessages.contains { message in
-            (message.imageFileNames ?? []).contains(fileName)
-        }
-        if !isStillReferenced {
-            Task.detached(priority: .utility) {
-                Persistence.deleteImage(fileName: fileName)
-            }
-        }
     }
 
     func removeGeneratedImage(fileName: String, fromMessageID messageID: UUID) {

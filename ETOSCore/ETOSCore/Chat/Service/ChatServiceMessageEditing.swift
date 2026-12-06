@@ -2,6 +2,29 @@ import Foundation
 import Combine
 
 extension ChatService {
+    public func removeImageAttachment(fileName: String, fromMessageID messageID: UUID, sessionID: UUID) {
+        guard CloudOverwriteAccess.shared.admitMutation() else { return }
+        defer { CloudOverwriteAccess.shared.finishMutation() }
+        var messages = messagesSnapshot(for: sessionID)
+        guard let index = messages.firstIndex(where: { $0.id == messageID }),
+              let images = messages[index].imageFileNames, images.contains(fileName) else { return }
+        let original = messages[index]
+        let kept = images.filter { $0 != fileName }
+        messages[index].imageFileNames = kept.isEmpty ? nil : kept
+        let excluded = (original.modelExcludedImageFileNames ?? []).filter { $0 != fileName }
+        messages[index].modelExcludedImageFileNames = excluded.isEmpty ? nil : excluded
+
+        var payload = messages[index]
+        if ChatMessageAtomicContentSupport.isAttachmentPlaceholder(payload.content) { payload.content = "" }
+        guard messageHasDisplayablePayload(payload) else {
+            deleteMessage(original, targetSessionID: sessionID)
+            return
+        }
+        invalidateAttachmentCache(for: original)
+        persistAndPublishMessages(messages, for: sessionID)
+        scheduleStoredAttachmentCleanup(for: [original], retainedMessages: messages)
+    }
+
     /// 编辑器保存是一次历史修改事务；后台准备关联记录，回到主线程时拒绝覆盖期间到达的新消息。
     @MainActor
     public func updateEditedMessage(_ edited: ChatMessage, original: ChatMessage, targetSessionID: UUID? = nil) async throws {
@@ -28,7 +51,7 @@ extension ChatService {
         // 图片相册也使用编辑事务；只清理已经没有任何会话引用的旧附件。
         if original.imageFileNames != edited.imageFileNames {
             invalidateAttachmentCache(for: original)
-            scheduleStoredAttachmentCleanup(for: [original], excludingSessionIDs: [session.id], retainedMessages: updated)
+            scheduleStoredAttachmentCleanup(for: [original], retainedMessages: updated)
         }
     }
 }

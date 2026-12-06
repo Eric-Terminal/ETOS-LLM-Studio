@@ -8,7 +8,7 @@ struct ChatSendMessagePreparation: Sendable {
     let requestedAt: Date
     let messages: [ChatMessage]
     let primaryMessage: ChatMessage?
-    let imageFileNames: [String]
+    let savedImages: [ImageAttachment]
     let messageIDsBySource: [ChatSendPresentationSource: UUID]
 
     static func prepare(
@@ -28,7 +28,7 @@ struct ChatSendMessagePreparation: Sendable {
             trimmedContent, rules: MessageRegexRuleStore.currentRules(), scope: .user, mode: .persist
         )
         let requestTimestamp = Date()
-        var savedImages: [(fileName: String, source: ChatSendPresentationSource)] = []
+        var savedImages: [ImageAttachment] = []
         var savedFiles: [(fileName: String, isVideo: Bool, source: ChatSendPresentationSource)] = []
         var messages: [ChatMessage] = []
         var primaryMessage: ChatMessage?
@@ -58,9 +58,13 @@ struct ChatSendMessagePreparation: Sendable {
             appendAudio(audioAttachment, source: .audio(audioAttachment.id))
         }
         for image in imageAttachments {
-            if Persistence.saveImage(image.data, fileName: image.fileName) != nil {
-                savedImages.append((image.fileName, .image(image.id)))
-                logger.info("图片文件已保存: \(image.fileName)")
+            if let name = Persistence.saveImageDeduplicatingByName(
+                image.data, preferredFileName: image.fileName, mimeType: image.mimeType
+            ) {
+                savedImages.append(ImageAttachment(
+                    id: image.id, data: image.data, mimeType: image.mimeType, fileName: name, thumbnailData: image.thumbnailData
+                ))
+                logger.info("图片文件已保存或复用: \(name)")
             }
         }
         for file in fileAttachments {
@@ -91,7 +95,7 @@ struct ChatSendMessagePreparation: Sendable {
                 conversationEventID: conversationEventID
             )
             messages.append(message)
-            messageIDsBySource[image.source] = message.id
+            messageIDsBySource[.image(image.id)] = message.id
         }
         for file in savedFiles where file.isVideo {
             let message = ChatMessage(
@@ -126,7 +130,7 @@ struct ChatSendMessagePreparation: Sendable {
         return Self(
             content: messageContent, requestedAt: requestTimestamp,
             messages: messages, primaryMessage: primaryMessage,
-            imageFileNames: savedImages.map(\.fileName), messageIDsBySource: messageIDsBySource
+            savedImages: savedImages, messageIDsBySource: messageIDsBySource
         )
     }
 }

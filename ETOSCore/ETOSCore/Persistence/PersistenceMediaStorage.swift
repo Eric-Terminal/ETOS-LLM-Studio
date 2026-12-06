@@ -7,6 +7,7 @@
 // ============================================================================
 
 import Foundation
+import UniformTypeIdentifiers
 import os.log
 
 private let mediaStorageLogger = Logger(subsystem: "com.ETOS.LLM.Studio", category: "PersistenceMediaStorage")
@@ -146,6 +147,21 @@ extension Persistence {
         }
     }
 
+    public static func saveImageDeduplicatingByName(
+        _ data: Data, preferredFileName: String, mimeType: String? = nil
+    ) -> String? {
+        // 附件名只能标识 ImageFiles 中的单个文件，避免把非法路径折叠成已有图片的名称。
+        guard !preferredFileName.contains("/"), !preferredFileName.contains("\\"),
+              preferredFileName != ".", preferredFileName != ".." else { return nil }
+        var name = preferredFileName.isEmpty ? "image-\(UUID().uuidString)" : preferredFileName
+        if (name as NSString).pathExtension.isEmpty, let mimeType {
+            let ext = ["image/jpg", "image/jpeg"].contains(mimeType.lowercased()) ? "jpg"
+                : UTType(mimeType: mimeType.lowercased(), conformingTo: .image)?.preferredFilenameExtension
+            if let ext { name += ".\(ext)" }
+        }
+        return saveDeduplicatingByName(data, name: name, directory: getImageDirectory(), save: saveImage)
+    }
+
     /// 加载图片数据
     /// - Parameter fileName: 文件名（包含扩展名）
     /// - Returns: 图片数据，如果文件不存在则返回nil
@@ -247,33 +263,32 @@ extension Persistence {
     /// 保存文件附件；若同名文件内容完全一致，则复用现有实体文件并返回原文件名。
     /// 同名但内容不同的文件仍会另存为带短后缀的新文件，避免覆盖已有附件。
     public static func saveFileDeduplicatingByName(_ data: Data, preferredFileName: String) -> String? {
-        // 不同会话可以同时准备附件；检查与写入必须不可分割，避免两份正文占用同一文件名。
-        fileDeduplicationLock.lock()
-        defer { fileDeduplicationLock.unlock() }
-        let fileDirectory = getFileDirectory()
         let fallbackName = preferredFileName.isEmpty ? "file-\(UUID().uuidString)" : preferredFileName
         let baseFileName = (fallbackName as NSString).lastPathComponent
         let normalizedFileName = baseFileName.isEmpty ? "file-\(UUID().uuidString)" : baseFileName
-        let targetURL = fileDirectory.appendingPathComponent(normalizedFileName)
+        return saveDeduplicatingByName(data, name: normalizedFileName, directory: getFileDirectory(), save: saveFile)
+    }
 
-        if FileManager.default.fileExists(atPath: targetURL.path) {
-            if file(at: targetURL, hasSameContentAs: data) {
-                mediaStorageLogger.info("复用同名同内容的文件附件: \(normalizedFileName)")
-                return normalizedFileName
-            }
-
-            let ext = (normalizedFileName as NSString).pathExtension
-            let name = (normalizedFileName as NSString).deletingPathExtension
-            var candidate: String
-            repeat {
-                let suffix = UUID().uuidString.prefix(8)
-                candidate = ext.isEmpty ? "\(name)_\(suffix)" : "\(name)_\(suffix).\(ext)"
-            } while FileManager.default.fileExists(atPath: fileDirectory.appendingPathComponent(candidate).path)
-
-            return saveFile(data, fileName: candidate) == nil ? nil : candidate
+    private static func saveDeduplicatingByName(
+        _ data: Data, name: String, directory: URL, save: (Data, String) -> URL?
+    ) -> String? {
+        // 不同会话可以同时准备附件，名称选择和落盘须共享同一个临界区。
+        fileDeduplicationLock.lock()
+        defer { fileDeduplicationLock.unlock() }
+        let target = directory.appendingPathComponent(name)
+        guard FileManager.default.fileExists(atPath: target.path) else {
+            return save(data, name) == nil ? nil : name
         }
+        if file(at: target, hasSameContentAs: data) { return name }
 
-        return saveFile(data, fileName: normalizedFileName) == nil ? nil : normalizedFileName
+        let ext = (name as NSString).pathExtension
+        let stem = (name as NSString).deletingPathExtension
+        var candidate: String
+        repeat {
+            let suffix = UUID().uuidString.prefix(8)
+            candidate = ext.isEmpty ? "\(stem)_\(suffix)" : "\(stem)_\(suffix).\(ext)"
+        } while FileManager.default.fileExists(atPath: directory.appendingPathComponent(candidate).path)
+        return save(data, candidate) == nil ? nil : candidate
     }
 
     /// 加载文件数据

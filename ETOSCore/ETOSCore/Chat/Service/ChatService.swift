@@ -814,6 +814,8 @@ public class ChatService {
             mimeType = "image/webp"
         case "gif":
             mimeType = "image/gif"
+        case "heic", "heif":
+            mimeType = "image/\(fileExtension)"
         default:
             mimeType = "image/jpeg"
         }

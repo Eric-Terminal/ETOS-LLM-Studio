@@ -127,21 +127,13 @@ extension ChatService {
 
         var savedImages: [(fileName: String, source: ChatSendPresentationSource)] = []
         for imageAttachment in imageAttachments {
-            var targetName = imageAttachment.fileName
-            if targetName.isEmpty {
-                targetName = "\(UUID().uuidString).jpg"
-            }
-            if Persistence.imageFileExists(fileName: targetName) {
-                let ext = (targetName as NSString).pathExtension
-                let stem = (targetName as NSString).deletingPathExtension
-                let suffix = UUID().uuidString.prefix(8)
-                targetName = ext.isEmpty ? "\(stem)_\(suffix)" : "\(stem)_\(suffix).\(ext)"
-            }
-            if Persistence.saveImage(imageAttachment.data, fileName: targetName) != nil {
+            if let targetName = Persistence.saveImageDeduplicatingByName(
+                imageAttachment.data, preferredFileName: imageAttachment.fileName, mimeType: imageAttachment.mimeType
+            ) {
                 savedImages.append((fileName: targetName, source: .image(imageAttachment.id)))
                 logger.info("生图参考图已保存: \(targetName)")
             } else {
-                logger.error("生图参考图保存失败: \(targetName)")
+                logger.error("生图参考图保存失败: \(imageAttachment.fileName)")
             }
         }
 

@@ -595,7 +595,6 @@ extension ChatService {
         persistAndPublishMessages(messages, for: sessionID)
         scheduleStoredAttachmentCleanup(
             for: deletedMessages,
-            excludingSessionIDs: [sessionID],
             retainedMessages: messages
         )
         logger.info("已删除消息: \(targetMessage.id.uuidString)")
@@ -806,6 +805,8 @@ extension ChatService {
         retainedMessages: [ChatMessage] = []
     ) {
         Task.detached(priority: .utility) {
+            // 会话保存可能仍在消息写队列中，必须用提交后的引用决定能否删除共享附件。
+            await Persistence.flushPendingMessageWritesForSyncSnapshotAsync()
             Persistence.deleteStoredAttachmentsIfUnreferenced(
                 for: messages,
                 excludingSessionIDs: excludingSessionIDs,

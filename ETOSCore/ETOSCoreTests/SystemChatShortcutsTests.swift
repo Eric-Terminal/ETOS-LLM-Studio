@@ -91,6 +91,59 @@ struct SystemChatShortcutsTests {
 
 extension ChatServiceTests {
     @MainActor
+    @Test("连续发送和单次多选同名截图时，磁盘、历史消息和模型输入逐张对应")
+    func shortcutScreenshotsKeepDistinctBytes() async throws {
+        await cleanup()
+        setupMockResponsesForChatAndTitle()
+        let config = AppConfigStore.shared
+        await config.waitForPersistentStoreLoaded()
+        let streaming = config.enableStreaming, history = config.maxChatHistory
+        config.enableStreaming = false
+        config.maxChatHistory = 20
+        defer {
+            config.enableStreaming = streaming
+            config.maxChatHistory = history
+        }
+        let vision = Model(modelName: "screenshot-vision", isActivated: true, inputModalities: [.text, .image])
+        chatService.setSelectedModel(RunnableModel(provider: dummyModel.provider, model: vision))
+        let entry = SystemEntryCoordinator(chatService: chatService, memoryManager: memoryManager)
+        let name = "屏幕快照.png"
+        // 三张可解码的单像素 PNG 分别为红、绿、蓝，文件名模拟快捷指令的固定输出。
+        let files = try [
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC",
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC"
+        ].map { encoded in
+            IntentFile(data: try #require(Data(base64Encoded: encoded)), filename: name, type: .png)
+        }
+        let first = try await ShortcutChatInput("", attachments: [files[0]]).send(
+            using: entry, sessionID: nil, mode: .chat, title: nil, readAloud: false,
+            submission: ShortcutChatSubmission(id: UUID(), modelID: nil) { _ in })
+        defer {
+            if let session = Persistence.loadChatSession(id: first.sessionID) { chatService.deleteSessions([session]) }
+        }
+        let firstMessage = try #require(Persistence.loadMessages(for: first.sessionID).first { $0.imageFileNames != nil })
+        #expect(mockAdapter.receivedImageAttachments?[firstMessage.id]?.first?.data == files[0].data)
+
+        _ = try await ShortcutChatInput("比较截图", attachments: Array(files.dropFirst())).send(
+            using: entry, sessionID: first.sessionID, mode: .chat, title: nil, readAloud: false,
+            submission: ShortcutChatSubmission(id: UUID(), modelID: nil) { _ in })
+        let images = Persistence.loadMessages(for: first.sessionID).filter { $0.imageFileNames != nil }
+        #expect(images.count == files.count)
+        #expect(images.first?.id == firstMessage.id)
+        let names = images.flatMap { $0.imageFileNames ?? [] }
+        #expect(Set(names).count == files.count)
+        #expect(names.first == firstMessage.imageFileNames?.first)
+        for (message, file) in zip(images, files) {
+            let storedName = try #require(message.imageFileNames?.first)
+            #expect(Persistence.loadImage(fileName: storedName) == file.data)
+            let received = try #require(mockAdapter.receivedImageAttachments?[message.id])
+            #expect(received.map(\.fileName) == [storedName])
+            #expect(received.map(\.data) == [file.data])
+        }
+    }
+
+    @MainActor
     @Test("仅传 M4A 可新建聊天和 Agent 任务，跟进时可带提示词或仅传 WAV", arguments: [LocalAgentMode.chat, .agent])
     func shortcutRecordingRoundTrip(mode: LocalAgentMode) async throws {
         await cleanup()
