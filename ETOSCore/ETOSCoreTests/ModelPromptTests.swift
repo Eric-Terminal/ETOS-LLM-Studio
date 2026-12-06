@@ -93,6 +93,6 @@ struct ModelPromptTests {
         #expect(pricing.content.contains("12:30"))
         #expect(pricing.content.contains("start_minute"))
         let settings = try #require(GuideDocumentCatalog.documents.first { $0.id == "settings-core" })
-        #expect(settings.content.contains("文本框直接填写次数"))
+        #expect(settings.content.contains("iPhone 和 Mac 使用步进器加减，Apple Watch 通过列表点选"))
     }
 }

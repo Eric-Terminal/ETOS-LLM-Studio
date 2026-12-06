@@ -7566,9 +7566,10 @@
 "最多重试：%d 次" = "Maximum retries: %d";
 "正在思考·重试(%d/%d)" = "Thinking·Retry(%d/%d)";
 "智能判断" = "Smart Detection";
-"开启时仅重试临时错误；关闭后，所有请求错误都会重试。次数设为 0 可关闭自动重试。" = "With Smart Detection on, only temporary network or server errors are retried; turn it off to retry any error. Set the count to 0 to disable retries.";
+"开启时仅重试临时错误；关闭后，所有请求错误都会重试。次数设为 0 可关闭自动重试。" = "Smart Detection retries temporary failures until reply text, an image, or audio arrives. Turn it off to retry interrupted requests from the start. Set the limit to 0 to disable automatic retries.";
 "正在思考·重试(%d/%d)·%ds" = "Thinking·Retry(%d/%d)·%ds";
-"自动重试使用说明" = "What this does\nAutomatically resends failed requests when your connection drops or a server is busy, and resumes half-finished streaming replies.\n\nHow it works\n1. Smart Detection (on by default): Retries only temporary hiccups like timeouts or rate limits, while stopping immediately on invalid API keys or bad parameters. Turn it off if you use a routing gateway where retrying HTTP 400 or upstream errors can switch to a working node.\n2. Retry Limit & Countdown: Retries up to 3 times by default (excluding the first attempt), waiting 1s, 2s, 4s… up to 30s with a live countdown inside the reply bubble. Tap Stop anytime to cancel, or set the limit to 0 to turn retries off.\n3. Seamless Continuation: If a streaming reply cuts off mid-sentence, retrying sends the partial text back so the model can pick up right where it left off as a new version (when supported by the API; you can also trigger Continue with Prefill manually from the message menu).";
+"自动重试使用说明" = "When Smart Detection is on (the default), temporary failures such as network drops, timeouts, or busy servers trigger an automatic retry as long as no reply text, image, or audio has arrived yet (even if reasoning has started). Once reply content arrives, the app keeps what you have and shows why it stopped instead of overwriting it—you can then use Continue with Prefill in the message menu if your provider supports it.\n\nIf you use a relay service that switches upstream routes on failure, you can turn Smart Detection off so other errors also trigger a retry while saving any partial reply as a previous version.\n\nRetries run up to 3 times by default (excluding the initial request), waiting 1s, 2s, 4s… up to 30s with a live countdown in the bubble. Tap Stop anytime to cancel, or set Maximum Retries above to 0 to turn automatic retries off.";
+"retry.settings.footer" = "When Smart Detection is on, automatic retries only run for temporary network or server issues before reply text, images, or audio arrive. Turn it off to retry other errors from the start while keeping any partial reply. Set retries to 0 to turn off.";
 
 // 提示词宏介绍入口
 "prompt.macros.intro.summary" = "Place tags like {{cur_time}} in prompts or messages to fill in the current time, device info, or model instructions when sending.";
@@ -8369,7 +8370,7 @@
 // macOS 核心设置分组说明。
 "mac.settings.conversation.help" = "Configure automatic conversation titles, the history message limit sent with each request, and long-term memory switches. Changes save immediately; open Context Compression to set token reminder thresholds.";
 "mac.settings.prompts.help" = "Manage chat avatars, global prompt presets, the default system prompt (with optional current time injection), tool descriptions, and Agent prompts. Direct changes on this page save immediately for future requests, while session-specific prompts take precedence when set.";
-"mac.settings.output.help" = "Streaming displays replies live as tokens arrive. Temperature and Top P are sent only when their switches are enabled (higher temperature increases variety; lower values keep output focused). Changes save immediately.";
+"mac.settings.output.help" = "Streaming displays replies live as tokens arrive. Temperature and Top P are sent only when their switches are enabled (higher temperature increases variety; lower values keep output focused). Automatic Retry can recover from temporary network or server errors; set retries to 0 to turn it off. Changes save immediately.";
 /* macOS 原生 Shell */
 "mac.shell.workspace.delete" = "Deletes the files and saved output inside this workspace without affecting any other folders on your Mac.";
 "mac.shell.title" = "Local Shell";
@@ -9232,6 +9233,8 @@
 "widget.fullscreen.exit" = "Exit Full Screen";
 "widget.fullscreen.menu" = "Full Screen Options";
 "widget.floating.active" = "Focus Floating Window";
+"widget.floating.expand_mini" = "Expand Mini Window";
+"widget.floating.close" = "Close Floating Window";
 "widget.window.unpin" = "Unpin from Top";
 "widget.meta.title" = "Title";
 "widget.meta.version" = "Version";

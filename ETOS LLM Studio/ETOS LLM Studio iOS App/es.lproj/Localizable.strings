@@ -7642,9 +7642,10 @@ Por favor Generar a short, concise Título for este conversation based encendido
 "最多重试：%d 次" = "Máximo de reintentos: %d";
 "正在思考·重试(%d/%d)" = "Pensando·Reintento(%d/%d)";
 "智能判断" = "Detección inteligente";
-"开启时仅重试临时错误；关闭后，所有请求错误都会重试。次数设为 0 可关闭自动重试。" = "Con la detección inteligente activada solo se reintentan errores temporales de red o servidor; desactívala para reintentar cualquier error. Fija el número en 0 para desactivar los reintentos.";
+"开启时仅重试临时错误；关闭后，所有请求错误都会重试。次数设为 0 可关闭自动重试。" = "Con la detección inteligente, los fallos temporales se reintentan hasta que llega texto de la respuesta, una imagen o audio. Desactívala para reenviar desde el principio una solicitud interrumpida. Un límite de 0 desactiva los reintentos automáticos.";
 "正在思考·重试(%d/%d)·%ds" = "Pensando·Reintento(%d/%d)·%ds";
-"自动重试使用说明" = "Qué hace\nReenvía automáticamente las solicitudes fallidas cuando cae la conexión o el servidor está ocupado, y reanuda respuestas en streaming cortadas a medias.\n\nCómo funciona\n1. Detección inteligente (activada por defecto): solo reintenta fallos temporales como tiempos de espera agotados o límites de frecuencia, y se detiene al instante ante claves API inválidas o parámetros erróneos. Desactívala si usas una pasarela de enrutamiento donde reintentar errores HTTP 400 cambia a un nodo funcional.\n2. Límite y cuenta atrás: reintenta hasta 3 veces por defecto (sin contar el primer intento), esperando 1 s, 2 s, 4 s… hasta 30 s con una cuenta atrás en el globo. Toca Detener cuando quieras o fija el límite en 0 para desactivar.\n3. Continuación fluida: si un streaming se corta a mitad de frase, el reintento envía el texto parcial para que el modelo siga justo donde lo dejó como una nueva versión (cuando la API lo admita; también puedes usar Continuar con prerrelleno desde el menú del mensaje).";
+"自动重试使用说明" = "Con la detección inteligente activada (por defecto), los fallos temporales como cortes de red, tiempos de espera agotados o servidores ocupados activan un reintento automático siempre que aún no haya llegado texto, imagen ni audio (aunque haya empezado el razonamiento). En cuanto llega contenido de respuesta, la app conserva lo recibido y muestra el motivo de la interrupción en lugar de sobrescribirlo; si tu proveedor lo admite, puedes usar «Continuar con prerrelleno» en el menú del mensaje.\n\nSi usas un servicio puente que cambia de ruta automáticamente al fallar, puedes desactivar la detección inteligente para que otros errores también reintenten la solicitud, guardando cualquier respuesta parcial como versión anterior.\n\nPor defecto reintenta hasta 3 veces (sin contar el envío inicial), esperando 1 s, 2 s, 4 s… hasta 30 s con una cuenta atrás en la burbuja. Pulsa Detener en cualquier momento para cancelar, o ajusta el máximo de reintentos arriba a 0 para desactivarlo.";
+"retry.settings.footer" = "Con la detección inteligente activada, los reintentos automáticos solo se aplican a fallos temporales de red o servidor antes de recibir texto, imágenes o audio. Desactívala para reintentar otros errores desde el principio conservando la respuesta parcial. Pon 0 para desactivar los reintentos.";
 
 // 提示词宏介绍入口
 "prompt.macros.intro.summary" = "Coloca etiquetas como {{cur_time}} en prompts o mensajes para rellenar la hora actual, información del dispositivo o instrucciones del modelo al enviar.";
@@ -8445,7 +8446,7 @@ Por favor Generar a short, concise Título for este conversation based encendido
 // macOS 核心设置分组说明。
 "mac.settings.conversation.help" = "Configura los títulos automáticos de conversación, el límite de mensajes de historial enviados en cada solicitud y los interruptores de memoria a largo plazo. Los cambios se guardan al instante; abre Compresión de contexto para definir los umbrales de aviso.";
 "mac.settings.prompts.help" = "Gestiona los avatares del chat, los preajustes de prompts globales, el prompt del sistema predeterminado (con inserción opcional de la hora actual), las descripciones de herramientas y los prompts de Agent. Los cambios directos en esta página se guardan al instante para futuras solicitudes, aunque los prompts propios de cada sesión tienen prioridad cuando están definidos.";
-"mac.settings.output.help" = "El streaming muestra las respuestas en tiempo real conforme llegan los tokens. La temperatura y Top P solo se envían cuando sus interruptores están activados (una temperatura más alta aumenta la variedad; valores más bajos mantienen respuestas más precisas). Los cambios se guardan al instante.";
+"mac.settings.output.help" = "El flujo continuo muestra la respuesta en tiempo real a medida que llega. La temperatura y el Top P solo se envían cuando sus interruptores están activados (una temperatura más alta da respuestas más variadas; más baja, más estables). Los reintentos automáticos recuperan fallos temporales de red o servidor; pon 0 para desactivarlos. Los cambios se guardan al instante.";
 /* macOS 原生 Shell */
 "mac.shell.workspace.delete" = "Elimina los archivos y las salidas guardadas dentro de este espacio de trabajo sin afectar a ninguna otra carpeta de tu Mac.";
 "mac.shell.title" = "Shell local";
@@ -9308,6 +9309,8 @@ Por favor Generar a short, concise Título for este conversation based encendido
 "widget.fullscreen.exit" = "Salir de pantalla completa";
 "widget.fullscreen.menu" = "Opciones de pantalla completa";
 "widget.floating.active" = "Mostrar ventana flotante";
+"widget.floating.expand_mini" = "Abrir miniventana";
+"widget.floating.close" = "Cerrar ventana flotante";
 "widget.window.unpin" = "Dejar de mantener en primer plano";
 "widget.meta.title" = "Título";
 "widget.meta.version" = "Versión";
