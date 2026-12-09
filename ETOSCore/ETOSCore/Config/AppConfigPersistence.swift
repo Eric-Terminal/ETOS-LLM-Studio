@@ -560,6 +560,7 @@ extension AppConfigStore {
         case .restoreLastSessionWithinMinutes: return .integer(restoreLastSessionWithinMinutes)
         case .providerDetailGroupByMainstream: return .bool(providerDetailGroupByMainstream)
         case .backgroundCropTarget: return .text(backgroundCropTarget)
+        case .backgroundCropConfigurations: return .text(backgroundCropConfigurations)
         case .shortcutBridgeShortcutName: return .text(shortcutBridgeShortcutName)
         case .shortcutOfficialImportShortcutName: return .text(shortcutOfficialImportShortcutName)
 

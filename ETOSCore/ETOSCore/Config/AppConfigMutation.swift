@@ -289,6 +289,7 @@ extension AppConfigStore {
             chatComposerStyle = ChatComposerStyle.normalized(value).rawValue
         case .chatComposerDraft: chatComposerDraft = value
         case .backgroundCropTarget: backgroundCropTarget = value
+        case .backgroundCropConfigurations: backgroundCropConfigurations = value
         case .shortcutBridgeShortcutName: shortcutBridgeShortcutName = value
         case .shortcutOfficialImportShortcutName: shortcutOfficialImportShortcutName = value
         case .guidePreferredRoute: guidePreferredRoute = value

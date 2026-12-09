@@ -280,6 +280,7 @@ public enum SyncDeltaEngine {
         var audioNames = deletionTypes.contains(.audioFile) ? Set(Persistence.getAllAudioFileNames()) : []
         var imageNames = deletionTypes.contains(.imageFile) ? Set(Persistence.getAllImageFileNames()) : []
         var backgroundDeleted = false
+        var deletedBackgroundNames: [String] = []
         var dailyPulseDeleted = false
         var usageStatsDeleted = false
         var fontDeleted = false
@@ -304,6 +305,7 @@ public enum SyncDeltaEngine {
                     try? FileManager.default.removeItem(at: url)
                     summary.importedBackgrounds += 1
                     backgroundDeleted = true
+                    deletedBackgroundNames.append(deletion.recordID)
                 }
             case .memory:
                 if deletion.recordID == SyncEngine.conversationUserProfileRecordID {
@@ -460,6 +462,13 @@ public enum SyncDeltaEngine {
         }
         if !feedbackNumbers.isEmpty {
             summary.importedFeedbackTickets += FeedbackStore.deleteSyncedTickets(feedbackNumbers)
+        }
+        if !deletedBackgroundNames.isEmpty {
+            await MainActor.run {
+                for name in deletedBackgroundNames {
+                    BackgroundImageCropConfigurationStore.markRemoved(for: name)
+                }
+            }
         }
         if backgroundDeleted {
             NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)

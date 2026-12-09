@@ -83,11 +83,13 @@ public struct SyncedBackground: Codable, Sendable {
     public var filename: String
     public var data: Data
     public var checksum: String
+    public var cropRecord: BackgroundImageCropRecord?
     
-    public init(filename: String, data: Data) {
+    public init(filename: String, data: Data, cropRecord: BackgroundImageCropRecord? = nil) {
         self.filename = filename
         self.data = data
         self.checksum = data.sha256Hex
+        self.cropRecord = cropRecord
     }
 }
 

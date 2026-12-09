@@ -87,10 +87,17 @@ extension SyncEngine {
             ConfigLoader.setupBackgroundsDirectory()
             let directory = ConfigLoader.getBackgroundsDirectory()
             let fileManager = FileManager.default
+            let rawCropConfig = (AppConfigStore.persistentSnapshot()[AppConfigKey.backgroundCropConfigurations.rawValue] as? String) ?? "{}"
+            let cropRecords = BackgroundImageCropConfigurationStore.activeRecords(from: rawCropConfig)
             if let fileURLs = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) {
                 backgrounds = fileURLs.compactMap { url in
                     guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return nil }
-                    return SyncedBackground(filename: url.lastPathComponent, data: data)
+                    let filename = url.lastPathComponent
+                    return SyncedBackground(
+                        filename: filename,
+                        data: data,
+                        cropRecord: cropRecords[filename]
+                    )
                 }
             }
         }
@@ -274,10 +281,12 @@ extension SyncEngine {
             summary.skippedSessions = tagMerge.skipped + result.skipped
         }
 
+        var importedBackgroundCropRecords: [String: BackgroundImageCropRecord] = [:]
         if package.options.contains(.backgrounds) {
             let result = mergeBackgrounds(package.backgrounds)
             summary.importedBackgrounds = result.imported
             summary.skippedBackgrounds = result.skipped
+            importedBackgroundCropRecords = result.cropRecords
             if result.imported > 0 {
                 NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
             }
@@ -394,6 +403,21 @@ extension SyncEngine {
                 Task { @MainActor in
                     ChatAppearanceProfileManager.shared.reloadFromStorage()
                 }
+            }
+        }
+
+        if !importedBackgroundCropRecords.isEmpty {
+            let currentRaw = (AppConfigStore.persistentSnapshot()[AppConfigKey.backgroundCropConfigurations.rawValue] as? String) ?? "{}"
+            let localRecords = (!package.options.contains(.appStorage) && CloudOverwriteAccess.owner != nil)
+                ? [:]
+                : BackgroundImageCropConfigurationStore.decodeRecords(from: currentRaw)
+            let mergedEncoded = BackgroundImageCropConfigurationStore.encodeRecords(
+                BackgroundImageCropConfigurationStore.merge(local: localRecords, incoming: importedBackgroundCropRecords)
+            )
+            if mergedEncoded != currentRaw {
+                await AppConfigStore.shared.apply(
+                    snapshot: [AppConfigKey.backgroundCropConfigurations.rawValue: mergedEncoded]
+                )
             }
         }
 

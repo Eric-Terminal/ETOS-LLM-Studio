@@ -256,8 +256,10 @@ extension SyncEngine {
         !name.isEmpty && name != "." && name != ".." && (name as NSString).lastPathComponent == name
     }
 
-    static func mergeBackgrounds(_ incoming: [SyncedBackground]) -> (imported: Int, skipped: Int) {
-        guard !incoming.isEmpty else { return (0, 0) }
+    static func mergeBackgrounds(
+        _ incoming: [SyncedBackground]
+    ) -> (imported: Int, skipped: Int, cropRecords: [String: BackgroundImageCropRecord]) {
+        guard !incoming.isEmpty else { return (0, 0, [:]) }
 
         ConfigLoader.setupBackgroundsDirectory()
         let directory = ConfigLoader.getBackgroundsDirectory()
@@ -275,13 +277,17 @@ extension SyncEngine {
 
         var imported = 0
         var skipped = 0
+        var cropRecords: [String: BackgroundImageCropRecord] = [:]
 
         for background in incoming {
             guard isSyncFileName(background.filename) else {
                 skipped += 1
                 continue
             }
-            if !authoritative && checksumMap[background.checksum] != nil {
+            if !authoritative, let existingURL = checksumMap[background.checksum] {
+                if let cropRecord = background.cropRecord {
+                    cropRecords[existingURL.lastPathComponent] = cropRecord
+                }
                 skipped += 1
                 continue
             }
@@ -298,12 +304,15 @@ extension SyncEngine {
             do {
                 try background.data.write(to: targetURL, options: [.atomic])
                 checksumMap[background.checksum] = targetURL
+                if let cropRecord = background.cropRecord {
+                    cropRecords[targetName] = cropRecord
+                }
                 imported += 1
             } catch {
                 skipped += 1
             }
         }
 
-        return (imported, skipped)
+        return (imported, skipped, cropRecords)
     }
 }

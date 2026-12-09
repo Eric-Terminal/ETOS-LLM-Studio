@@ -30,14 +30,33 @@ public actor ChatBackgroundStartupCache {
                   let height = dictionary["height"] as? Int,
                   let fillsBounds = dictionary["fillsBounds"] as? Bool,
                   let revision = dictionary["sourceRevision"] as? String else { return nil }
-            self.init(name: name, radius: radius,
-                      target: DisplayImageTarget(size: CGSize(width: width, height: height), scale: 1, fillsBounds: fillsBounds),
-                      sourceRevision: revision)
+            let crop = (dictionary["crop"] as? [String: Any]).flatMap(NormalizedBackgroundCrop.init(propertyListDictionary:))
+            self.init(
+                name: name,
+                radius: radius,
+                target: DisplayImageTarget(
+                    size: CGSize(width: width, height: height),
+                    scale: 1,
+                    fillsBounds: fillsBounds,
+                    crop: crop
+                ),
+                sourceRevision: revision
+            )
         }
 
         var dictionary: [String: Any] {
-            ["name": name, "radius": radius, "width": target.width, "height": target.height,
-             "fillsBounds": target.fillsBounds, "sourceRevision": sourceRevision]
+            var dict: [String: Any] = [
+                "name": name,
+                "radius": radius,
+                "width": target.width,
+                "height": target.height,
+                "fillsBounds": target.fillsBounds,
+                "sourceRevision": sourceRevision
+            ]
+            if let crop = target.crop {
+                dict["crop"] = crop.propertyListDictionary
+            }
+            return dict
         }
     }
 

@@ -428,6 +428,7 @@ public enum AppConfigKey: String, CaseIterable, Sendable {
     case restoreLastSessionWithinMinutes = "launch.restoreLastSessionWithinMinutes"
     case providerDetailGroupByMainstream = "providerDetail.groupByMainstream"
     case backgroundCropTarget = "backgroundCropTarget"
+    case backgroundCropConfigurations = "background.cropConfigurations"
     case shortcutBridgeShortcutName = "shortcut.bridgeShortcutName"
 
     case openAITailContextUsesSystemRole = "openAI.tailContextUsesSystemRole"
@@ -816,6 +817,8 @@ public enum AppConfigKey: String, CaseIterable, Sendable {
             return .bool(true)
         case .backgroundCropTarget:
             return .text("phone")
+        case .backgroundCropConfigurations:
+            return .text("{}")
         case .shortcutBridgeShortcutName:
             return .text("ETOS Shortcut Bridge")
 

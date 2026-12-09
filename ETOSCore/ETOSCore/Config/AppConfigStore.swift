@@ -573,6 +573,9 @@ public final class AppConfigStore: ObservableObject {
     }
     @Published public var providerDetailGroupByMainstream: Bool { didSet { write(.providerDetailGroupByMainstream, providerDetailGroupByMainstream) } }
     @Published public var backgroundCropTarget: String { didSet { write(.backgroundCropTarget, backgroundCropTarget) } }
+    @Published public var backgroundCropConfigurations: String {
+        didSet { write(.backgroundCropConfigurations, backgroundCropConfigurations) }
+    }
     @Published public var shortcutBridgeShortcutName: String { didSet { write(.shortcutBridgeShortcutName, shortcutBridgeShortcutName) } }
     @Published public var shortcutOfficialImportShortcutName: String { didSet { write(.shortcutOfficialImportShortcutName, shortcutOfficialImportShortcutName) } }
 
@@ -872,6 +875,7 @@ public final class AppConfigStore: ObservableObject {
         restoreLastSessionWithinMinutes = Self.integerValue(.restoreLastSessionWithinMinutes, userDefaults: userDefaults)
         providerDetailGroupByMainstream = Self.boolValue(.providerDetailGroupByMainstream, userDefaults: userDefaults)
         backgroundCropTarget = Self.textValue(.backgroundCropTarget, userDefaults: userDefaults)
+        backgroundCropConfigurations = Self.textValue(.backgroundCropConfigurations, userDefaults: userDefaults)
         shortcutBridgeShortcutName = Self.textValue(.shortcutBridgeShortcutName, userDefaults: userDefaults)
         shortcutOfficialImportShortcutName = Self.textValue(.shortcutOfficialImportShortcutName, userDefaults: userDefaults)
 

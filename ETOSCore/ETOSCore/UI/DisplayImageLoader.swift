@@ -11,14 +11,28 @@ public struct DisplayImageTarget: Hashable, Sendable {
     public let width: Int
     public let height: Int
     public let fillsBounds: Bool
+    public let crop: NormalizedBackgroundCrop?
 
-    public init(size: CGSize, scale: CGFloat, fillsBounds: Bool = true) {
+    public init(
+        size: CGSize,
+        scale: CGFloat,
+        fillsBounds: Bool = true,
+        crop: NormalizedBackgroundCrop? = nil
+    ) {
         width = max(0, Int((size.width * scale).rounded(.up)))
         height = max(0, Int((size.height * scale).rounded(.up)))
         self.fillsBounds = fillsBounds
+        self.crop = crop
     }
 
     public var isEmpty: Bool { width == 0 || height == 0 }
+
+    public var cacheKeyFragment: String {
+        if let crop {
+            return "\(width)x\(height)|\(fillsBounds)|\(crop.cacheSignature)"
+        }
+        return "\(width)x\(height)|\(fillsBounds)"
+    }
 }
 
 public struct PreparedDisplayImage: @unchecked Sendable {
@@ -96,7 +110,7 @@ public actor DisplayImageLoader {
         decode: @escaping @Sendable () -> PreparedDisplayImage?
     ) async -> PreparedDisplayImage? {
         let target = request.target
-        let key = "\(request.sourceID)|\(target.width)x\(target.height)|\(target.fillsBounds)|\(request.revision)" as NSString
+        let key = "\(request.sourceID)|\(target.cacheKeyFragment)|\(request.revision)" as NSString
         if let entry = cache.object(forKey: key) { return entry.value }
         if let task = pending[request] { return await task.value }
 
@@ -177,9 +191,14 @@ public actor DisplayImageLoader {
         let sourceHeight = swapsAxes ? width.doubleValue : height.doubleValue
         guard sourceWidth > 0, sourceHeight > 0 else { return nil }
 
-        // 气泡采用 aspect-fill，长图也必须让短边足够清晰；小图不放大解码。
-        let widthRatio = Double(target.width) / sourceWidth
-        let heightRatio = Double(target.height) / sourceHeight
+        let sourceSize = CGSize(width: sourceWidth, height: sourceHeight)
+        let cropUnit = target.crop?.unitRect(for: sourceSize) ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let effectiveSourceWidth = max(1, sourceWidth * Double(cropUnit.width))
+        let effectiveSourceHeight = max(1, sourceHeight * Double(cropUnit.height))
+
+        // 气泡与背景采用 aspect-fill 时也须让短边足够清晰；存在归一化裁切时按有效取景区域反推解码尺寸，小图不放大解码。
+        let widthRatio = Double(target.width) / effectiveSourceWidth
+        let heightRatio = Double(target.height) / effectiveSourceHeight
         let ratio = min(1, target.fillsBounds ? max(widthRatio, heightRatio) : min(widthRatio, heightRatio))
         let maximumDimension = max(1, Int((max(sourceWidth, sourceHeight) * ratio).rounded(.up)))
         let options: [CFString: Any] = [
@@ -188,16 +207,27 @@ public actor DisplayImageLoader {
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maximumDimension
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        guard let decodedImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let finalCGImage: CGImage
+        if let crop = target.crop {
+            let rect = crop.pixelRect(for: CGSize(width: CGFloat(decodedImage.width), height: CGFloat(decodedImage.height)))
+            if rect.width >= 1, rect.height >= 1, let cropped = decodedImage.cropping(to: rect) {
+                finalCGImage = cropped
+            } else {
+                finalCGImage = decodedImage
+            }
+        } else {
+            finalCGImage = decodedImage
+        }
         #if canImport(UIKit)
-        let platformImage = UIImage(cgImage: image)
+        let platformImage = UIImage(cgImage: finalCGImage)
         #else
-        let platformImage = NSImage(cgImage: image, size: .zero)
+        let platformImage = NSImage(cgImage: finalCGImage, size: .zero)
         #endif
         return PreparedDisplayImage(
             image: platformImage,
             sourceRevision: sourceRevision,
-            sourcePixelScale: CGFloat(image.width) / sourceWidth
+            sourcePixelScale: CGFloat(finalCGImage.width) / CGFloat(effectiveSourceWidth)
         )
     }
 }

@@ -202,14 +202,27 @@ extension SyncEngine {
         var skipped = normalized.skipped
         var acceptedSnapshot: [String: Any] = [:]
 
+        let authoritative = CloudOverwriteAccess.owner != nil
         for (key, incomingValue) in normalized.snapshot {
             let localValue = currentSnapshot[key]
-            if appStorageValuesEqual(localValue, incomingValue) {
+            let resolvedValue: Any
+            if !authoritative,
+               key == AppConfigKey.backgroundCropConfigurations.rawValue,
+               let incomingString = incomingValue as? String {
+                let localString = (localValue as? String) ?? "{}"
+                resolvedValue = BackgroundImageCropConfigurationStore.mergeSerialized(
+                    local: localString,
+                    incoming: incomingString
+                )
+            } else {
+                resolvedValue = incomingValue
+            }
+            if appStorageValuesEqual(localValue, resolvedValue) {
                 skipped += 1
                 continue
             }
 
-            acceptedSnapshot[key] = incomingValue
+            acceptedSnapshot[key] = resolvedValue
             imported += 1
         }
 
