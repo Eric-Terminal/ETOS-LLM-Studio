@@ -383,13 +383,20 @@ struct ChatExportFormatsView: View {
         let bounds = WKInterfaceDevice.current().screenBounds
         let currentBackground = appConfig.currentBackgroundImage
         let backgroundURL: URL?
+        let backgroundCrop: NormalizedBackgroundCrop?
         if appConfig.enableBackground,
            !currentBackground.isEmpty,
            !ConfigLoader.isVideoBackgroundFile(currentBackground) {
             backgroundURL = ConfigLoader.getBackgroundsDirectory()
                 .appendingPathComponent(currentBackground)
+            backgroundCrop = BackgroundImageCropConfigurationStore.crop(
+                for: currentBackground,
+                role: .watch,
+                store: appConfig
+            )
         } else {
             backgroundURL = nil
+            backgroundCrop = nil
         }
 
         let enableLiquidGlass: Bool
@@ -410,6 +417,7 @@ struct ChatExportFormatsView: View {
             appLanguage: appConfig.appLanguage,
             sizeCategory: sizeCategory,
             backgroundImageURL: backgroundURL,
+            backgroundCrop: backgroundCrop,
             backgroundOpacity: WatchBackgroundOpacitySetting.normalized(appConfig.backgroundOpacity),
             backgroundBlurRadius: max(0, appConfig.backgroundBlur),
             backgroundContentMode: appConfig.backgroundContentMode == "fit" ? .fit : .fill,

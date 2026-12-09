@@ -36,6 +36,7 @@ extension ChatViewModel {
         automaticHistoryLoadingEnabled = appConfig.automaticHistoryLoadingEnabled
         lazyLoadMessageCount = appConfig.lazyLoadMessageCount
         currentBackgroundImage = appConfig.currentBackgroundImage
+        syncCurrentBackgroundCrop(shouldRefresh: false)
         enableAutoRotateBackground = appConfig.enableAutoRotateBackground
         enableAutoSessionNaming = appConfig.enableAutoSessionNaming
         enableMemory = appConfig.enableMemory
@@ -178,8 +179,71 @@ extension ChatViewModel {
             .store(in: &cancellables)
     }
 
+    func observeSyncedBackgroundSettings() {
+        let store = AppConfigStore.shared
+        store.$backgroundCropConfigurations
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.syncCurrentBackgroundCrop(shouldRefresh: true)
+            }
+            .store(in: &cancellables)
+
+        store.$currentBackgroundImage
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] next in
+                guard let self, self.currentBackgroundImage != next else { return }
+                self.currentBackgroundImage = next
+            }
+            .store(in: &cancellables)
+
+        store.$enableBackground
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] next in
+                guard let self, self.enableBackground != next else { return }
+                self.enableBackground = next
+            }
+            .store(in: &cancellables)
+
+        store.$backgroundBlur
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] next in
+                guard let self, self.backgroundBlur != next else { return }
+                self.backgroundBlur = next
+            }
+            .store(in: &cancellables)
+
+        store.$backgroundOpacity
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] next in
+                guard let self, self.backgroundOpacity != next else { return }
+                self.backgroundOpacity = next
+            }
+            .store(in: &cancellables)
+
+        store.$backgroundContentMode
+            .removeDuplicates()
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] next in
+                guard let self, self.backgroundContentMode != next else { return }
+                self.backgroundContentMode = next
+            }
+            .store(in: &cancellables)
+    }
+
     func setupSubscriptions() {
         observeUserMessagePreviewCharacterLimit()
+        observeSyncedBackgroundSettings()
         NotificationCenter.default.publisher(for: AppConfigStore.persistentStoreDidLoadNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in

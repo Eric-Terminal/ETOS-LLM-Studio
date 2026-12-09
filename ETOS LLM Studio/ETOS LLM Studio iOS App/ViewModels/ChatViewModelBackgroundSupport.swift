@@ -27,8 +27,35 @@ extension ChatViewModel {
         return ConfigLoader.getBackgroundsDirectory().appendingPathComponent(currentBackgroundImage)
     }
 
+    func syncCurrentBackgroundCrop(shouldRefresh: Bool = true) {
+        let resolved = BackgroundImageCropConfigurationStore.crop(
+            for: currentBackgroundImage,
+            role: .phone
+        )
+        let changed = resolved != currentBackgroundCrop
+        if changed {
+            currentBackgroundCrop = resolved
+        }
+        if !backgroundDisplayTarget.isEmpty, backgroundDisplayTarget.crop != resolved {
+            backgroundDisplayTarget = DisplayImageTarget(
+                size: CGSize(width: backgroundDisplayTarget.width, height: backgroundDisplayTarget.height),
+                scale: 1,
+                fillsBounds: backgroundDisplayTarget.fillsBounds,
+                crop: resolved
+            )
+        }
+        if shouldRefresh && changed {
+            refreshBlurredBackgroundImage()
+        }
+    }
+
     func updateBackgroundDisplayTarget(size: CGSize, scale: CGFloat) {
-        let target = DisplayImageTarget(size: size, scale: scale, fillsBounds: backgroundContentMode == "fill")
+        let target = DisplayImageTarget(
+            size: size,
+            scale: scale,
+            fillsBounds: backgroundContentMode == "fill",
+            crop: currentBackgroundCrop
+        )
         guard !target.isEmpty, target != backgroundDisplayTarget else { return }
         let isResize = currentBackgroundImageBlurredUIImage != nil
         backgroundDisplayTarget = target
@@ -63,7 +90,7 @@ extension ChatViewModel {
             }
             let prepared = await DisplayImageLoader.shared.background(named: expectedName, target: target)
             guard !Task.isCancelled else { return }
-            let cacheName = "\(expectedName)__display_\(target.width)x\(target.height)_\(target.fillsBounds)_\(prepared?.sourceRevision ?? "missing")"
+            let cacheName = "\(expectedName)__display_\(target.cacheKeyFragment)_\(prepared?.sourceRevision ?? "missing")"
             let cacheKey = "\(cacheName)|\(expectedRadius)" as NSString
             if let cached = self?.blurredBackgroundImageCache.object(forKey: cacheKey) {
                 self?.currentBackgroundImageBlurredUIImage = cached
@@ -95,9 +122,15 @@ extension ChatViewModel {
         guard enableBackground, !currentBackgroundImage.isEmpty, !currentBackgroundIsVideo else { return nil }
         let name = currentBackgroundImage
         let radius = backgroundBlur
-        let target = DisplayImageTarget(size: size, scale: scale, fillsBounds: backgroundContentMode == "fill")
+        let crop = BackgroundImageCropConfigurationStore.crop(for: name, role: .phone)
+        let target = DisplayImageTarget(
+            size: size,
+            scale: scale,
+            fillsBounds: backgroundContentMode == "fill",
+            crop: crop
+        )
         let prepared = await DisplayImageLoader.shared.background(named: name, target: target)
-        let cacheName = "\(name)__display_\(target.width)x\(target.height)_\(target.fillsBounds)_\(prepared?.sourceRevision ?? "missing")"
+        let cacheName = "\(name)__display_\(target.cacheKeyFragment)_\(prepared?.sourceRevision ?? "missing")"
         return await Self.renderBackgroundImage(prepared, cacheName: cacheName, radius: radius)
     }
 

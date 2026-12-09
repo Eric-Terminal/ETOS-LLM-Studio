@@ -212,24 +212,46 @@ class ChatViewModel: ObservableObject {
     }
     @Published var enableBackground: Bool = AppConfigStore.shared.enableBackground {
         didSet {
-            AppConfigStore.shared.enableBackground = enableBackground
+            if AppConfigStore.shared.enableBackground != enableBackground {
+                AppConfigStore.shared.enableBackground = enableBackground
+            }
             refreshBlurredBackgroundImage()
         }
     }
     @Published var backgroundBlur: Double = AppConfigStore.shared.backgroundBlur {
         didSet {
-            AppConfigStore.shared.backgroundBlur = backgroundBlur
+            if AppConfigStore.shared.backgroundBlur != backgroundBlur {
+                AppConfigStore.shared.backgroundBlur = backgroundBlur
+            }
             refreshBlurredBackgroundImage()
         }
     }
     @Published var backgroundOpacity: Double = AppConfigStore.shared.backgroundOpacity {
         didSet {
-            AppConfigStore.shared.backgroundOpacity = backgroundOpacity
+            if AppConfigStore.shared.backgroundOpacity != backgroundOpacity {
+                AppConfigStore.shared.backgroundOpacity = backgroundOpacity
+            }
             normalizeBackgroundOpacityIfNeeded()
         }
     }
     @Published var backgroundContentMode: String = AppConfigStore.shared.backgroundContentMode {
-        didSet { AppConfigStore.shared.backgroundContentMode = backgroundContentMode }
+        didSet {
+            if AppConfigStore.shared.backgroundContentMode != backgroundContentMode {
+                AppConfigStore.shared.backgroundContentMode = backgroundContentMode
+            }
+            if !backgroundDisplayTarget.isEmpty {
+                let updatedTarget = DisplayImageTarget(
+                    size: CGSize(width: backgroundDisplayTarget.width, height: backgroundDisplayTarget.height),
+                    scale: 1,
+                    fillsBounds: backgroundContentMode == "fill",
+                    crop: currentBackgroundCrop
+                )
+                if updatedTarget != backgroundDisplayTarget {
+                    backgroundDisplayTarget = updatedTarget
+                    refreshBlurredBackgroundImage()
+                }
+            }
+        }
     }
     @Published var aiTemperature: Double = AppConfigStore.shared.aiTemperature {
         didSet { AppConfigStore.shared.aiTemperature = aiTemperature }
@@ -274,7 +296,10 @@ class ChatViewModel: ObservableObject {
     }
     @Published var currentBackgroundImage: String = AppConfigStore.shared.currentBackgroundImage {
         didSet {
-            AppConfigStore.shared.currentBackgroundImage = currentBackgroundImage
+            if AppConfigStore.shared.currentBackgroundImage != currentBackgroundImage {
+                AppConfigStore.shared.currentBackgroundImage = currentBackgroundImage
+            }
+            syncCurrentBackgroundCrop(shouldRefresh: false)
             refreshBlurredBackgroundImage()
         }
     }
@@ -394,6 +419,10 @@ class ChatViewModel: ObservableObject {
     
     @Published var backgroundImages: [String] = []
     @Published var currentBackgroundImageBlurredUIImage: UIImage?
+    @Published private(set) var currentBackgroundCrop: NormalizedBackgroundCrop? = BackgroundImageCropConfigurationStore.crop(
+        for: AppConfigStore.shared.currentBackgroundImage,
+        role: .watch
+    )
     
     var currentBackgroundIsVideo: Bool {
         ConfigLoader.isVideoBackgroundFile(currentBackgroundImage)
@@ -496,7 +525,8 @@ class ChatViewModel: ObservableObject {
         let device = WKInterfaceDevice.current()
         backgroundDisplayTarget = DisplayImageTarget(
             size: device.screenBounds.size, scale: device.screenScale,
-            fillsBounds: backgroundContentMode == "fill"
+            fillsBounds: backgroundContentMode == "fill",
+            crop: currentBackgroundCrop
         )
         if enableBackground, !currentBackgroundIsVideo {
             currentBackgroundImageBlurredUIImage = ChatBackgroundStartupCache.shared.cachedImage(

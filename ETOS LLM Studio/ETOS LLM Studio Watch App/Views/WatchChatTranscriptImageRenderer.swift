@@ -24,6 +24,7 @@ struct WatchChatTranscriptImageConfiguration: Sendable {
     let appLanguage: String
     let sizeCategory: ContentSizeCategory
     let backgroundImageURL: URL?
+    var backgroundCrop: NormalizedBackgroundCrop? = nil
     let backgroundOpacity: Double
     let backgroundBlurRadius: Double
     let backgroundContentMode: BackgroundContentMode
@@ -54,7 +55,8 @@ enum WatchChatTranscriptImageRenderer {
     ) async throws -> ChatTranscriptExportOutput {
         async let assetsTask = prepareAssets(
             messages: preparedExport.messages,
-            backgroundImageURL: configuration.backgroundImageURL
+            backgroundImageURL: configuration.backgroundImageURL,
+            backgroundCrop: configuration.backgroundCrop
         )
         let preparedRows = try await prepareRows(
             messages: preparedExport.messages,
@@ -279,12 +281,13 @@ enum WatchChatTranscriptImageRenderer {
 
     nonisolated private static func prepareAssets(
         messages: [ChatMessage],
-        backgroundImageURL: URL?
+        backgroundImageURL: URL?,
+        backgroundCrop: NormalizedBackgroundCrop?
     ) async throws -> WatchChatTranscriptPreparedAssets {
         try await Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             let backgroundImage = backgroundImageURL.flatMap {
-                thumbnailImage(at: $0, fallbackData: nil, maximumPixelSize: 1_024)
+                thumbnailImage(at: $0, fallbackData: nil, maximumPixelSize: 1_024, crop: backgroundCrop)
             }
 
             let fileNames = Set(messages.flatMap { $0.imageFileNames ?? [] })
@@ -311,7 +314,8 @@ enum WatchChatTranscriptImageRenderer {
     nonisolated private static func thumbnailImage(
         at url: URL,
         fallbackData: Data?,
-        maximumPixelSize: Int
+        maximumPixelSize: Int,
+        crop: NormalizedBackgroundCrop? = nil
     ) -> UIImage? {
         let source = CGImageSourceCreateWithURL(url as CFURL, nil)
             ?? fallbackData.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
@@ -327,6 +331,12 @@ enum WatchChatTranscriptImageRenderer {
             options as CFDictionary
         ) else {
             return nil
+        }
+        if let crop {
+            let rect = crop.pixelRect(for: CGSize(width: CGFloat(image.width), height: CGFloat(image.height)))
+            if rect.width >= 1, rect.height >= 1, let cropped = image.cropping(to: rect) {
+                return UIImage(cgImage: cropped)
+            }
         }
         return UIImage(cgImage: image)
     }

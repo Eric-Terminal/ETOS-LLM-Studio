@@ -190,8 +190,11 @@ final class MacBackgroundModel: ObservableObject {
                 try Task.checkCancellation()
                 let importedID = try await operation()
                 // 已接受的删除即使遇到锁定也完成配置收尾；备份屏障等待本任务，避免保存悬空选择。
-                if let deletedID, AppConfigStore.shared.currentBackgroundImage == deletedID {
-                    AppConfigStore.shared.currentBackgroundImage = ""
+                if let deletedID {
+                    BackgroundImageCropConfigurationStore.markRemoved(for: deletedID)
+                    if AppConfigStore.shared.currentBackgroundImage == deletedID {
+                        AppConfigStore.shared.currentBackgroundImage = ""
+                    }
                 }
                 NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: self)
                 guard let self, epoch == expectedEpoch, !isSuspended, !Task.isCancelled else { return }

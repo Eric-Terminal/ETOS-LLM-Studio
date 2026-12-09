@@ -2,8 +2,8 @@
 // BackgroundPickerView.swift
 // ============================================================================
 // BackgroundPickerView 界面 (iOS)
-// - 负责该功能在 iOS 端的交互与展示
-// - 遵循项目现有视图结构与状态流
+// - 负责聊天背景的选择、导入、双端比例（手机 / 手表）独立取景裁切与删除
+// - 保存完整正方向原图与归一化双比例裁切参数，切换比例或同步至手表均不丢失取景数据
 // ============================================================================
 
 import SwiftUI
@@ -17,27 +17,35 @@ import AVFoundation
 struct BackgroundPickerView: View {
     let allBackgrounds: [String]
     @Binding var selectedBackground: String
-    
+
+    private struct PendingBackgroundCropSession: Identifiable {
+        let id = UUID()
+        let sourceImage: UIImage
+        /// 为 `nil` 表示导入新图片；非 `nil` 表示重新调整已有背景图的双比例裁切参数。
+        let existingFilename: String?
+        let existingRecord: BackgroundImageCropRecord?
+    }
+
     @State private var backgrounds: [String] = []
+    @State private var phoneCropsByFilename: [String: NormalizedBackgroundCrop] = [:]
     @State private var selectedItem: PhotosPickerItem?
     @State private var isShowingPhotoPicker = false
-    @State private var pendingCropImage: UIImage?
-    @State private var isShowingCropEditor = false
+    @State private var pendingCropSession: PendingBackgroundCropSession?
     @State private var isSaving = false
     @State private var saveErrorMessage: String?
     @State private var deleteCandidate: String?
     @State private var isShowingDeleteConfirmation = false
     @State private var deleteErrorMessage: String?
     @ObservedObject private var appConfig = AppConfigStore.shared
-    
+
     private let gridSpacing: CGFloat = 16
     private let gridPadding: CGFloat = 16
-    
+
     private var selectedCropTarget: BackgroundCropTarget {
         get { BackgroundCropTarget(rawValue: appConfig.backgroundCropTarget) ?? .phone }
         nonmutating set { appConfig.backgroundCropTarget = newValue.rawValue }
     }
-    
+
     var body: some View {
         contentView
             .navigationTitle(NSLocalizedString("选择背景", comment: ""))
@@ -45,7 +53,7 @@ struct BackgroundPickerView: View {
                 id: "settings-background-picker",
                 title: NSLocalizedString("选择背景", comment: "背景选择向导上下文标题"),
                 documents: [GuideDocumentReference(id: "settings-display", title: "Display Settings")],
-                isActive: !isShowingPhotoPicker && !isShowingCropEditor,
+                isActive: !isShowingPhotoPicker && pendingCropSession == nil,
                 settings: backgroundGuideSettings
             )
             .toolbar { addBackgroundToolbar }
@@ -54,6 +62,14 @@ struct BackgroundPickerView: View {
                 guard let newItem else { return }
                 Task {
                     await prepareBackground(from: newItem)
+                }
+            }
+            .onChange(of: appConfig.backgroundCropConfigurations) { _, newValue in
+                refreshPhoneCropSnapshots(rawConfiguration: newValue)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .syncBackgroundsUpdated)) { _ in
+                Task {
+                    await reloadBackgroundList()
                 }
             }
             .alert(NSLocalizedString("无法保存背景", comment: ""), isPresented: saveErrorAlertPresentedBinding) {
@@ -80,8 +96,8 @@ struct BackgroundPickerView: View {
                 Text(deleteErrorMessage ?? "")
             }
             .task {
-                let loaded = ConfigLoader.loadBackgroundImages()
-                backgrounds = loaded.isEmpty ? allBackgrounds : loaded
+                refreshPhoneCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
+                await reloadBackgroundList(useFallbackWhenEmpty: true)
             }
     }
 
@@ -103,57 +119,100 @@ struct BackgroundPickerView: View {
             )
         ]
     }
-    
+
     private var contentView: some View {
         GeometryReader { proxy in
             let previewAspectRatio = BackgroundCropTarget.phone.aspectRatio(in: proxy.size)
             let availableWidth = proxy.size.width - gridPadding * 2
             let itemWidth = max((availableWidth - gridSpacing) / 2, 0)
             let itemHeight = itemWidth / previewAspectRatio
+            let itemSize = CGSize(width: itemWidth, height: itemHeight)
             let columns = [
                 GridItem(.fixed(itemWidth), spacing: gridSpacing),
                 GridItem(.fixed(itemWidth), spacing: gridSpacing)
             ]
-            
+
             ScrollView {
                 LazyVGrid(columns: columns, spacing: gridSpacing) {
                     ForEach(backgrounds, id: \.self) { name in
                         Button {
                             selectedBackground = name
                         } label: {
-                            FileImage(filename: name)
-                                .aspectRatio(previewAspectRatio, contentMode: .fill)
-                                .frame(width: itemWidth, height: itemHeight)
-                                .clipped()
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 14)
-                                        .stroke(selectedBackground == name ? Color.accentColor : .clear, lineWidth: 4)
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 14))
+                            FileImage(
+                                filename: name,
+                                itemSize: itemSize,
+                                crop: phoneCropsByFilename[name]
+                            )
+                            .aspectRatio(previewAspectRatio, contentMode: .fill)
+                            .frame(width: itemWidth, height: itemHeight)
+                            .clipped()
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .stroke(selectedBackground == name ? Color.accentColor : .clear, lineWidth: 4)
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
                         }
                         .buttonStyle(.plain)
                         .contextMenu {
+                            if !ConfigLoader.isVideoBackgroundFile(name) {
+                                Button {
+                                    Task {
+                                        await prepareExistingBackgroundCrop(named: name)
+                                    }
+                                } label: {
+                                    Label(NSLocalizedString("裁切", comment: ""), systemImage: "crop")
+                                }
+                                .disabled(isSaving)
+                            }
                             Button(role: .destructive) {
                                 deleteCandidate = name
                                 isShowingDeleteConfirmation = true
                             } label: {
                                 Label(NSLocalizedString("删除", comment: ""), systemImage: "trash")
                             }
+                            .disabled(isSaving)
                         }
                     }
                 }
                 .padding(.horizontal, gridPadding)
                 .padding(.vertical, gridPadding)
             }
-            .sheet(isPresented: $isShowingCropEditor, onDismiss: {
-                pendingCropImage = nil
+            .sheet(item: $pendingCropSession, onDismiss: {
                 selectedItem = nil
-            }) {
-                cropEditorSheetContent(viewportSize: proxy.size)
+            }) { session in
+                BackgroundCropEditorView(
+                    sourceImage: session.sourceImage,
+                    initialTarget: selectedCropTarget,
+                    viewportSize: proxy.size,
+                    existingRecord: session.existingRecord,
+                    onCancel: {
+                        pendingCropSession = nil
+                        selectedItem = nil
+                    },
+                    onConfirm: { cropRecord, activeTarget in
+                        selectedCropTarget = activeTarget
+                        pendingCropSession = nil
+                        if let existingFilename = session.existingFilename {
+                            Task {
+                                await saveExistingBackgroundCrop(
+                                    filename: existingFilename,
+                                    cropRecord: cropRecord
+                                )
+                            }
+                        } else {
+                            Task {
+                                await saveNewBackground(
+                                    sourceImage: session.sourceImage,
+                                    cropRecord: cropRecord
+                                )
+                            }
+                        }
+                    }
+                )
             }
         }
     }
-    
+
     @ToolbarContentBuilder
     private var addBackgroundToolbar: some ToolbarContent {
         ToolbarItem(placement: .navigationBarTrailing) {
@@ -165,32 +224,7 @@ struct BackgroundPickerView: View {
             .disabled(isSaving)
         }
     }
-    
-    @ViewBuilder
-    private func cropEditorSheetContent(viewportSize: CGSize) -> some View {
-        if let pendingCropImage {
-            BackgroundCropEditorView(
-                sourceImage: pendingCropImage,
-                initialTarget: selectedCropTarget,
-                viewportSize: viewportSize,
-                onCancel: {
-                    isShowingCropEditor = false
-                    selectedItem = nil
-                },
-                onConfirm: { croppedImage, target in
-                    selectedCropTarget = target
-                    isShowingCropEditor = false
-                    Task {
-                        await saveBackground(image: croppedImage)
-                    }
-                }
-            )
-        } else {
-            ProgressView()
-                .presentationDetents([.medium])
-        }
-    }
-    
+
     private var saveErrorAlertPresentedBinding: Binding<Bool> {
         Binding(
             get: { saveErrorMessage != nil },
@@ -201,7 +235,7 @@ struct BackgroundPickerView: View {
             }
         )
     }
-    
+
     private var deleteErrorAlertPresentedBinding: Binding<Bool> {
         Binding(
             get: { deleteErrorMessage != nil },
@@ -212,7 +246,28 @@ struct BackgroundPickerView: View {
             }
         )
     }
-    
+
+    private func reloadBackgroundList(useFallbackWhenEmpty: Bool = false) async {
+        let loaded = await Task.detached(priority: .utility) {
+            ConfigLoader.loadBackgroundImages()
+        }.value
+        await MainActor.run {
+            backgrounds = (useFallbackWhenEmpty && loaded.isEmpty) ? allBackgrounds : loaded
+        }
+    }
+
+    private func refreshPhoneCropSnapshots(rawConfiguration: String) {
+        Task {
+            let crops = await Task.detached(priority: .utility) {
+                BackgroundImageCropConfigurationStore.activeRecords(from: rawConfiguration)
+                    .compactMapValues { $0.phone }
+            }.value
+            await MainActor.run {
+                phoneCropsByFilename = crops
+            }
+        }
+    }
+
     private func prepareBackground(from item: PhotosPickerItem) async {
         if item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) || $0.conforms(to: .video) }) {
             await saveBackgroundVideo(from: item)
@@ -230,23 +285,30 @@ struct BackgroundPickerView: View {
                 isSaving = false
             }
         }
-        
+
         guard let data = try? await item.loadTransferable(type: Data.self) else {
             showSaveError(NSLocalizedString("无法读取图片数据。", comment: ""))
             return
         }
-        guard let image = UIImage(data: data) else {
+        let normalized = await Task.detached(priority: .userInitiated) {
+            UIImage(data: data)?.normalizedForBackgroundEditing()
+        }.value
+        guard let normalized else {
             showSaveError(NSLocalizedString("无法解析图片。", comment: ""))
             return
         }
 
         await MainActor.run {
-            pendingCropImage = image.normalizedForBackgroundEditing()
-            isShowingCropEditor = true
+            pendingCropSession = PendingBackgroundCropSession(
+                sourceImage: normalized,
+                existingFilename: nil,
+                existingRecord: nil
+            )
         }
     }
-    
-    private func saveBackground(image: UIImage) async {
+
+    private func prepareExistingBackgroundCrop(named filename: String) async {
+        guard !ConfigLoader.isVideoBackgroundFile(filename) else { return }
         await MainActor.run {
             isSaving = true
         }
@@ -255,29 +317,98 @@ struct BackgroundPickerView: View {
                 isSaving = false
             }
         }
-        
-        let normalized = image.normalizedForBackgroundEditing()
-        guard let jpegData = normalized.jpegData(compressionQuality: 0.9) else {
-            showSaveError(NSLocalizedString("无法处理图片格式。", comment: ""))
+
+        let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
+        let original = await DisplayImageLoader.shared.original(at: url)
+        let normalized = await Task.detached(priority: .userInitiated) {
+            original?.normalizedForBackgroundEditing()
+        }.value
+        guard let normalized else {
+            showSaveError(NSLocalizedString("无法解析图片。", comment: ""))
             return
         }
-        
-        ConfigLoader.setupBackgroundsDirectory()
-        let filename = "background-\(UUID().uuidString).jpg"
-        let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
-        
-        do {
-            try jpegData.write(to: url, options: [.atomic])
-        } catch {
+
+        await MainActor.run {
+            let existingRecord = BackgroundImageCropConfigurationStore.record(for: filename, store: appConfig)
+            pendingCropSession = PendingBackgroundCropSession(
+                sourceImage: normalized,
+                existingFilename: filename,
+                existingRecord: existingRecord
+            )
+        }
+    }
+
+    private func saveNewBackground(
+        sourceImage: UIImage,
+        cropRecord: BackgroundImageCropRecord
+    ) async {
+        await MainActor.run {
+            isSaving = true
+        }
+        defer {
+            Task { @MainActor in
+                isSaving = false
+            }
+        }
+
+        let encodedResult = await Task.detached(priority: .userInitiated) { () -> Result<String, Error> in
+            let normalized = sourceImage.normalizedForBackgroundEditing()
+            guard let jpegData = normalized.jpegData(compressionQuality: 0.92) else {
+                return .failure(BackgroundWriteError.invalidImageEncoding)
+            }
+            ConfigLoader.setupBackgroundsDirectory()
+            let filename = "background-\(UUID().uuidString).jpg"
+            let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
+            do {
+                try jpegData.write(to: url, options: [.atomic])
+                return .success(filename)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        let filename: String
+        switch encodedResult {
+        case .success(let savedName):
+            filename = savedName
+        case .failure(let error as BackgroundWriteError):
+            showSaveError(error.localizedMessage)
+            return
+        case .failure(let error):
             showSaveError(String(format: NSLocalizedString("保存失败：%@", comment: ""), error.localizedDescription))
             return
         }
-        
+
+        let updatedList = await Task.detached(priority: .utility) {
+            ConfigLoader.loadBackgroundImages()
+        }.value
+
         await MainActor.run {
-            pendingCropImage = nil
+            BackgroundImageCropConfigurationStore.saveRecord(cropRecord, for: filename, store: appConfig)
+            refreshPhoneCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
             selectedBackground = filename
-            backgrounds = ConfigLoader.loadBackgroundImages()
+            backgrounds = updatedList
             NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
+            selectedItem = nil
+        }
+    }
+
+    private func saveExistingBackgroundCrop(
+        filename: String,
+        cropRecord: BackgroundImageCropRecord
+    ) async {
+        let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
+        let exists = await Task.detached(priority: .utility) {
+            FileManager.default.fileExists(atPath: url.path)
+        }.value
+        guard exists else {
+            showSaveError(NSLocalizedString("无法读取图片数据。", comment: ""))
+            return
+        }
+
+        await MainActor.run {
+            BackgroundImageCropConfigurationStore.saveRecord(cropRecord, for: filename, store: appConfig)
+            refreshPhoneCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
             selectedItem = nil
         }
     }
@@ -304,23 +435,29 @@ struct BackgroundPickerView: View {
             return
         }
 
-        ConfigLoader.setupBackgroundsDirectory()
-        let filename = "background-\(UUID().uuidString).\(fileExtension)"
-        let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
+        let copyResult = await Task.detached(priority: .userInitiated) { () -> Result<(String, [String]), Error> in
+            ConfigLoader.setupBackgroundsDirectory()
+            let filename = "background-\(UUID().uuidString).\(fileExtension)"
+            let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
+            do {
+                try FileManager.default.copyItem(at: video.url, to: url)
+                return .success((filename, ConfigLoader.loadBackgroundImages()))
+            } catch {
+                return .failure(error)
+            }
+        }.value
 
-        do {
-            try FileManager.default.copyItem(at: video.url, to: url)
-        } catch {
+        switch copyResult {
+        case .success(let (filename, updatedList)):
+            await MainActor.run {
+                pendingCropSession = nil
+                selectedBackground = filename
+                backgrounds = updatedList
+                NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
+                selectedItem = nil
+            }
+        case .failure(let error):
             showSaveError(String(format: NSLocalizedString("保存失败：%@", comment: ""), error.localizedDescription))
-            return
-        }
-
-        await MainActor.run {
-            pendingCropImage = nil
-            selectedBackground = filename
-            backgrounds = ConfigLoader.loadBackgroundImages()
-            NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
-            selectedItem = nil
         }
     }
 
@@ -335,8 +472,13 @@ struct BackgroundPickerView: View {
             return
         }
 
+        let updated = await Task.detached(priority: .utility) {
+            ConfigLoader.loadBackgroundImages()
+        }.value
+
         await MainActor.run {
-            let updated = ConfigLoader.loadBackgroundImages()
+            BackgroundImageCropConfigurationStore.markRemoved(for: name, store: appConfig)
+            refreshPhoneCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
             backgrounds = updated
             if !updated.contains(selectedBackground) {
                 selectedBackground = updated.first ?? ""
@@ -344,22 +486,41 @@ struct BackgroundPickerView: View {
             NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
         }
     }
-    
+
     @MainActor
     private func showSaveError(_ message: String) {
         saveErrorMessage = message
-        pendingCropImage = nil
-        isShowingCropEditor = false
+        pendingCropSession = nil
         selectedItem = nil
     }
 }
 
-enum BackgroundCropTarget: String, CaseIterable, Identifiable {
+private enum BackgroundWriteError: Error {
+    case invalidImageEncoding
+
+    var localizedMessage: String {
+        switch self {
+        case .invalidImageEncoding:
+            return NSLocalizedString("无法处理图片格式。", comment: "")
+        }
+    }
+}
+
+enum BackgroundCropTarget: String, CaseIterable, Identifiable, Sendable {
     case phone
     case watch
-    
+
     var id: String { rawValue }
-    
+
+    var role: BackgroundCropTargetRole {
+        switch self {
+        case .phone:
+            return .phone
+        case .watch:
+            return .watch
+        }
+    }
+
     var title: String {
         switch self {
         case .phone:
@@ -368,52 +529,124 @@ enum BackgroundCropTarget: String, CaseIterable, Identifiable {
             return NSLocalizedString("手表比例", comment: "")
         }
     }
-    
+
     func aspectRatio(in viewportSize: CGSize) -> CGFloat {
         switch self {
         case .phone:
             return max(viewportSize.width, 1) / max(viewportSize.height, 1)
         case .watch:
-            return 0.82
+            return CGFloat(NormalizedBackgroundCrop.watchDefaultAspectRatio)
         }
+    }
+}
+
+/// 裁切编辑器的双比例独立草稿状态。
+/// - 手机比例与手表比例各自持有独立的归一化缩放和偏移，来回切换不会互相覆盖或夹断。
+struct BackgroundCropDraftState: Equatable, Sendable {
+    var selectedTarget: BackgroundCropTarget
+    var phone: NormalizedBackgroundCrop
+    var watch: NormalizedBackgroundCrop
+
+    init(
+        initialTarget: BackgroundCropTarget,
+        viewportSize: CGSize,
+        existingRecord: BackgroundImageCropRecord? = nil
+    ) {
+        let phoneAspect = Double(BackgroundCropTarget.phone.aspectRatio(in: viewportSize))
+        let watchAspect = Double(BackgroundCropTarget.watch.aspectRatio(in: viewportSize))
+        self.selectedTarget = initialTarget
+
+        if let existingPhone = existingRecord?.phone {
+            self.phone = existingPhone.withAspectRatio(phoneAspect)
+        } else {
+            self.phone = NormalizedBackgroundCrop(aspectRatio: phoneAspect)
+        }
+
+        if let existingWatch = existingRecord?.watch {
+            self.watch = existingWatch.withAspectRatio(watchAspect)
+        } else {
+            self.watch = NormalizedBackgroundCrop(aspectRatio: watchAspect)
+        }
+    }
+
+    subscript(target: BackgroundCropTarget) -> NormalizedBackgroundCrop {
+        get {
+            switch target {
+            case .phone:
+                return phone
+            case .watch:
+                return watch
+            }
+        }
+        set {
+            switch target {
+            case .phone:
+                phone = newValue
+            case .watch:
+                watch = newValue
+            }
+        }
+    }
+
+    var activeCrop: NormalizedBackgroundCrop {
+        get { self[selectedTarget] }
+        set { self[selectedTarget] = newValue }
+    }
+
+    /// 折叠屏展开或分屏变化时仅更新手机取景比例，保留已调好的归一化位置且不影响手表比例。
+    mutating func updateViewportSize(_ viewportSize: CGSize) {
+        let phoneAspect = Double(BackgroundCropTarget.phone.aspectRatio(in: viewportSize))
+        phone = phone.withAspectRatio(phoneAspect)
+    }
+
+    /// 仅重置当前正在编辑的比例的位置与缩放，保留另一比例的取景结果。
+    mutating func resetSelectedTarget() {
+        activeCrop = activeCrop.resettingPlacement()
+    }
+
+    func makeRecord(updatedAt: TimeInterval = Date().timeIntervalSince1970) -> BackgroundImageCropRecord {
+        BackgroundImageCropRecord(phone: phone, watch: watch, updatedAt: updatedAt)
     }
 }
 
 private struct BackgroundCropEditorView: View {
     let sourceImage: UIImage
-    let initialTarget: BackgroundCropTarget
     let viewportSize: CGSize
     let onCancel: () -> Void
-    let onConfirm: (UIImage, BackgroundCropTarget) -> Void
+    let onConfirm: (BackgroundImageCropRecord, BackgroundCropTarget) -> Void
     @Environment(\.colorScheme) private var colorScheme
-    
-    @State private var selectedTarget: BackgroundCropTarget
+
+    @State private var draft: BackgroundCropDraftState
     @State private var guideViewportSize: CGSize
-    @State private var zoomScale: CGFloat = 1
-    @State private var imageOffset: CGSize = .zero
     @GestureState private var dragTranslation: CGSize = .zero
     @GestureState private var pinchScale: CGFloat = 1
-    
+
     init(
         sourceImage: UIImage,
         initialTarget: BackgroundCropTarget,
         viewportSize: CGSize,
+        existingRecord: BackgroundImageCropRecord?,
         onCancel: @escaping () -> Void,
-        onConfirm: @escaping (UIImage, BackgroundCropTarget) -> Void
+        onConfirm: @escaping (BackgroundImageCropRecord, BackgroundCropTarget) -> Void
     ) {
         self.sourceImage = sourceImage
-        self.initialTarget = initialTarget
         self.viewportSize = viewportSize
         self.onCancel = onCancel
         self.onConfirm = onConfirm
-        _selectedTarget = State(initialValue: initialTarget)
+        _draft = State(
+            initialValue: BackgroundCropDraftState(
+                initialTarget: initialTarget,
+                viewportSize: viewportSize,
+                existingRecord: existingRecord
+            )
+        )
         _guideViewportSize = State(initialValue: viewportSize)
     }
-    
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 12) {
-                Picker(NSLocalizedString("裁切比例", comment: ""), selection: $selectedTarget) {
+                Picker(NSLocalizedString("裁切比例", comment: ""), selection: $draft.selectedTarget) {
                     ForEach(BackgroundCropTarget.allCases) { target in
                         Text(target.title).tag(target)
                     }
@@ -421,50 +654,60 @@ private struct BackgroundCropEditorView: View {
                 .pickerStyle(.segmented)
                 .tint(.blue)
                 .padding(.horizontal)
-                
-                Text(NSLocalizedString("拖动和缩放以调整取景范围", comment: ""))
+
+                HStack {
+                    Text(NSLocalizedString("拖动和缩放以调整取景范围", comment: ""))
+                        .etFont(.footnote)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button(NSLocalizedString("重置位置与缩放", comment: "")) {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            draft.resetSelectedTarget()
+                        }
+                    }
                     .etFont(.footnote)
-                    .foregroundStyle(.secondary)
-                
+                    .disabled(isActiveCropDefaultPlacement)
+                }
+                .padding(.horizontal)
+
                 GeometryReader { proxy in
                     let canvasSize = proxy.size
-                    let cropRect = cropRect(in: canvasSize, aspectRatio: selectedTarget.aspectRatio(in: viewportSize))
-                    let currentScale = combinedScale
-                    let renderedSize = renderedImageSize(for: cropRect, scale: currentScale)
-                    let effectiveOffset = effectiveOffset(for: renderedSize, cropRect: cropRect)
-                    
+                    let targetAspect = draft.selectedTarget.aspectRatio(in: viewportSize)
+                    let cropRect = cropRect(in: canvasSize, aspectRatio: targetAspect)
+                    let zoomedCrop = draft.activeCrop.applyingZoomMultiplier(Double(pinchScale))
+                    let zoomedUnit = zoomedCrop.unitRect(for: sourceImage.size)
+                    let renderedSize = CGSize(
+                        width: cropRect.width / max(zoomedUnit.width, 0.0001),
+                        height: cropRect.height / max(zoomedUnit.height, 0.0001)
+                    )
+                    let effectiveCrop = zoomedCrop.moved(
+                        by: dragTranslation,
+                        displayedImageSize: renderedSize,
+                        sourceSize: sourceImage.size
+                    )
+                    let effectiveUnit = effectiveCrop.unitRect(for: sourceImage.size)
+
                     ZStack {
                         cropCanvasBackground
                             .ignoresSafeArea()
-                        
+
                         Image(uiImage: sourceImage)
                             .resizable()
                             .frame(width: renderedSize.width, height: renderedSize.height)
                             .position(
-                                x: cropRect.midX + effectiveOffset.width,
-                                y: cropRect.midY + effectiveOffset.height
+                                x: cropRect.midX + (0.5 - effectiveUnit.midX) * renderedSize.width,
+                                y: cropRect.midY + (0.5 - effectiveUnit.midY) * renderedSize.height
                             )
                             .gesture(editingGesture(cropRect: cropRect))
                             .simultaneousGesture(
                                 TapGesture(count: 2)
                                     .onEnded {
                                         withAnimation(.easeInOut(duration: 0.2)) {
-                                            zoomScale = 1
-                                            imageOffset = .zero
+                                            draft.resetSelectedTarget()
                                         }
                                     }
                             )
-                            .onChange(of: selectedTarget) { _, _ in
-                                imageOffset = clampOffset(imageOffset, renderedSize: renderedSize, cropRect: cropRect)
-                            }
-                            .onChange(of: zoomScale) { _, _ in
-                                imageOffset = clampOffset(imageOffset, renderedSize: renderedSize, cropRect: cropRect)
-                            }
-                            .onChange(of: cropRect) { _, _ in
-                                // 折叠或分屏会改变取景比例，沿用缩放并把焦点约束在新裁切范围内。
-                                imageOffset = clampOffset(imageOffset, renderedSize: renderedSize, cropRect: cropRect)
-                            }
-                        
+
                         cropOverlay(canvasSize: canvasSize, cropRect: cropRect)
                             .allowsHitTesting(false)
                     }
@@ -473,19 +716,13 @@ private struct BackgroundCropEditorView: View {
                     .padding(.bottom, 8)
                     .drawingGroup()
                     .compositingGroup()
-                    .onAppear {
-                        imageOffset = clampOffset(imageOffset, renderedSize: renderedSize, cropRect: cropRect)
-                    }
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
                             Button(NSLocalizedString("取消", comment: ""), action: onCancel)
                         }
                         ToolbarItem(placement: .topBarTrailing) {
                             Button(NSLocalizedString("保存", comment: "")) {
-                                guard let output = makeCroppedImage(cropRect: cropRect, renderedSize: renderedSize, offset: effectiveOffset) else {
-                                    return
-                                }
-                                onConfirm(output, selectedTarget)
+                                onConfirm(draft.makeRecord(), draft.selectedTarget)
                             }
                         }
                     }
@@ -500,7 +737,13 @@ private struct BackgroundCropEditorView: View {
                 documents: [GuideDocumentReference(id: "settings-display", title: "Display Settings")],
                 settings: [
                     .readOnly("crop_target", label: NSLocalizedString("裁切比例", comment: ""), value: {
-                        .string(selectedTarget.rawValue)
+                        .string(draft.selectedTarget.rawValue)
+                    }),
+                    .readOnly("phone_crop", label: NSLocalizedString("手机比例", comment: ""), value: {
+                        Self.guideJSONValue(for: draft.phone)
+                    }),
+                    .readOnly("watch_crop", label: NSLocalizedString("手表比例", comment: ""), value: {
+                        Self.guideJSONValue(for: draft.watch)
                     }),
                     .readOnly("preview_size", label: NSLocalizedString("预览", comment: ""), value: {
                         .dictionary([
@@ -515,93 +758,88 @@ private struct BackgroundCropEditorView: View {
             )
             .onChange(of: viewportSize) { _, newSize in
                 guideViewportSize = newSize
+                draft.updateViewportSize(newSize)
             }
         }
         .presentationDragIndicator(.visible)
         .presentationDetents([.large])
     }
-    
+
+    private var isActiveCropDefaultPlacement: Bool {
+        let active = draft.activeCrop
+        return active.zoom == 1.0 && active.horizontal == 0.5 && active.vertical == 0.5
+    }
+
+    private static func guideJSONValue(for crop: NormalizedBackgroundCrop) -> JSONValue {
+        .dictionary([
+            "aspect_ratio": .double(crop.aspectRatio),
+            "zoom": .double(crop.zoom),
+            "horizontal": .double(crop.horizontal),
+            "vertical": .double(crop.vertical)
+        ])
+    }
+
     private var editorPageBackground: Color {
         Color(uiColor: .systemBackground)
     }
-    
+
     private var cropCanvasBackground: Color {
         if colorScheme == .dark {
             return Color.black.opacity(0.9)
         }
         return Color(uiColor: .systemBackground)
     }
-    
+
     private var cropMaskColor: Color {
         if colorScheme == .dark {
             return Color.black.opacity(0.5)
         }
         return Color.white.opacity(0.7)
     }
-    
+
     private var cropBorderColor: Color {
         if colorScheme == .dark {
             return .white.opacity(0.95)
         }
         return Color(uiColor: .label).opacity(0.8)
     }
-    
-    private var combinedScale: CGFloat {
-        min(max(zoomScale * pinchScale, 1), 6)
-    }
-    
-    private func renderedImageSize(for cropRect: CGRect, scale: CGFloat) -> CGSize {
-        let baseScale = max(cropRect.width / sourceImage.size.width, cropRect.height / sourceImage.size.height)
-        return CGSize(
-            width: sourceImage.size.width * baseScale * scale,
-            height: sourceImage.size.height * baseScale * scale
-        )
-    }
-    
+
     private func editingGesture(cropRect: CGRect) -> some Gesture {
         let drag = DragGesture()
             .updating($dragTranslation) { value, state, _ in
                 state = value.translation
             }
             .onEnded { value in
-                let next = CGSize(
-                    width: imageOffset.width + value.translation.width,
-                    height: imageOffset.height + value.translation.height
+                let zoomed = draft.activeCrop.applyingZoomMultiplier(Double(pinchScale))
+                let unit = zoomed.unitRect(for: sourceImage.size)
+                let renderedSize = CGSize(
+                    width: cropRect.width / max(unit.width, 0.0001),
+                    height: cropRect.height / max(unit.height, 0.0001)
                 )
-                let renderedSize = renderedImageSize(for: cropRect, scale: combinedScale)
-                imageOffset = clampOffset(next, renderedSize: renderedSize, cropRect: cropRect)
+                let moved = zoomed.moved(
+                    by: value.translation,
+                    displayedImageSize: renderedSize,
+                    sourceSize: sourceImage.size
+                )
+                draft.activeCrop = NormalizedBackgroundCrop(
+                    aspectRatio: draft.activeCrop.aspectRatio,
+                    zoom: draft.activeCrop.zoom,
+                    horizontal: moved.horizontal,
+                    vertical: moved.vertical
+                )
             }
-        
+
         let pinch = MagnificationGesture()
             .updating($pinchScale) { value, state, _ in
                 state = value
             }
             .onEnded { value in
-                zoomScale = min(max(zoomScale * value, 1), 6)
-                let renderedSize = renderedImageSize(for: cropRect, scale: zoomScale)
-                imageOffset = clampOffset(imageOffset, renderedSize: renderedSize, cropRect: cropRect)
+                draft.activeCrop = draft.activeCrop.applyingZoomMultiplier(Double(value))
             }
-        
+
         return drag.simultaneously(with: pinch)
     }
-    
-    private func effectiveOffset(for renderedSize: CGSize, cropRect: CGRect) -> CGSize {
-        let merged = CGSize(
-            width: imageOffset.width + dragTranslation.width,
-            height: imageOffset.height + dragTranslation.height
-        )
-        return clampOffset(merged, renderedSize: renderedSize, cropRect: cropRect)
-    }
-    
-    private func clampOffset(_ offset: CGSize, renderedSize: CGSize, cropRect: CGRect) -> CGSize {
-        let maxX = max((renderedSize.width - cropRect.width) / 2, 0)
-        let maxY = max((renderedSize.height - cropRect.height) / 2, 0)
-        return CGSize(
-            width: min(max(offset.width, -maxX), maxX),
-            height: min(max(offset.height, -maxY), maxY)
-        )
-    }
-    
+
     private func cropRect(in size: CGSize, aspectRatio: CGFloat) -> CGRect {
         // 给裁切框预留足够安全边距，避免边框贴边被裁掉。
         // 手表比例更接近正方形，优先加大水平边距，确保左右边框始终可见。
@@ -609,7 +847,7 @@ private struct BackgroundCropEditorView: View {
         let verticalInset: CGFloat = aspectRatio > 0.7 ? 24 : 20
         let maxWidth = max(size.width - horizontalInset * 2, 1)
         let maxHeight = max(size.height - verticalInset * 2, 1)
-        
+
         let widthBasedHeight = maxWidth / aspectRatio
         let cropSize: CGSize
         if widthBasedHeight <= maxHeight {
@@ -617,14 +855,14 @@ private struct BackgroundCropEditorView: View {
         } else {
             cropSize = CGSize(width: maxHeight * aspectRatio, height: maxHeight)
         }
-        
+
         let origin = CGPoint(
             x: (size.width - cropSize.width) / 2,
             y: (size.height - cropSize.height) / 2
         )
         return CGRect(origin: origin, size: cropSize)
     }
-    
+
     @ViewBuilder
     private func cropOverlay(canvasSize: CGSize, cropRect: CGRect) -> some View {
         ZStack {
@@ -637,65 +875,32 @@ private struct BackgroundCropEditorView: View {
                 )
             }
             .fill(cropMaskColor, style: FillStyle(eoFill: true))
-            
+
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .strokeBorder(cropBorderColor, lineWidth: 2)
                 .frame(width: cropRect.width, height: cropRect.height)
                 .position(x: cropRect.midX, y: cropRect.midY)
         }
     }
-    
-    private func makeCroppedImage(cropRect: CGRect, renderedSize: CGSize, offset: CGSize) -> UIImage? {
-        guard let cgImage = sourceImage.cgImage else { return nil }
-        
-        let imageFrame = CGRect(
-            x: cropRect.midX + offset.width - renderedSize.width / 2,
-            y: cropRect.midY + offset.height - renderedSize.height / 2,
-            width: renderedSize.width,
-            height: renderedSize.height
-        )
-        
-        let cropInPoints = CGRect(
-            x: (cropRect.minX - imageFrame.minX) / renderedSize.width * sourceImage.size.width,
-            y: (cropRect.minY - imageFrame.minY) / renderedSize.height * sourceImage.size.height,
-            width: cropRect.width / renderedSize.width * sourceImage.size.width,
-            height: cropRect.height / renderedSize.height * sourceImage.size.height
-        )
-        
-        let boundedPoints = cropInPoints.intersection(CGRect(origin: .zero, size: sourceImage.size))
-        guard !boundedPoints.isNull, boundedPoints.width > 1, boundedPoints.height > 1 else { return nil }
-        
-        let pxPerPointX = CGFloat(cgImage.width) / sourceImage.size.width
-        let pxPerPointY = CGFloat(cgImage.height) / sourceImage.size.height
-        var pixelRect = CGRect(
-            x: boundedPoints.origin.x * pxPerPointX,
-            y: boundedPoints.origin.y * pxPerPointY,
-            width: boundedPoints.width * pxPerPointX,
-            height: boundedPoints.height * pxPerPointY
-        ).integral
-        pixelRect = pixelRect.intersection(CGRect(x: 0, y: 0, width: CGFloat(cgImage.width), height: CGFloat(cgImage.height)))
-        
-        guard pixelRect.width > 1, pixelRect.height > 1, let croppedCGImage = cgImage.cropping(to: pixelRect) else {
-            return nil
-        }
-        
-        return UIImage(cgImage: croppedCGImage, scale: sourceImage.scale, orientation: .up)
-    }
 }
 
 private extension UIImage {
-    func normalizedForBackgroundEditing() -> UIImage {
-        guard size.width > 0, size.height > 0 else { return self }
-        
-        if imageOrientation == .up, cgImage != nil {
+    nonisolated func normalizedForBackgroundEditing() -> UIImage {
+        let pixelSize = CGSize(width: size.width * scale, height: size.height * scale)
+        guard pixelSize.width > 0, pixelSize.height > 0 else { return self }
+
+        if imageOrientation == .up, scale == 1, cgImage != nil {
             return self
         }
-        
+        if imageOrientation == .up, let cgImage {
+            return UIImage(cgImage: cgImage, scale: 1, orientation: .up)
+        }
+
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
-        let renderer = UIGraphicsImageRenderer(size: size, format: format)
+        let renderer = UIGraphicsImageRenderer(size: pixelSize, format: format)
         return renderer.image { _ in
-            draw(in: CGRect(origin: .zero, size: size))
+            draw(in: CGRect(origin: .zero, size: pixelSize))
         }
     }
 }
@@ -719,9 +924,23 @@ private struct PickedBackgroundVideo: Transferable {
 
 private struct FileImage: View {
     let filename: String
+    let itemSize: CGSize
+    let crop: NormalizedBackgroundCrop?
+    @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
-    
+
+    private struct LoadKey: Equatable {
+        let filename: String
+        let target: DisplayImageTarget
+    }
+
     var body: some View {
+        let target = DisplayImageTarget(
+            size: CGSize(width: max(itemSize.width, 1), height: max(itemSize.height, 1)),
+            scale: max(displayScale, 1),
+            fillsBounds: true,
+            crop: crop
+        )
         Group {
             if let image {
                 ZStack {
@@ -743,27 +962,37 @@ private struct FileImage: View {
                 }
             }
         }
-        .task {
-            await loadImage()
-        }
-    }
-    
-    private func loadImage() async {
-        let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
-        let loaded = ConfigLoader.isVideoBackgroundFile(filename)
-            ? Self.makeVideoThumbnail(from: url)
-            : UIImage(contentsOfFile: url.path)
-        if let loaded {
-            await MainActor.run {
-                image = loaded
-            }
+        .task(id: LoadKey(filename: filename, target: target)) {
+            await loadImage(target: target)
         }
     }
 
-    private static func makeVideoThumbnail(from url: URL) -> UIImage? {
+    private func loadImage(target: DisplayImageTarget) async {
+        if ConfigLoader.isVideoBackgroundFile(filename) {
+            let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
+            let maxPixelSize = CGSize(width: CGFloat(target.width), height: CGFloat(target.height))
+            let loaded = await Task.detached(priority: .utility) {
+                Self.makeVideoThumbnail(from: url, maximumSize: maxPixelSize)
+            }.value
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                image = loaded
+            }
+            return
+        }
+
+        let prepared = await DisplayImageLoader.shared.background(named: filename, target: target)
+        guard !Task.isCancelled else { return }
+        await MainActor.run {
+            image = prepared?.image
+        }
+    }
+
+    nonisolated private static func makeVideoThumbnail(from url: URL, maximumSize: CGSize) -> UIImage? {
         let asset = AVAsset(url: url)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = maximumSize
         guard let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) else {
             return nil
         }

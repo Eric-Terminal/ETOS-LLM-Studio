@@ -34,6 +34,7 @@ struct BackgroundPickerView: View {
     @State private var importDownloadProgress: SyncPackageDownloadProgress?
     @State private var importErrorMessage: String?
     @State private var backgroundSourceHistory: [String] = []
+    @State private var watchCropsByFilename: [String: NormalizedBackgroundCrop] = [:]
     @ObservedObject private var appConfig = AppConfigStore.shared
     
     // MARK: - 私有属性
@@ -65,7 +66,11 @@ struct BackgroundPickerView: View {
                             Button(action: {
                                 selectedBackground = bgName
                             }) {
-                                FileImage(filename: bgName)
+                                FileImage(
+                                    filename: bgName,
+                                    itemSize: CGSize(width: itemWidth, height: itemHeight),
+                                    crop: watchCropsByFilename[bgName]
+                                )
                                     .aspectRatio(previewAspectRatio, contentMode: .fill)
                                     .frame(width: itemWidth, height: itemHeight)
                                     .clipped()
@@ -185,8 +190,12 @@ struct BackgroundPickerView: View {
         .onChange(of: appConfig.watchAttachmentLastSource) { _, _ in
             refreshBackgroundSourceHistory()
         }
+        .onChange(of: appConfig.backgroundCropConfigurations) { _, newValue in
+            refreshWatchCropSnapshots(rawConfiguration: newValue)
+        }
         .task {
             refreshBackgroundSourceHistory()
+            refreshWatchCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
             let loaded = await Task.detached(priority: .utility) {
                 ConfigLoader.loadBackgroundImages()
             }.value
@@ -307,6 +316,18 @@ struct BackgroundPickerView: View {
         }
     }
     
+    private func refreshWatchCropSnapshots(rawConfiguration: String) {
+        Task {
+            let crops = await Task.detached(priority: .utility) {
+                BackgroundImageCropConfigurationStore.activeRecords(from: rawConfiguration)
+                    .compactMapValues { $0.watch }
+            }.value
+            await MainActor.run {
+                watchCropsByFilename = crops
+            }
+        }
+    }
+
     private func deleteBackground(named name: String) async {
         let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(name)
         do {
@@ -319,6 +340,7 @@ struct BackgroundPickerView: View {
         }
 
         await MainActor.run {
+            BackgroundImageCropConfigurationStore.markRemoved(for: name, store: appConfig)
             backgrounds.removeAll { $0 == name }
             if selectedBackground == name {
                 selectedBackground = backgrounds.first ?? ""
@@ -489,10 +511,23 @@ private enum WatchBackgroundImportError: LocalizedError {
 /// 一个辅助视图，用于从文件系统异步加载和显示图像。
 private struct FileImage: View {
     let filename: String
+    let itemSize: CGSize
+    let crop: NormalizedBackgroundCrop?
     
     @State private var uiImage: UIImage? = nil
+
+    private struct LoadKey: Equatable {
+        let filename: String
+        let target: DisplayImageTarget
+    }
     
     var body: some View {
+        let target = DisplayImageTarget(
+            size: CGSize(width: max(itemSize.width, 1), height: max(itemSize.height, 1)),
+            scale: max(WKInterfaceDevice.current().screenScale, 1),
+            fillsBounds: true,
+            crop: crop
+        )
         Group {
             if let image = uiImage {
                 ZStack {
@@ -515,19 +550,22 @@ private struct FileImage: View {
                 }
             }
         }
-        .task {
-            await loadImage()
+        .task(id: LoadKey(filename: filename, target: target)) {
+            await loadImage(target: target)
         }
     }
     
-    private func loadImage() async {
-        let fileURL = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
-        // watchOS 不支持视频背景，只加载静态图片
-        let image = UIImage(contentsOfFile: fileURL.path)
-        if let image {
+    private func loadImage(target: DisplayImageTarget) async {
+        guard !ConfigLoader.isVideoBackgroundFile(filename) else {
             await MainActor.run {
-                self.uiImage = image
+                self.uiImage = nil
             }
+            return
+        }
+        let prepared = await DisplayImageLoader.shared.background(named: filename, target: target)
+        guard !Task.isCancelled else { return }
+        await MainActor.run {
+            self.uiImage = prepared?.image
         }
     }
 }

@@ -173,7 +173,8 @@ extension ChatView {
             }
             .task(id: DisplayImageTarget(
                 size: geometry.size, scale: displayScale,
-                fillsBounds: viewModel.backgroundContentMode == "fill"
+                fillsBounds: viewModel.backgroundContentMode == "fill",
+                crop: viewModel.currentBackgroundCrop
             )) {
                 viewModel.updateBackgroundDisplayTarget(size: geometry.size, scale: displayScale)
             }
