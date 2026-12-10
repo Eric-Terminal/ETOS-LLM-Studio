@@ -381,23 +381,6 @@ struct ChatExportFormatsView: View {
 
     private var transcriptImageConfiguration: WatchChatTranscriptImageConfiguration {
         let bounds = WKInterfaceDevice.current().screenBounds
-        let currentBackground = appConfig.currentBackgroundImage
-        let backgroundURL: URL?
-        let backgroundCrop: NormalizedBackgroundCrop?
-        if appConfig.enableBackground,
-           !currentBackground.isEmpty,
-           !ConfigLoader.isVideoBackgroundFile(currentBackground) {
-            backgroundURL = ConfigLoader.getBackgroundsDirectory()
-                .appendingPathComponent(currentBackground)
-            backgroundCrop = BackgroundImageCropConfigurationStore.crop(
-                for: currentBackground,
-                role: .watch,
-                store: appConfig
-            )
-        } else {
-            backgroundURL = nil
-            backgroundCrop = nil
-        }
 
         let enableLiquidGlass: Bool
         if #available(watchOS 26.0, *) {
@@ -416,12 +399,13 @@ struct ChatExportFormatsView: View {
             prefersDarkAppearance: colorScheme == .dark,
             appLanguage: appConfig.appLanguage,
             sizeCategory: sizeCategory,
-            backgroundImageURL: backgroundURL,
-            backgroundCrop: backgroundCrop,
+            // watchOS 导出长图不附带自定义背景，保持原生纯黑底色与清晰气泡对比。
+            backgroundImageURL: nil,
+            backgroundCrop: nil,
             backgroundOpacity: WatchBackgroundOpacitySetting.normalized(appConfig.backgroundOpacity),
             backgroundBlurRadius: max(0, appConfig.backgroundBlur),
             backgroundContentMode: appConfig.backgroundContentMode == "fit" ? .fit : .fill,
-            enableBackground: appConfig.enableBackground,
+            enableBackground: false,
             enableMarkdown: appConfig.enableMarkdown,
             enableLiquidGlass: enableLiquidGlass,
             enableNoBubbleUI: appConfig.enableNoBubbleUI,

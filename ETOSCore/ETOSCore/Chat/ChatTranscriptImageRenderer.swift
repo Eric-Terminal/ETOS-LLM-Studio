@@ -260,6 +260,8 @@ struct ChatTranscriptImageRenderer {
         context.setFillColor(theme.baseBackground)
         context.fill(fullRect)
 
+        // 仅在启用自定义背景图片时按视口高度分块绘制，默认导出保持整张连续纯色底。
+        guard style.usesCustomBackground, let image else { return }
         let tileHeight = max(640, canvasWidth * 1.86)
         var tileOriginY: CGFloat = 0
         while tileOriginY < height {
@@ -269,58 +271,9 @@ struct ChatTranscriptImageRenderer {
                 width: canvasWidth,
                 height: min(tileHeight, height - tileOriginY)
             )
-            if style.usesCustomBackground, let image {
-                drawBackgroundImage(image, in: tileRect, context: context, style: style, theme: theme)
-            } else {
-                drawDefaultBackground(in: tileRect, context: context, theme: theme)
-            }
+            drawBackgroundImage(image, in: tileRect, context: context, style: style, theme: theme)
             tileOriginY += tileHeight
         }
-    }
-
-    private func drawDefaultBackground(in rect: CGRect, context: CGContext, theme: Theme) {
-        guard let gradient = CGGradient(
-            colorsSpace: CGColorSpaceCreateDeviceRGB(),
-            colors: [theme.backgroundGradientStart, theme.backgroundGradientEnd] as CFArray,
-            locations: [0, 1]
-        ) else { return }
-        context.saveGState()
-        context.addRect(rect)
-        context.clip()
-        context.drawLinearGradient(
-            gradient,
-            start: CGPoint(x: rect.midX, y: rect.minY),
-            end: CGPoint(x: rect.midX, y: rect.maxY),
-            options: []
-        )
-
-        context.setStrokeColor(theme.patternColor)
-        context.setLineWidth(1.2)
-        let patternSize: CGFloat = 60
-        for row in stride(from: rect.minY, through: rect.maxY + patternSize, by: patternSize) {
-            let rowIndex = Int((row - rect.minY) / patternSize)
-            let offset: CGFloat = rowIndex.isMultiple(of: 2) ? 0 : patternSize / 2
-            for column in stride(from: -patternSize, through: canvasWidth + patternSize, by: patternSize) {
-                let center = CGPoint(x: column + offset, y: row)
-                let selector = abs(Int(column + row)) % 3
-                switch selector {
-                case 0:
-                    context.strokeEllipse(in: CGRect(x: center.x - 6, y: center.y - 5, width: 12, height: 9))
-                    context.move(to: CGPoint(x: center.x - 1, y: center.y + 4))
-                    context.addLine(to: CGPoint(x: center.x - 5, y: center.y + 9))
-                    context.strokePath()
-                case 1:
-                    drawStar(center: center, radius: 6, context: context)
-                default:
-                    context.move(to: CGPoint(x: center.x - 7, y: center.y + 5))
-                    context.addLine(to: CGPoint(x: center.x + 7, y: center.y))
-                    context.addLine(to: CGPoint(x: center.x - 7, y: center.y - 5))
-                    context.closePath()
-                    context.strokePath()
-                }
-            }
-        }
-        context.restoreGState()
     }
 
     private func drawBackgroundImage(

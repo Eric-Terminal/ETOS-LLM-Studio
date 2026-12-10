@@ -69,6 +69,8 @@ enum ChatTranscriptSwiftUIImageCapture {
         prefersDarkAppearance: Bool,
         sourceWindow: UIWindow
     ) async throws -> ChatTranscriptCapturedImage {
+        // 规整分片视口高度为整数 pt，避免接缝处出现亚像素插值断裂。
+        let normalizedViewportHeight = max(1, floor(viewportHeight))
         let fontPreparation = ETFontExportPreparation()
         let hostingController = UIHostingController(rootView: canvas.environment(\.etFontExportPreparation, fontPreparation))
         hostingController.view.backgroundColor = .clear
@@ -81,12 +83,21 @@ enum ChatTranscriptSwiftUIImageCapture {
         hostingController.view.frame = CGRect(x: 0, y: 0, width: width, height: initialHeight)
 
         let scrollView = UIScrollView(
-            frame: CGRect(x: 0, y: 0, width: width, height: min(viewportHeight, initialHeight))
+            frame: CGRect(x: 0, y: 0, width: width, height: min(normalizedViewportHeight, initialHeight))
         )
         scrollView.backgroundColor = .clear
         scrollView.clipsToBounds = true
         scrollView.isScrollEnabled = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.showsHorizontalScrollIndicator = false
         scrollView.contentInsetAdjustmentBehavior = .never
+        if #available(iOS 26.0, *) {
+            // 禁用系统滚动边缘柔化遮罩，避免分片滚动截图时在接缝处叠加毛玻璃模糊。
+            scrollView.topEdgeEffect.isHidden = true
+            scrollView.bottomEdgeEffect.isHidden = true
+            scrollView.leftEdgeEffect.isHidden = true
+            scrollView.rightEdgeEffect.isHidden = true
+        }
         scrollView.contentSize = CGSize(width: width, height: initialHeight)
 
         let rootController = UIViewController()
@@ -136,7 +147,7 @@ enum ChatTranscriptSwiftUIImageCapture {
         var originY: CGFloat = 0
         while originY < height {
             try Task.checkCancellation()
-            let sliceHeight = min(viewportHeight, height - originY)
+            let sliceHeight = min(normalizedViewportHeight, height - originY)
             scrollView.frame = CGRect(x: 0, y: 0, width: width, height: sliceHeight)
             scrollView.contentOffset = CGPoint(x: 0, y: originY)
             scrollView.layoutIfNeeded()

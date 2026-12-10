@@ -358,14 +358,21 @@ private struct ChatTranscriptExportCanvas: View {
             configuration: configuration
         )
         .background(alignment: .top) {
-            GeometryReader { proxy in
-                let height = max(1, proxy.size.height)
-                ChatTranscriptExportWallpaper(
-                    configuration: configuration,
-                    image: backgroundImage,
-                    totalHeight: height,
-                    tileCount: max(1, Int(ceil(height / configuration.viewportHeight)))
-                )
+            if configuration.enableBackground, let backgroundImage {
+                GeometryReader { proxy in
+                    let height = max(1, proxy.size.height)
+                    ChatTranscriptExportWallpaper(
+                        configuration: configuration,
+                        image: backgroundImage,
+                        totalHeight: height,
+                        tileCount: max(1, Int(ceil(height / configuration.viewportHeight)))
+                    )
+                }
+            } else {
+                // 无底图导出直接铺满连续纯色背景，避免默认暗纹和按视口高度切片产生接缝。
+                configuration.prefersDarkAppearance
+                    ? Color(red: 0.09, green: 0.10, blue: 0.12)
+                    : Color(uiColor: .systemGroupedBackground)
             }
         }
         .frame(width: configuration.width)
@@ -502,7 +509,7 @@ private struct ChatTranscriptContinuationContextCard: View {
 
 private struct ChatTranscriptExportWallpaper: View {
     let configuration: ChatTranscriptSwiftUIImageConfiguration
-    let image: UIImage?
+    let image: UIImage
     let totalHeight: CGFloat
     let tileCount: Int
 
@@ -521,7 +528,7 @@ private struct ChatTranscriptExportWallpaper: View {
 
 private struct ChatTranscriptExportWallpaperTile: View {
     let configuration: ChatTranscriptSwiftUIImageConfiguration
-    let image: UIImage?
+    let image: UIImage
 
     var body: some View {
         ZStack {
@@ -529,16 +536,12 @@ private struct ChatTranscriptExportWallpaperTile: View {
                 ? Color.black
                 : Color(uiColor: .systemBackground))
 
-            if configuration.enableBackground, let image {
-                Image(uiImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: configuration.backgroundContentMode)
-                    .frame(width: configuration.width, height: configuration.viewportHeight)
-                    .clipped()
-                    .opacity(min(max(configuration.backgroundOpacity, 0), 1))
-            } else {
-                TelegramDefaultBackground()
-            }
+            Image(uiImage: image)
+                .resizable()
+                .aspectRatio(contentMode: configuration.backgroundContentMode)
+                .frame(width: configuration.width, height: configuration.viewportHeight)
+                .clipped()
+                .opacity(min(max(configuration.backgroundOpacity, 0), 1))
         }
     }
 }
@@ -771,9 +774,6 @@ extension ChatView {
         let windowBounds = sourceWindow.bounds
         let exportWidth = min(430, max(1, windowBounds.width))
         let viewportHeight = max(1, windowBounds.height)
-        let backgroundImage = await viewModel.backgroundImageForExport(
-            size: CGSize(width: exportWidth, height: viewportHeight), scale: max(2, displayScale)
-        )
         let measuredPointSize = CGFloat(
             FontLibrary.scaledPointSize(
                 16,
@@ -818,14 +818,15 @@ extension ChatView {
             composerInputHeight: composerInputHeight,
             composerActionIconName: actionIconName,
             enableMarkdown: viewModel.enableMarkdown,
-            enableBackground: viewModel.enableBackground,
+            // 导出 PNG 长图统一使用纯净底色，不加载聊天背景图或视频。
+            enableBackground: false,
             enableLiquidGlass: isLiquidGlassEnabled,
             enableNoBubbleUI: viewModel.enableNoBubbleUI,
             enableAdvancedRenderer: viewModel.enableAdvancedRenderer,
             reasoningPreviewMaxHeight: responsiveReasoningPreviewMaxHeight(for: viewportHeight),
-            backgroundMediaURL: viewModel.currentBackgroundMediaURL,
-            backgroundImage: backgroundImage,
-            backgroundIsVideo: viewModel.currentBackgroundIsVideo,
+            backgroundMediaURL: nil,
+            backgroundImage: nil,
+            backgroundIsVideo: false,
             backgroundOpacity: viewModel.backgroundOpacity,
             backgroundBlurRadius: viewModel.backgroundBlur,
             backgroundContentMode: viewModel.backgroundContentMode == "fit" ? .fit : .fill,

@@ -6,8 +6,10 @@
 // - 覆盖“截至某条消息”与任意多选消息的范围裁剪行为
 // ============================================================================
 
+import CoreGraphics
 import Testing
 import Foundation
+import ImageIO
 @testable import ETOSCore
 
 @Suite("会话导出服务测试")
@@ -361,4 +363,90 @@ struct ChatTranscriptExportServiceTests {
             )
         }
     }
+
+    @Test("默认长图样式在超长会话导出时保持纯色底均匀一致")
+    func testDefaultPNGExportUsesUniformSolidBackgroundAcrossLongTranscript() throws {
+        let messages: [ChatMessage] = (0..<24).map { index in
+            ChatMessage(
+                role: index.isMultiple(of: 2) ? .user : .assistant,
+                content: "第 \(index + 1) 条消息，用于验证超长会话导出时背景保持均匀纯色且无分块接缝。"
+            )
+        }
+
+        let output = try ChatTranscriptExportService().export(
+            session: ChatSession(id: UUID(), name: "超长纯色背景测试"),
+            messages: messages,
+            format: .png,
+            imageStyle: ChatTranscriptImageStyle(),
+            exportedAt: Date(timeIntervalSince1970: 1_700_000_400)
+        )
+
+        let source = try #require(CGImageSourceCreateWithData(output.data as CFData, nil))
+        let cgImage = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        let scale = CGFloat(cgImage.width) / 430.0
+        let totalDesignHeight = CGFloat(cgImage.height) / scale
+        // 确保画布总高超出旧背景分块阈值（约 800pt），覆盖跨分块纵向区域。
+        #expect(totalDesignHeight > 1_000)
+
+        let leftMarginX = Int(round(4 * scale))
+        let rightMarginX = Int(round(426 * scale))
+        let minSampleY: CGFloat = 110
+        let maxSampleY = totalDesignHeight - 110
+        let sampleCount = 12
+        let step = (maxSampleY - minSampleY) / CGFloat(sampleCount - 1)
+
+        let baseline = try servicePixelRGBA(
+            in: cgImage,
+            x: leftMarginX,
+            y: Int(round(minSampleY * scale))
+        )
+        #expect(baseline.r >= 235 && baseline.g >= 235 && baseline.b >= 240)
+
+        for sampleIndex in 0..<sampleCount {
+            let yPt = minSampleY + CGFloat(sampleIndex) * step
+            let yPixel = Int(round(yPt * scale))
+            let leftPixel = try servicePixelRGBA(in: cgImage, x: leftMarginX, y: yPixel)
+            let rightPixel = try servicePixelRGBA(in: cgImage, x: rightMarginX, y: yPixel)
+            #expect(serviceMaxChannelDifference(leftPixel, baseline) <= 1)
+            #expect(serviceMaxChannelDifference(rightPixel, baseline) <= 1)
+        }
+    }
+}
+
+private struct ServiceRGBAPixel {
+    let r: UInt8
+    let g: UInt8
+    let b: UInt8
+    let a: UInt8
+}
+
+private func servicePixelRGBA(in image: CGImage, x: Int, y: Int) throws -> ServiceRGBAPixel {
+    let clampedX = min(max(0, x), image.width - 1)
+    let clampedY = min(max(0, y), image.height - 1)
+    let cropped = try #require(
+        image.cropping(to: CGRect(x: clampedX, y: clampedY, width: 1, height: 1))
+    )
+    var bytes = [UInt8](repeating: 0, count: 4)
+    let context = try #require(
+        CGContext(
+            data: &bytes,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+    )
+    context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    return ServiceRGBAPixel(r: bytes[0], g: bytes[1], b: bytes[2], a: bytes[3])
+}
+
+private func serviceMaxChannelDifference(_ lhs: ServiceRGBAPixel, _ rhs: ServiceRGBAPixel) -> Int {
+    max(
+        abs(Int(lhs.r) - Int(rhs.r)),
+        abs(Int(lhs.g) - Int(rhs.g)),
+        abs(Int(lhs.b) - Int(rhs.b)),
+        abs(Int(lhs.a) - Int(rhs.a))
+    )
 }

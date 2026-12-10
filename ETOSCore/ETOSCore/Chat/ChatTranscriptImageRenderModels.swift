@@ -106,9 +106,6 @@ struct FontSpec {
 
 struct Theme {
     let baseBackground: CGColor
-    let backgroundGradientStart: CGColor
-    let backgroundGradientEnd: CGColor
-    let patternColor: CGColor
     let chrome: CGColor
     let controlFill: CGColor
     let chromeForeground: CGColor
@@ -125,10 +122,7 @@ struct Theme {
 
     init(style: ChatTranscriptImageStyle) {
         let isDark = style.prefersDarkAppearance
-        baseBackground = isDark ? Self.color(0.08, 0.10, 0.12) : Self.color(0.88, 0.92, 0.95)
-        backgroundGradientStart = isDark ? Self.color(0.10, 0.12, 0.15) : Self.color(0.85, 0.90, 0.92)
-        backgroundGradientEnd = isDark ? Self.color(0.08, 0.10, 0.12) : Self.color(0.88, 0.92, 0.95)
-        patternColor = isDark ? Self.color(1, 1, 1, alpha: 0.035) : Self.color(0.2, 0.25, 0.3, alpha: 0.055)
+        baseBackground = isDark ? Self.color(0.08, 0.09, 0.11) : Self.color(0.95, 0.95, 0.97)
         chrome = isDark ? Self.color(0.08, 0.09, 0.11, alpha: 0.90) : Self.color(1, 1, 1, alpha: 0.88)
         controlFill = isDark ? Self.color(1, 1, 1, alpha: 0.10) : Self.color(1, 1, 1, alpha: 0.72)
         chromeForeground = isDark ? Self.color(0.96, 0.96, 0.98) : Self.color(0.10, 0.11, 0.13)

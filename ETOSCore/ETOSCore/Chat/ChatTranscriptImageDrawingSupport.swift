@@ -8,25 +8,6 @@ import CoreGraphics
 import Foundation
 
 extension ChatTranscriptImageRenderer {
-    func drawStar(center: CGPoint, radius: CGFloat, context: CGContext) {
-        let points = 10
-        for index in 0..<points {
-            let angle = -CGFloat.pi / 2 + CGFloat(index) * CGFloat.pi / 5
-            let pointRadius = index.isMultiple(of: 2) ? radius : radius * 0.45
-            let point = CGPoint(
-                x: center.x + cos(angle) * pointRadius,
-                y: center.y + sin(angle) * pointRadius
-            )
-            if index == 0 {
-                context.move(to: point)
-            } else {
-                context.addLine(to: point)
-            }
-        }
-        context.closePath()
-        context.strokePath()
-    }
-
     func drawSettingsIcon(center: CGPoint, context: CGContext, color: CGColor) {
         context.setStrokeColor(color)
         context.setLineWidth(1.8)
