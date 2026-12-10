@@ -139,14 +139,11 @@ public struct NormalizedBackgroundCrop: Codable, Equatable, Hashable, Sendable {
     }
 
     public var cacheSignature: String {
-        String(
-            format: "%.6f_%.6f_%.6f_%.6f",
-            locale: Locale(identifier: "en_US_POSIX"),
-            aspectRatio,
-            zoom,
-            horizontal,
-            vertical
-        )
+        let a = Int((aspectRatio * 1_000_000).rounded())
+        let z = Int((zoom * 1_000_000).rounded())
+        let h = Int((horizontal * 1_000_000).rounded())
+        let v = Int((vertical * 1_000_000).rounded())
+        return "\(a)_\(z)_\(h)_\(v)"
     }
 
     public var propertyListDictionary: [String: Double] {
@@ -264,6 +261,19 @@ public enum BackgroundImageCropConfigurationStore {
         decodeRecords(from: rawJSON).filter { !$0.value.isEmpty }
     }
 
+    public static func crops(
+        for role: BackgroundCropTargetRole,
+        rawConfiguration: String
+    ) -> [String: NormalizedBackgroundCrop] {
+        var result: [String: NormalizedBackgroundCrop] = [:]
+        for (filename, record) in decodeRecords(from: rawConfiguration) {
+            if let crop = record.crop(for: role) {
+                result[filename] = crop
+            }
+        }
+        return result
+    }
+
     public static func encodeRecords(_ records: [String: BackgroundImageCropRecord]) -> String {
         let pruned = prunedRecords(records)
         guard !pruned.isEmpty else {
@@ -331,9 +341,14 @@ public enum BackgroundImageCropConfigurationStore {
     }
 
     @MainActor
+    public static func record(for filename: String) -> BackgroundImageCropRecord? {
+        record(for: filename, store: .shared)
+    }
+
+    @MainActor
     public static func record(
         for filename: String,
-        store: AppConfigStore = .shared
+        store: AppConfigStore
     ) -> BackgroundImageCropRecord? {
         record(for: filename, rawConfiguration: store.backgroundCropConfigurations)
     }
@@ -341,8 +356,16 @@ public enum BackgroundImageCropConfigurationStore {
     @MainActor
     public static func crop(
         for filename: String,
+        role: BackgroundCropTargetRole
+    ) -> NormalizedBackgroundCrop? {
+        crop(for: filename, role: role, store: .shared)
+    }
+
+    @MainActor
+    public static func crop(
+        for filename: String,
         role: BackgroundCropTargetRole,
-        store: AppConfigStore = .shared
+        store: AppConfigStore
     ) -> NormalizedBackgroundCrop? {
         crop(for: filename, role: role, rawConfiguration: store.backgroundCropConfigurations)
     }
@@ -350,8 +373,16 @@ public enum BackgroundImageCropConfigurationStore {
     @MainActor
     public static func saveRecord(
         _ record: BackgroundImageCropRecord,
+        for filename: String
+    ) {
+        saveRecord(record, for: filename, store: .shared)
+    }
+
+    @MainActor
+    public static func saveRecord(
+        _ record: BackgroundImageCropRecord,
         for filename: String,
-        store: AppConfigStore = .shared
+        store: AppConfigStore
     ) {
         guard !filename.isEmpty else { return }
         var records = decodeRecords(from: store.backgroundCropConfigurations)
@@ -367,10 +398,15 @@ public enum BackgroundImageCropConfigurationStore {
     }
 
     @MainActor
+    public static func markRemoved(for filename: String) {
+        markRemoved(for: filename, updatedAt: Date().timeIntervalSince1970, store: .shared)
+    }
+
+    @MainActor
     public static func markRemoved(
         for filename: String,
         updatedAt: TimeInterval = Date().timeIntervalSince1970,
-        store: AppConfigStore = .shared
+        store: AppConfigStore
     ) {
         guard !filename.isEmpty else { return }
         var records = decodeRecords(from: store.backgroundCropConfigurations)

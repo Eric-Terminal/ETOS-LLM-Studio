@@ -1,7 +1,13 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
+#if canImport(UIKit)
 import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 @testable import ETOSCore
 
 @Suite("背景图片双比例归一化裁切与同步", .serialized)
@@ -65,21 +71,17 @@ struct BackgroundImageCropTests {
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
-        // 左上（图像 y: 0..<200 -> CGContext y: 200..<400）：红
         context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
         context.fill(CGRect(x: 0, y: 200, width: 200, height: 200))
-        // 右上（图像 x: 200..<400, y: 0..<200 -> CGContext y: 200..<400）：绿
         context.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1))
         context.fill(CGRect(x: 200, y: 200, width: 200, height: 200))
-        // 左下（图像 x: 0..<200, y: 200..<400 -> CGContext y: 0..<200）：蓝
         context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
-        // 右下：黄
         context.setFillColor(CGColor(red: 1, green: 1, blue: 0, alpha: 1))
         context.fill(CGRect(x: 200, y: 0, width: 200, height: 200))
 
         let sourceCG = try #require(context.makeImage())
-        try #require(UIImage(cgImage: sourceCG).pngData()).write(to: url)
+        try writePNG(sourceCG, to: url)
 
         let loader = DisplayImageLoader()
         // 手表比例放大 3 倍取右上角（绿色）
@@ -100,10 +102,10 @@ struct BackgroundImageCropTests {
             )
         )
 
-        let watchPixel = try sampleCenterRGBA(of: try #require(watchPrepared.image.cgImage))
+        let watchPixel = try sampleCenterRGBA(of: try #require(extractCGImage(from: watchPrepared.image)))
         #expect(watchPixel.r < 30 && watchPixel.g > 220 && watchPixel.b < 30)
 
-        let phonePixel = try sampleCenterRGBA(of: try #require(phonePrepared.image.cgImage))
+        let phonePixel = try sampleCenterRGBA(of: try #require(extractCGImage(from: phonePrepared.image)))
         #expect(phonePixel.r < 30 && phonePixel.g < 30 && phonePixel.b > 220)
     }
 
@@ -163,8 +165,7 @@ struct BackgroundImageCropTests {
             data: nil, width: 120, height: 120, bitsPerComponent: 8, bytesPerRow: 480,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
-        let source = UIImage(cgImage: try #require(context.makeImage()))
-        try #require(source.pngData()).write(to: sourceURL)
+        try writePNG(try #require(context.makeImage()), to: sourceURL)
 
         let cropA = NormalizedBackgroundCrop(aspectRatio: 0.82, zoom: 2.0, horizontal: 0.1, vertical: 0.9)
         let cropB = NormalizedBackgroundCrop(aspectRatio: 0.82, zoom: 2.0, horizontal: 0.9, vertical: 0.1)
@@ -180,6 +181,22 @@ struct BackgroundImageCropTests {
         #expect(restored.initialTarget == targetA)
         #expect(await restored.image(named: name, radius: 0, target: targetA) != nil)
         #expect(await restored.image(named: name, radius: 0, target: targetB) == nil)
+    }
+
+    private func writePNG(_ image: CGImage, to url: URL) throws {
+        let destination = try #require(
+            CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+        )
+        CGImageDestinationAddImage(destination, image, nil)
+        #expect(CGImageDestinationFinalize(destination))
+    }
+
+    private func extractCGImage(from image: ETPlatformImage) -> CGImage? {
+        #if canImport(UIKit)
+        return image.cgImage
+        #else
+        return image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        #endif
     }
 
     private func sampleCenterRGBA(of image: CGImage) throws -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {

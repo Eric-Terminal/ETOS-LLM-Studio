@@ -319,8 +319,7 @@ struct BackgroundPickerView: View {
     private func refreshWatchCropSnapshots(rawConfiguration: String) {
         Task {
             let crops = await Task.detached(priority: .utility) {
-                BackgroundImageCropConfigurationStore.activeRecords(from: rawConfiguration)
-                    .compactMapValues { $0.watch }
+                BackgroundImageCropConfigurationStore.crops(for: .watch, rawConfiguration: rawConfiguration)
             }.value
             await MainActor.run {
                 watchCropsByFilename = crops
@@ -516,7 +515,7 @@ private struct FileImage: View {
     
     @State private var uiImage: UIImage? = nil
 
-    private struct LoadKey: Equatable {
+    private nonisolated struct LoadKey: Equatable, Sendable {
         let filename: String
         let target: DisplayImageTarget
     }

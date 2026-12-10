@@ -6,13 +6,15 @@
 // - 保存完整正方向原图与归一化双比例裁切参数，切换比例或同步至手表均不丢失取景数据
 // ============================================================================
 
-import SwiftUI
-import ETOSCore
-import UIKit
-import PhotosUI
-import UniformTypeIdentifiers
-import CoreTransferable
 import AVFoundation
+import Combine
+import CoreTransferable
+import ETOSCore
+import ImageIO
+import PhotosUI
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
 struct BackgroundPickerView: View {
     let allBackgrounds: [String]
@@ -251,20 +253,15 @@ struct BackgroundPickerView: View {
         let loaded = await Task.detached(priority: .utility) {
             ConfigLoader.loadBackgroundImages()
         }.value
-        await MainActor.run {
-            backgrounds = (useFallbackWhenEmpty && loaded.isEmpty) ? allBackgrounds : loaded
-        }
+        backgrounds = (useFallbackWhenEmpty && loaded.isEmpty) ? allBackgrounds : loaded
     }
 
     private func refreshPhoneCropSnapshots(rawConfiguration: String) {
         Task {
             let crops = await Task.detached(priority: .utility) {
-                BackgroundImageCropConfigurationStore.activeRecords(from: rawConfiguration)
-                    .compactMapValues { $0.phone }
+                BackgroundImageCropConfigurationStore.crops(for: .phone, rawConfiguration: rawConfiguration)
             }.value
-            await MainActor.run {
-                phoneCropsByFilename = crops
-            }
+            phoneCropsByFilename = crops
         }
     }
 
@@ -277,90 +274,61 @@ struct BackgroundPickerView: View {
     }
 
     private func prepareCropImage(from item: PhotosPickerItem) async {
-        await MainActor.run {
-            isSaving = true
-        }
-        defer {
-            Task { @MainActor in
-                isSaving = false
-            }
-        }
+        isSaving = true
+        defer { isSaving = false }
 
         guard let data = try? await item.loadTransferable(type: Data.self) else {
             showSaveError(NSLocalizedString("无法读取图片数据。", comment: ""))
             return
         }
-        let normalized = await Task.detached(priority: .userInitiated) {
-            UIImage(data: data)?.normalizedForBackgroundEditing()
+        let prepared = await Task.detached(priority: .userInitiated) {
+            BackgroundPickerImageProcessor.decodeNormalizedImage(from: data)
         }.value
-        guard let normalized else {
+        guard let prepared else {
             showSaveError(NSLocalizedString("无法解析图片。", comment: ""))
             return
         }
 
-        await MainActor.run {
-            pendingCropSession = PendingBackgroundCropSession(
-                sourceImage: normalized,
-                existingFilename: nil,
-                existingRecord: nil
-            )
-        }
+        pendingCropSession = PendingBackgroundCropSession(
+            sourceImage: prepared.image,
+            existingFilename: nil,
+            existingRecord: nil
+        )
     }
 
     private func prepareExistingBackgroundCrop(named filename: String) async {
         guard !ConfigLoader.isVideoBackgroundFile(filename) else { return }
-        await MainActor.run {
-            isSaving = true
-        }
-        defer {
-            Task { @MainActor in
-                isSaving = false
-            }
-        }
+        isSaving = true
+        defer { isSaving = false }
 
         let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
-        let original = await DisplayImageLoader.shared.original(at: url)
-        let normalized = await Task.detached(priority: .userInitiated) {
-            original?.normalizedForBackgroundEditing()
+        let prepared = await Task.detached(priority: .userInitiated) {
+            BackgroundPickerImageProcessor.decodeNormalizedImage(at: url)
         }.value
-        guard let normalized else {
+        guard let prepared else {
             showSaveError(NSLocalizedString("无法解析图片。", comment: ""))
             return
         }
 
-        await MainActor.run {
-            let existingRecord = BackgroundImageCropConfigurationStore.record(for: filename, store: appConfig)
-            pendingCropSession = PendingBackgroundCropSession(
-                sourceImage: normalized,
-                existingFilename: filename,
-                existingRecord: existingRecord
-            )
-        }
+        let existingRecord = BackgroundImageCropConfigurationStore.record(for: filename, store: appConfig)
+        pendingCropSession = PendingBackgroundCropSession(
+            sourceImage: prepared.image,
+            existingFilename: filename,
+            existingRecord: existingRecord
+        )
     }
 
     private func saveNewBackground(
         sourceImage: UIImage,
         cropRecord: BackgroundImageCropRecord
     ) async {
-        await MainActor.run {
-            isSaving = true
-        }
-        defer {
-            Task { @MainActor in
-                isSaving = false
-            }
-        }
+        isSaving = true
+        defer { isSaving = false }
 
+        let wrapped = SendableBackgroundUIImage(image: sourceImage)
         let encodedResult = await Task.detached(priority: .userInitiated) { () -> Result<String, Error> in
-            let normalized = sourceImage.normalizedForBackgroundEditing()
-            guard let jpegData = normalized.jpegData(compressionQuality: 0.92) else {
-                return .failure(BackgroundWriteError.invalidImageEncoding)
-            }
-            ConfigLoader.setupBackgroundsDirectory()
-            let filename = "background-\(UUID().uuidString).jpg"
-            let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
             do {
-                try jpegData.write(to: url, options: [.atomic])
+                let filename = try BackgroundPickerImageProcessor.writeNewJPEGBackground(wrapped)
                 return .success(filename)
             } catch {
                 return .failure(error)
@@ -371,8 +339,8 @@ struct BackgroundPickerView: View {
         switch encodedResult {
         case .success(let savedName):
             filename = savedName
-        case .failure(let error as BackgroundWriteError):
-            showSaveError(error.localizedMessage)
+        case .failure(BackgroundWriteError.invalidImageEncoding):
+            showSaveError(NSLocalizedString("无法处理图片格式。", comment: ""))
             return
         case .failure(let error):
             showSaveError(String(format: NSLocalizedString("保存失败：%@", comment: ""), error.localizedDescription))
@@ -383,14 +351,12 @@ struct BackgroundPickerView: View {
             ConfigLoader.loadBackgroundImages()
         }.value
 
-        await MainActor.run {
-            BackgroundImageCropConfigurationStore.saveRecord(cropRecord, for: filename, store: appConfig)
-            refreshPhoneCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
-            selectedBackground = filename
-            backgrounds = updatedList
-            NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
-            selectedItem = nil
-        }
+        BackgroundImageCropConfigurationStore.saveRecord(cropRecord, for: filename, store: appConfig)
+        refreshPhoneCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
+        selectedBackground = filename
+        backgrounds = updatedList
+        NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
+        selectedItem = nil
     }
 
     private func saveExistingBackgroundCrop(
@@ -406,30 +372,23 @@ struct BackgroundPickerView: View {
             return
         }
 
-        await MainActor.run {
-            BackgroundImageCropConfigurationStore.saveRecord(cropRecord, for: filename, store: appConfig)
-            refreshPhoneCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
-            selectedItem = nil
-        }
+        BackgroundImageCropConfigurationStore.saveRecord(cropRecord, for: filename, store: appConfig)
+        refreshPhoneCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
+        selectedItem = nil
     }
 
     private func saveBackgroundVideo(from item: PhotosPickerItem) async {
-        await MainActor.run {
-            isSaving = true
-        }
-        defer {
-            Task { @MainActor in
-                isSaving = false
-            }
-        }
+        isSaving = true
+        defer { isSaving = false }
 
         guard let video = try? await item.loadTransferable(type: PickedBackgroundVideo.self) else {
             showSaveError(NSLocalizedString("无法读取视频数据。", comment: ""))
             return
         }
-        defer { try? FileManager.default.removeItem(at: video.url) }
+        let sourceVideoURL = video.url
+        defer { try? FileManager.default.removeItem(at: sourceVideoURL) }
 
-        let fileExtension = video.url.pathExtension.lowercased()
+        let fileExtension = sourceVideoURL.pathExtension.lowercased()
         guard ConfigLoader.supportedBackgroundVideoExtensions.contains(fileExtension) else {
             showSaveError(NSLocalizedString("不支持的视频格式。", comment: ""))
             return
@@ -440,7 +399,7 @@ struct BackgroundPickerView: View {
             let filename = "background-\(UUID().uuidString).\(fileExtension)"
             let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
             do {
-                try FileManager.default.copyItem(at: video.url, to: url)
+                try FileManager.default.copyItem(at: sourceVideoURL, to: url)
                 return .success((filename, ConfigLoader.loadBackgroundImages()))
             } catch {
                 return .failure(error)
@@ -449,13 +408,11 @@ struct BackgroundPickerView: View {
 
         switch copyResult {
         case .success(let (filename, updatedList)):
-            await MainActor.run {
-                pendingCropSession = nil
-                selectedBackground = filename
-                backgrounds = updatedList
-                NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
-                selectedItem = nil
-            }
+            pendingCropSession = nil
+            selectedBackground = filename
+            backgrounds = updatedList
+            NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
+            selectedItem = nil
         case .failure(let error):
             showSaveError(String(format: NSLocalizedString("保存失败：%@", comment: ""), error.localizedDescription))
         }
@@ -466,9 +423,7 @@ struct BackgroundPickerView: View {
         do {
             try FileManager.default.removeItem(at: url)
         } catch {
-            await MainActor.run {
-                deleteErrorMessage = String(format: NSLocalizedString("删除失败：%@", comment: ""), error.localizedDescription)
-            }
+            deleteErrorMessage = String(format: NSLocalizedString("删除失败：%@", comment: ""), error.localizedDescription)
             return
         }
 
@@ -476,18 +431,15 @@ struct BackgroundPickerView: View {
             ConfigLoader.loadBackgroundImages()
         }.value
 
-        await MainActor.run {
-            BackgroundImageCropConfigurationStore.markRemoved(for: name, store: appConfig)
-            refreshPhoneCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
-            backgrounds = updated
-            if !updated.contains(selectedBackground) {
-                selectedBackground = updated.first ?? ""
-            }
-            NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
+        BackgroundImageCropConfigurationStore.markRemoved(for: name, store: appConfig)
+        refreshPhoneCropSnapshots(rawConfiguration: appConfig.backgroundCropConfigurations)
+        backgrounds = updated
+        if !updated.contains(selectedBackground) {
+            selectedBackground = updated.first ?? ""
         }
+        NotificationCenter.default.post(name: .syncBackgroundsUpdated, object: nil)
     }
 
-    @MainActor
     private func showSaveError(_ message: String) {
         saveErrorMessage = message
         pendingCropSession = nil
@@ -495,18 +447,60 @@ struct BackgroundPickerView: View {
     }
 }
 
-private enum BackgroundWriteError: Error {
-    case invalidImageEncoding
+private nonisolated struct SendableBackgroundUIImage: @unchecked Sendable {
+    let image: UIImage
+}
 
-    var localizedMessage: String {
-        switch self {
-        case .invalidImageEncoding:
-            return NSLocalizedString("无法处理图片格式。", comment: "")
+private nonisolated enum BackgroundWriteError: Error, Sendable {
+    case invalidImageEncoding
+}
+
+private nonisolated enum BackgroundPickerImageProcessor {
+    static func decodeNormalizedImage(from data: Data) -> SendableBackgroundUIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = decodeUprightCGImage(from: source) else {
+            return nil
         }
+        return SendableBackgroundUIImage(image: UIImage(cgImage: cgImage, scale: 1, orientation: .up))
+    }
+
+    static func decodeNormalizedImage(at url: URL) -> SendableBackgroundUIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cgImage = decodeUprightCGImage(from: source) else {
+            return nil
+        }
+        return SendableBackgroundUIImage(image: UIImage(cgImage: cgImage, scale: 1, orientation: .up))
+    }
+
+    static func writeNewJPEGBackground(_ wrapped: SendableBackgroundUIImage) throws -> String {
+        guard let jpegData = wrapped.image.jpegData(compressionQuality: 0.92) else {
+            throw BackgroundWriteError.invalidImageEncoding
+        }
+        ConfigLoader.setupBackgroundsDirectory()
+        let filename = "background-\(UUID().uuidString).jpg"
+        let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
+        try jpegData.write(to: url, options: [.atomic])
+        return filename
+    }
+
+    private static func decodeUprightCGImage(from source: CGImageSource) -> CGImage? {
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
+              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
+              width > 0, height > 0 else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height)
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 }
 
-enum BackgroundCropTarget: String, CaseIterable, Identifiable, Sendable {
+nonisolated enum BackgroundCropTarget: String, CaseIterable, Identifiable, Sendable {
     case phone
     case watch
 
@@ -542,7 +536,7 @@ enum BackgroundCropTarget: String, CaseIterable, Identifiable, Sendable {
 
 /// 裁切编辑器的双比例独立草稿状态。
 /// - 手机比例与手表比例各自持有独立的归一化缩放和偏移，来回切换不会互相覆盖或夹断。
-struct BackgroundCropDraftState: Equatable, Sendable {
+nonisolated struct BackgroundCropDraftState: Equatable, Sendable {
     var selectedTarget: BackgroundCropTarget
     var phone: NormalizedBackgroundCrop
     var watch: NormalizedBackgroundCrop
@@ -884,27 +878,6 @@ private struct BackgroundCropEditorView: View {
     }
 }
 
-private extension UIImage {
-    nonisolated func normalizedForBackgroundEditing() -> UIImage {
-        let pixelSize = CGSize(width: size.width * scale, height: size.height * scale)
-        guard pixelSize.width > 0, pixelSize.height > 0 else { return self }
-
-        if imageOrientation == .up, scale == 1, cgImage != nil {
-            return self
-        }
-        if imageOrientation == .up, let cgImage {
-            return UIImage(cgImage: cgImage, scale: 1, orientation: .up)
-        }
-
-        let format = UIGraphicsImageRendererFormat.default()
-        format.scale = 1
-        let renderer = UIGraphicsImageRenderer(size: pixelSize, format: format)
-        return renderer.image { _ in
-            draw(in: CGRect(origin: .zero, size: pixelSize))
-        }
-    }
-}
-
 private struct PickedBackgroundVideo: Transferable {
     let url: URL
 
@@ -929,7 +902,7 @@ private struct FileImage: View {
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
 
-    private struct LoadKey: Equatable {
+    private nonisolated struct LoadKey: Equatable, Sendable {
         let filename: String
         let target: DisplayImageTarget
     }
@@ -971,31 +944,22 @@ private struct FileImage: View {
         if ConfigLoader.isVideoBackgroundFile(filename) {
             let url = ConfigLoader.getBackgroundsDirectory().appendingPathComponent(filename)
             let maxPixelSize = CGSize(width: CGFloat(target.width), height: CGFloat(target.height))
-            let loaded = await Task.detached(priority: .utility) {
-                Self.makeVideoThumbnail(from: url, maximumSize: maxPixelSize)
-            }.value
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                image = loaded
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = maxPixelSize
+            let loaded = try? await withTaskCancellationHandler {
+                try await generator.image(at: .zero)
+            } onCancel: {
+                generator.cancelAllCGImageGeneration()
             }
+            guard !Task.isCancelled else { return }
+            image = loaded.map { UIImage(cgImage: $0.image) }
             return
         }
 
         let prepared = await DisplayImageLoader.shared.background(named: filename, target: target)
         guard !Task.isCancelled else { return }
-        await MainActor.run {
-            image = prepared?.image
-        }
-    }
-
-    nonisolated private static func makeVideoThumbnail(from url: URL, maximumSize: CGSize) -> UIImage? {
-        let asset = AVAsset(url: url)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = maximumSize
-        guard let cgImage = try? generator.copyCGImage(at: .zero, actualTime: nil) else {
-            return nil
-        }
-        return UIImage(cgImage: cgImage)
+        image = prepared?.image
     }
 }
