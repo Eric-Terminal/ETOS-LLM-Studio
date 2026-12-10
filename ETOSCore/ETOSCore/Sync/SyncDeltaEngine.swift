@@ -464,8 +464,9 @@ public enum SyncDeltaEngine {
             summary.importedFeedbackTickets += FeedbackStore.deleteSyncedTickets(feedbackNumbers)
         }
         if !deletedBackgroundNames.isEmpty {
+            let removedBackgroundNames = deletedBackgroundNames
             await MainActor.run {
-                for name in deletedBackgroundNames {
+                for name in removedBackgroundNames {
                     BackgroundImageCropConfigurationStore.markRemoved(for: name)
                 }
             }
