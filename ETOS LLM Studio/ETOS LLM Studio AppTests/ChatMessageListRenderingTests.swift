@@ -1,0 +1,419 @@
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+import ETOSCore
+@testable import ETOS_LLM_Studio_App
+
+@MainActor
+@Suite(.serialized)
+struct ChatMessageListRenderingTests {
+    @MainActor
+    private final class ListDataSource: NSObject, UICollectionViewDataSource {
+        let cells: ChatMessageListCells
+
+        init(layout: ChatMessageListLayout, view: UICollectionView) {
+            cells = ChatMessageListCells(layout: layout, settings: ChatCellSettings())
+            super.init()
+            cells.register(in: view)
+            view.dataSource = self
+        }
+
+        func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+            cells.layout.snapshot?.items.count ?? 0
+        }
+
+        func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+            cells.cell(in: collectionView, at: indexPath)
+        }
+    }
+
+    private func request(
+        _ text: String, syntax: ChatTextFragment.Syntax = .paragraph, width: CGFloat = 248,
+        format: ChatTextFormat = .init(), live: Bool = false, id: UUID = UUID()
+    ) -> ChatTextLayoutRequest {
+        let revision = ChatItemRevision(
+            sessionID: nil, messageID: id, itemID: .markdownBlock(id, blockIndex: 0),
+            contentRevision: text.hashValue, layoutEnvironmentRevision: 1
+        )
+        return ChatTextLayoutRequest(
+            key: .init(revision, width: width, scale: format.displayScale), text: text, syntax: syntax,
+            width: width, format: format, isLive: live
+        )
+    }
+
+    @Test("同一排版请求复用不可变产物，宽度、字号和修订改变时重新排版")
+    func cacheIdentity() async throws {
+        let worker = ChatMarkdownRenderWorker()
+        let id = UUID()
+        let source = String(repeating: "字体高度与列宽 ", count: 24)
+        let input = request(source, id: id)
+        let initial = try await worker.prepare(input)
+        let repeated = try await worker.prepare(input)
+        #expect(initial === repeated)
+        let narrow = try await worker.prepare(request(source, width: 120, id: id))
+        #expect(narrow !== initial)
+        #expect(narrow.height > initial.height)
+        var larger = input.format
+        larger.sizeCategory = UIContentSizeCategory.accessibilityLarge.rawValue
+        let scaled = try await worker.prepare(request(source, format: larger, id: id))
+        #expect(scaled.height > initial.height)
+        let changed = try await worker.prepare(request(source + "续", id: id))
+        #expect(changed !== initial)
+        let update = initial.heightUpdate(extra: 32)
+        #expect(update.source == .precomputed)
+        #expect(update.height == initial.height + 32)
+        #expect(update.key == input.key)
+    }
+
+    @Test("代码沿用原有语法调色板，超出上限时仅保留基础色")
+    func syntaxColors() async throws {
+        let worker = ChatMarkdownRenderWorker()
+        let source = "let count = 42 // 完成"
+        let layout = try await worker.prepare(request(source, syntax: .code(language: "swift")))
+        let code = try #require(layout.parts.first?.string)
+        let keyword = try #require(code.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor)
+        let number = try #require(code.attribute(.foregroundColor, at: 12, effectiveRange: nil) as? UIColor)
+        #expect(!keyword.isEqual(number))
+        var limited = ChatTextFormat()
+        limited.codeHighlightLimit = 3
+        let fallback = try await worker.prepare(request(source, syntax: .code(language: "swift"), format: limited))
+        let plain = try #require(fallback.parts.first?.string)
+        let first = try #require(plain.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor)
+        let last = try #require(plain.attribute(.foregroundColor, at: 12, effectiveRange: nil) as? UIColor)
+        #expect(first.isEqual(last))
+        #expect(plain.string == source)
+    }
+
+    @Test("自定义引号染色、行内代码、链接、搜索和引用条保留可见字形范围")
+    func inlineAttributesAndHits() async throws {
+        var format = ChatTextFormat()
+        format.searchQuery = "目标"
+        format.profile.assistantLightTextStyles.customRules = [
+            ChatAppearanceTextColorRule(kind: .delimitedText, startDelimiter: "“", endDelimiter: "”", colorHex: "E11630FF")
+        ]
+        let source = "> “目标” **强调** \u{60}copy()\u{60} [链接](https://example.org/)"
+        let layout = try await ChatMarkdownRenderWorker().prepare(request(source, syntax: .quote, format: format))
+        let text = try #require(layout.parts.first?.string)
+        #expect(text.string == "“目标” 强调 copy() 链接")
+        let target = (text.string as NSString).range(of: "目标")
+        try #require(target.location != NSNotFound)
+        let tint = try #require(text.attribute(.foregroundColor, at: target.location, effectiveRange: nil) as? UIColor)
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        let converted = tint.getRed(&red, green: &green, blue: nil, alpha: nil)
+        #expect(converted)
+        #expect(red > green)
+        #expect(text.attribute(.chatSearch, at: target.location, effectiveRange: nil) != nil)
+        let url = try #require(URL(string: "https://example.org/"))
+        #expect(layout.links == [url])
+        var hasQuote = false
+        var hasCode = false
+        var hasLink = false
+        for region in layout.regions {
+            let point = CGPoint(x: region.rect.midX, y: region.rect.midY)
+            switch region.kind {
+            case .quote: hasQuote = true
+            case .code:
+                hasCode = true
+                #expect(layout.hit(at: point) == .code("copy()"))
+            case .link:
+                hasLink = true
+                #expect(layout.hit(at: point) == .link(url))
+            default: break
+            }
+        }
+        #expect(hasQuote && hasCode && hasLink)
+        #expect(layout.hit(at: CGPoint(x: -1, y: 5)) == nil)
+    }
+
+    @Test("表格按列独立换行，行高覆盖最深的单元格")
+    func tableGeometry() async throws {
+        let table = "|项目|说明|\n|---|---|\n|首行|很长很长的内容需要跨行换行|\n|次行|短|"
+        let layout = try await ChatMarkdownRenderWorker().prepare(request(table, syntax: .table, width: 176))
+        try #require(layout.parts.count == 6)
+        #expect(layout.parts[3].frame.height > layout.parts[2].frame.height)
+        #expect(layout.parts[4].frame.minY > layout.parts[3].frame.maxY)
+        #expect(layout.height >= layout.parts[5].frame.maxY)
+    }
+
+    @Test("数学附件保留无障碍公式原文")
+    func formulaAttachment() async throws {
+        guard ETNativeMathMarkdownCodec.isAvailable else { return }
+        let input = request("结果为 $x^2$ 。")
+        let layout = try await ChatMarkdownRenderWorker().prepare(input)
+        let text = try #require(layout.parts.first?.string)
+        let index = (text.string as NSString).range(of: "\u{FFFC}").location
+        try #require(index != NSNotFound)
+        let attachment = try #require(text.attribute(.attachment, at: index, effectiveRange: nil) as? NSTextAttachment)
+        #expect(attachment.bounds.width > 0 && attachment.bounds.width <= input.width)
+        #expect(layout.readableText.contains("x^2"))
+    }
+
+    @Test("流式增量与封口后的静态视图使用同一字形布局与像素取整", arguments: [154.5, 320.0])
+    func streamingHandoff(width: Double) async throws {
+        let id = UUID()
+        let worker = ChatMarkdownRenderWorker()
+        let prefix = "前缀 **粗体** "
+        let source = prefix + String(repeating: "中文 English 👩🏽‍💻 ", count: 10)
+        let start = try await worker.prepare(request(prefix, width: CGFloat(width), live: true, id: id))
+        let growing = try await worker.prepare(request(source, width: CGFloat(width), live: true, id: id))
+        let sealed = try await worker.prepare(request(source, width: CGFloat(width), live: false, id: id))
+        let frame = CGRect(x: 0, y: 0, width: CGFloat(width), height: growing.height)
+        let live = ChatLiveStreamingTextView(frame: frame)
+        let committed = ChatStaticMarkdownTextView(frame: frame)
+        live.display(start)
+        live.display(growing)
+        committed.display(sealed)
+        live.layoutIfNeeded()
+        let body = try #require(sealed.parts.first)
+        #expect(live.textView.textStorage.isEqual(to: body.string))
+        #expect(live.textView.textContainerInset == .zero)
+        #expect(live.textView.textContainer.lineFragmentPadding == 0)
+        #expect(live.intrinsicContentSize.height == committed.intrinsicContentSize.height)
+        #expect(growing.height == sealed.height)
+        let manager = live.textView.layoutManager
+        manager.ensureLayout(for: live.textView.textContainer)
+        let liveHeight = max(manager.usedRect(for: live.textView.textContainer).height, manager.extraLineFragmentRect.maxY)
+        #expect(ceil(liveHeight * 2) == sealed.height * 2)
+    }
+
+    @Test("直绘文本的屏幕无障碍坐标和链接正确，短暂摘挂保留位图，持续离窗后释放")
+    func staticSurfaceLifetime() async throws {
+        let layout = try await ChatMarkdownRenderWorker().prepare(request("可访问 [示例](https://example.org/)"))
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let view = ChatStaticMarkdownTextView(frame: CGRect(x: 18, y: 90, width: 248, height: layout.height))
+        host.view.addSubview(view)
+        view.display(layout)
+        #expect(view.isAccessibilityElement)
+        #expect(view.accessibilityLabel == "可访问 示例")
+        #expect(view.accessibilityFrame == UIAccessibility.convertToScreenCoordinates(view.bounds, in: view))
+        #expect(view.accessibilityCustomActions?.count == 1)
+        let bitmap = UIGraphicsImageRenderer(size: view.bounds.size).image { _ in view.draw(view.bounds) }
+        view.layer.contents = bitmap.cgImage
+        view.removeFromSuperview()
+        host.view.addSubview(view)
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(view.layer.contents != nil)
+        view.removeFromSuperview()
+        for _ in 0..<20 where view.layer.contents != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(view.layer.contents == nil)
+        host.view.addSubview(view)
+        view.layer.displayIfNeeded()
+        #expect(view.layer.contents != nil)
+        view.reset()
+        #expect(view.accessibilityLabel == nil && view.accessibilityCustomActions == nil)
+    }
+
+    @Test("裁剪层的渐变端点反投影后与完整气泡重合，只有真实边缘保留圆角")
+    func decorationCoordinates() throws {
+        let full = CGRect(x: 12, y: 48, width: 280, height: 8_000)
+        let view = ChatBubbleGroupDecorationView(frame: .zero)
+        for y: CGFloat in [0, 2_000, 7_300] {
+            let viewport = CGRect(x: 0, y: y, width: 360, height: 800)
+            let clip = try #require(ChatBubbleClip(fullGroupFrame: full, viewport: viewport))
+            let attributes = ChatBubbleGroupDecorationAttributes(
+                forDecorationViewOfKind: ChatBubbleGroupDecorationAttributes.elementKind,
+                with: IndexPath(item: 0, section: 0)
+            )
+            attributes.clip = clip
+            attributes.fullGroupFrame = full
+            attributes.style = ChatBubbleDecorationStyle(
+                groupID: UUID(), role: .user, outgoing: true, fill: .gradient, profile: nil,
+                backgroundEnabled: false, topRadius: 18, bottomRadius: 18, separatorY: nil, separatorThickness: 0.5
+            )
+            attributes.frame = clip.frame
+            view.frame = clip.frame
+            view.apply(attributes)
+            view.layoutIfNeeded()
+            let first = clip.frame.minY + view.gradient.startPoint.y * clip.frame.height
+            let last = clip.frame.minY + view.gradient.endPoint.y * clip.frame.height
+            #expect(abs(first - full.minY) < 0.00001)
+            #expect(abs(last - full.maxY) < 0.00001)
+            #expect(view.layer.maskedCorners.contains(.layerMinXMinYCorner) == clip.showsTopCorners)
+            #expect(view.layer.maskedCorners.contains(.layerMaxXMaxYCorner) == clip.showsBottomCorners)
+            #expect(view.gradient.frame.height <= 896)
+        }
+    }
+
+    @Test("活动块节流随规模增长，最终封口不再等待")
+    func throttlePolicy() {
+        #expect(request("短", live: true).interval == 0.08)
+        #expect(request(String(repeating: "中", count: 300), live: true).interval == 0.16)
+        #expect(request(String(repeating: "a", count: 1_300), syntax: .code(language: "swift"), live: true).interval == 0.28)
+        #expect(request(String(repeating: "大", count: 1_200), live: true).interval == 0.32)
+        #expect(request("终", live: false).interval == 0)
+    }
+
+    @Test("浏览历史挂起屏外流式排版，恢复时只回写最新修订并补足气泡内边距")
+    func latestSuspendedRevisionWins() async throws {
+        var message = ChatMessage(role: .assistant, content: "最后一版")
+        message.isReceivingStream = true
+        let source = ChatMessageListSnapshot(messages: [message], sessionID: UUID())
+        let snapshot = await ChatPresentationBuilder(source: source).prepare()
+        let index = try #require(snapshot.bubbleGroupSpans[message.id]?.lowerBound)
+        let layout = ChatMessageListLayout(decorationViewClass: ChatBubbleGroupDecorationView.self)
+        let view = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 320), collectionViewLayout: layout)
+        let dataSource = ListDataSource(layout: layout, view: view)
+        defer { withExtendedLifetime((dataSource, view)) {} }
+        let pipeline = dataSource.cells.pipeline
+        pipeline.isInteracting = true
+        layout.apply(snapshot)
+        view.layoutIfNeeded()
+        let path = IndexPath(item: index, section: 0)
+        let attributes = try #require(layout.layoutAttributesForItem(at: path) as? ChatMessageCellAttributes)
+        let key = try #require(attributes.heightKey)
+        let insets = attributes.contentInsets
+        var received: [ChatTextLayout] = []
+        for text in ["首版", "第二版", message.content] {
+            let input = ChatTextLayoutRequest(
+                key: key, text: text, syntax: .paragraph, width: attributes.size.width - insets.left - insets.right,
+                format: .init(), isLive: true
+            )
+            pipeline.submit(input, visible: false) { received.append($0) }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(received.isEmpty)
+        pipeline.isInteracting = false
+        for _ in 0..<100 where received.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        let last = try #require(received.last)
+        #expect(received.count == 1)
+        #expect(last.readableText == message.content)
+        #expect(layout.heights.height(at: index) == last.height + insets.top + insets.bottom)
+    }
+
+    @Test("长代码折叠只展示首片，展开后保留其余分片身份与完整复制来源")
+    func foldedCode() async throws {
+        let code = String(repeating: "let value = 1\n", count: 160)
+        let message = ChatMessage(role: .assistant, content: "~~~swift\n" + code + "~~~")
+        let source = ChatMessageListSnapshot(messages: [message], sessionID: UUID())
+        var builder = ChatPresentationBuilder(source: source)
+        let expanded = await builder.prepare()
+        let range = try #require(expanded.bubbleGroupSpans[message.id])
+        try #require(range.count > 1)
+        let head = expanded.items[range.lowerBound]
+        builder.options.collapsedCodeBlocks = [head.id]
+        builder.previous = expanded
+        let collapsed = await builder.prepare()
+        #expect(collapsed.bubbleGroupSpans[message.id]?.count == 1)
+        #expect(collapsed.primaryItemID(for: message.id) == head.id)
+        #expect(collapsed.items[range.lowerBound].contentRevision != head.contentRevision)
+        let full = collapsed.rows[message.id]?.preparedBody?.fragments.map(\.text).joined()
+        #expect(full == code)
+        builder.options.collapsedCodeBlocks = []
+        builder.previous = collapsed
+        let restored = await builder.prepare()
+        #expect(restored.items.map(\.revision) == expanded.items.map(\.revision))
+    }
+
+    @Test("未闭合图表保持流式源码，结束后用同一个首项身份挂载完整图表")
+    func mermaidCommit() async throws {
+        let session = UUID()
+        let graph = "graph TD\n" + String(repeating: "A --> B\n", count: 60)
+        var message = ChatMessage(role: .assistant, content: "~~~mermaid\n" + graph)
+        message.isReceivingStream = true
+        let initial = ChatMessageListSnapshot(messages: [message], sessionID: session)
+        let live = await ChatPresentationBuilder(source: initial).prepare()
+        let span = try #require(live.bubbleGroupSpans[message.id])
+        try #require(span.count > 1)
+        for i in span {
+            guard case .codeBlock(let fragment) = live.items[i].kind else {
+                Issue.record("图表尚未闭合就创建了网页")
+                return
+            }
+            #expect(fragment.isLive == (i == span.upperBound - 1))
+        }
+        message.content += "~~~"
+        let next = ChatMessageListSnapshot(messages: [message], sessionID: session, previous: initial)
+        let sealed = await ChatPresentationBuilder(source: next, previous: live).prepare()
+        let committed = try #require(sealed.bubbleGroupSpans[message.id])
+        #expect(committed.count == 1)
+        #expect(sealed.items[committed.lowerBound].id == live.items[span.lowerBound].id)
+        guard case .specialContentBlock(.mermaid(let fragment)) = sealed.items[committed.lowerBound].kind else {
+            Issue.record("图表封口后丢失")
+            return
+        }
+        #expect(fragment.text == graph)
+    }
+
+    @Test("离屏暂停时复用 Cell 取消旧修订，待排版占位不能成为实测高度")
+    func reuseDropsPendingText() async throws {
+        var message = ChatMessage(role: .assistant, content: "不要回写这条消息")
+        message.isReceivingStream = true
+        let snapshot = await ChatPresentationBuilder(source: .init(messages: [message], sessionID: UUID())).prepare()
+        let layout = ChatMessageListLayout(decorationViewClass: ChatBubbleGroupDecorationView.self)
+        layout.apply(snapshot)
+        let owner = ChatMessageListCells(layout: layout, settings: ChatCellSettings())
+        owner.beginInteraction()
+        let index = try #require(snapshot.bubbleGroupSpans[message.id]?.lowerBound)
+        let path = IndexPath(item: index, section: 0)
+        let original = try #require(layout.layoutAttributesForItem(at: path) as? ChatMessageCellAttributes)
+        let cell = ChatMarkdownBlockCell(frame: original.frame)
+        cell.bind(snapshot.items[index], using: owner, attributes: original)
+        let preferred = try #require(cell.preferredLayoutAttributesFitting(original) as? ChatMessageCellAttributes)
+        #expect(preferred.heightKey == nil)
+        #expect(!layout.shouldInvalidateLayout(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original))
+        cell.alpha = 0
+        cell.prepareForReuse()
+        owner.finishInteraction(pinnedToBottom: true)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(cell.stack.arrangedSubviews.isEmpty)
+        #expect(cell.item == nil && cell.key == nil)
+        #expect(cell.alpha == 1)
+    }
+
+    @Test("液体玻璃跨滚动复用同一表面，确认离窗后释放，回窗重建")
+    func glassLifetime() async throws {
+        guard #available(iOS 26.0, *) else { return }
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        let full = CGRect(x: 10, y: 0, width: 320, height: 6_000)
+        let attributes = ChatBubbleGroupDecorationAttributes(
+            forDecorationViewOfKind: ChatBubbleGroupDecorationAttributes.elementKind, with: IndexPath(item: 0, section: 0)
+        )
+        attributes.fullGroupFrame = full
+        attributes.style = ChatBubbleDecorationStyle(
+            groupID: UUID(), role: .assistant, outgoing: false, fill: .liquidGlass, profile: nil,
+            backgroundEnabled: true, topRadius: 18, bottomRadius: 18, separatorY: nil, separatorThickness: 0.5
+        )
+        let view = ChatBubbleGroupDecorationView(frame: .zero)
+        host.view.addSubview(view)
+        var identity: ObjectIdentifier?
+        for y: CGFloat in [0, 32, 256, 500] {
+            let clip = try #require(ChatBubbleClip(fullGroupFrame: full, viewport: CGRect(x: 0, y: y, width: 360, height: 500)))
+            attributes.clip = clip
+            attributes.frame = clip.frame
+            view.frame = clip.frame
+            view.apply(attributes)
+            view.layoutIfNeeded()
+            let surface = try #require(view.glass)
+            if let identity { #expect(identity == ObjectIdentifier(surface)) }
+            identity = ObjectIdentifier(surface)
+            #expect(surface.frame == view.bounds)
+        }
+        view.removeFromSuperview()
+        host.view.addSubview(view)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(view.glass.map { ObjectIdentifier($0) } == identity)
+        view.removeFromSuperview()
+        for _ in 0..<20 where view.glass != nil { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(view.glass == nil)
+        host.view.addSubview(view)
+        #expect(view.glass != nil)
+    }
+}

@@ -8,7 +8,7 @@ nonisolated struct ChatTextFragment: Hashable, Sendable {
         case mermaid
     }
 
-    let syntax: Syntax
+    var syntax: Syntax
     let text: String
     let blockIndex: Int
     let part: Int
@@ -17,6 +17,15 @@ nonisolated struct ChatTextFragment: Hashable, Sendable {
     let longestLineUnits: Int
     let isLive: Bool
     let closesFence: Bool
+    var isCollapsed = false
+
+    /// 自动预览只保留最近一页，不能因高密度换行把预览扩展成多个独立列表项。
+    static func preview(_ text: String, live: Bool) -> Self? {
+        let tail = String(text.suffix(800))
+        guard let part = ChatMarkdownBlockSplitter.split(tail, markdown: false, streaming: live).last else { return nil }
+        return Self(syntax: .plain, text: part.text, blockIndex: 0, part: 0, lineCount: part.lineCount,
+                    utf8Count: part.utf8Count, longestLineUnits: part.longestLineUnits, isLive: live, closesFence: false)
+    }
 }
 
 /// 切分只决定外层虚拟化边界。保留行内标记供排版器解析，代码正文不重复携带围栏。
@@ -184,6 +193,15 @@ nonisolated enum ChatMarkdownBlockSplitter {
         _ lines: ArraySlice<Substring>, syntax: ChatTextFragment.Syntax, index: Int,
         closed: Bool, live: Bool, to result: inout [ChatTextFragment]
     ) {
+        // 图的节点和边可跨行引用，必须交给同一个渲染器。仅图表使用完整语义单元。
+        if syntax == .mermaid && !live {
+            let graph = lines.joined(separator: "")
+            result.append(ChatTextFragment(
+                syntax: syntax, text: graph, blockIndex: index, part: 0, lineCount: lines.count,
+                utf8Count: graph.utf8.count, longestLineUnits: 0, isLive: live, closesFence: closed
+            ))
+            return
+        }
         var text = ""
         var characters = 0
         var lineCount = 0

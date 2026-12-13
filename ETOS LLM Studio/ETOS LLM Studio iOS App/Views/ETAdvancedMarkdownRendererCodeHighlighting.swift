@@ -314,14 +314,17 @@ nonisolated struct ETCodeSyntaxHighlighter: CodeSyntaxHighlighter {
     func highlightCode(_ code: String, language: String?) -> Text {
         // 大块的可见内容由分页代码视图绘制。MarkdownUI 的备用 label 无需分配全文。
         guard !code.isEmpty, !preparesBlockLabel || !ChatTextPagination.requiresPaging(code) else { return Text("") }
-        guard syntaxHighlightingEnabled else {
-            return Text(code).foregroundColor(baseColor)
+        guard let attributed = highlightedSource(code, language: language) else {
+            return Text(verbatim: code).foregroundColor(baseColor)
         }
+        return Text(attributed)
+    }
 
+    /// 让 TextKit 和导出使用同一套分词优先级、调色板与复杂度上限。
+    func highlightedSource(_ code: String, language: String?) -> AttributedString? {
+        guard syntaxHighlightingEnabled else { return nil }
         let length = code.utf16.count
-        guard length > 0, length <= max(0, maxHighlightedLength) else {
-            return Text(code).foregroundColor(baseColor)
-        }
+        guard length > 0, length <= max(0, maxHighlightedLength) else { return nil }
 
         let language = ETCodeLanguage(rawLanguage: language)
         let theme = ETCodeTheme.resolve(isOutgoing: isOutgoing, prefersDarkPalette: prefersDarkPalette)
@@ -413,7 +416,7 @@ nonisolated struct ETCodeSyntaxHighlighter: CodeSyntaxHighlighter {
             if reachedEnd || kindChanged {
                 segmentCount += 1
                 if segmentCount > ChatTextPagination.maximumRunsPerPage {
-                    return Text(verbatim: code).foregroundColor(baseColor)
+                    return nil
                 }
                 let start = String.Index(utf16Offset: segmentStart, in: code)
                 let end = String.Index(utf16Offset: index, in: code)
@@ -429,7 +432,7 @@ nonisolated struct ETCodeSyntaxHighlighter: CodeSyntaxHighlighter {
             }
         }
 
-        return Text(attributed)
+        return attributed
     }
 
     private func color(for token: TokenKind, palette: ETCodeHighlightPalette) -> Color {

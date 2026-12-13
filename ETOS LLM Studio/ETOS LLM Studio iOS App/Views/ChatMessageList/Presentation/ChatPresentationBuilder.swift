@@ -338,9 +338,18 @@ nonisolated struct ChatPresentationBuilder: Sendable {
         var pieces: [Piece] = []
         for (index, fragment) in fragments.enumerated() {
             let key = ChatListItem.ID.markdownBlock(id, blockIndex: fragment.blockIndex, part: fragment.part)
-            switch fragment.syntax {
+            var display = fragment
+            // 围栏未闭合时只增量显示源码，避免每个分片都销毁并重建一个网页。
+            if live && fragment.syntax == .mermaid && !fragment.closesFence {
+                display.syntax = .code(language: "mermaid")
+            }
+            switch display.syntax {
             case .code:
-                pieces.append(Piece(key, .codeBlock(fragment)))
+                let first = ChatListItem.ID.markdownBlock(id, blockIndex: fragment.blockIndex)
+                display.isCollapsed = options.collapsedCodeBlocks.contains(first)
+                if !display.isCollapsed || fragment.part == 0 {
+                    pieces.append(Piece(key, .codeBlock(display)))
+                }
             case .mermaid:
                 pieces.append(Piece(key, .specialContentBlock(.mermaid(fragment))))
             default:
@@ -400,17 +409,31 @@ nonisolated struct ChatPresentationBuilder: Sendable {
         var preview: String?
         if disclosure == .preview, let step = group.steps.last {
             switch step.kind {
-            case .reasoning(let value, _, _, _, _, _): preview = String(value.suffix(800))
+            case .reasoning(let value, _, _, _, _, _): preview = value
             case .toolCall(let call): preview = input?.toolTitles[call.id] ?? call.toolName
             @unknown default: break
             }
         }
+        var liveTitle: String?
+        if group.isActivelyRunning, !options.thinkingTitles.isEmpty {
+            for step in group.steps.reversed() {
+                guard case .reasoning = step.kind, let value = options.thinkingTitles[step.sourceMessage.id] else { continue }
+                let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else { continue }
+                liveTitle = title
+                break
+            }
+        }
+        let activeCall = pending?.call ?? group.activeRunningToolCall
         let header = ChatProcessHeader(
             disclosure: disclosure, count: group.steps.count, reasoningCount: group.reasoningStepCount,
             toolCount: group.totalToolCallCount, failedCount: group.failedToolCallCount,
-            activeTool: group.activeRunningToolCall, running: group.isActivelyRunning,
+            activeTool: activeCall, activeToolTitle: activeCall.flatMap { input?.toolTitles[$0.id] },
+            liveThinkingTitle: liveTitle, awaitsApproval: pending != nil, running: group.isActivelyRunning,
             seconds: group.completedReasoningSeconds, startedAt: group.activeReasoningReferenceStart,
-            summary: group.latestReasoningSummary, preview: preview, previewHeight: environment.previewHeight,
+            summary: group.latestReasoningSummary,
+            preview: preview.flatMap { ChatTextFragment.preview($0, live: group.isActivelyRunning) },
+            previewHeight: environment.previewHeight,
             pendingCall: disclosure == .expanded ? nil : pending
         )
         var pieces = [Piece(.mergedProcessHeader(host, groupID: group.id), .mergedProcessHeader(header))]
@@ -442,12 +465,17 @@ nonisolated struct ChatPresentationBuilder: Sendable {
         _ value: String, source message: ChatMessage, disclosure: ChatDisclosure, started: Date?,
         completed: Date?, duration: TimeInterval?, summary: String?, live: Bool
     ) -> [ChatReasoningPart] {
-        let text = disclosure == .collapsed ? "" : disclosure == .preview ? String(value.suffix(800)) : value
         let markdown = disclosure == .expanded && environment.enableMarkdown
             && !ChatReasoningRenderPolicy.shouldSuppressReasoningContentRender(message: message, isStreaming: live)
-        let fragments = ChatMarkdownBlockSplitter.split(
-            text, markdown: markdown, advanced: environment.enableAdvancedRenderer, streaming: live
-        )
+        let fragments: [ChatTextFragment]
+        switch disclosure {
+        case .collapsed: fragments = []
+        case .preview: fragments = ChatTextFragment.preview(value, live: live).map { [$0] } ?? []
+        case .expanded:
+            fragments = ChatMarkdownBlockSplitter.split(
+                value, markdown: markdown, advanced: environment.enableAdvancedRenderer, streaming: live
+            )
+        }
         return (0..<max(1, fragments.count)).map { index in
             ChatReasoningPart(
                 disclosure: disclosure, fragment: fragments.isEmpty ? nil : fragments[index],

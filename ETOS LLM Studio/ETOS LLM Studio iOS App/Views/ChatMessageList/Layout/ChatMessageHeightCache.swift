@@ -135,7 +135,8 @@ nonisolated enum ChatMessageHeightEstimator {
             let name: CGFloat = header.showsAboveAvatar || header.showsSpeaker ? environment.avatarDiameter : 0
             return name + (header.sourceSessionID == nil ? 0 : 22)
         case .userMessage(let fragment, _, let full): return text(fragment) + (full ? 26 : 0)
-        case .markdownBlock(let value), .codeBlock(let value): return text(value)
+        case .markdownBlock(let value): return text(value)
+        case .codeBlock(let value): return value.isCollapsed ? 36 : text(value)
         case .mergedProcessHeader(let header):
             let preview: CGFloat = header.disclosure == .preview ? header.previewHeight : 0
             return 30 + preview + (header.pendingCall == nil ? 0 : 118)

@@ -89,6 +89,7 @@ nonisolated struct ChatPresentationOptions: Sendable {
     var processDisclosure: [String: ChatDisclosure] = [:]
     var thinkingTitles: [UUID: String] = [:]
     var expandedToolMessageIDs: Set<UUID> = []
+    var collapsedCodeBlocks: Set<ChatListItem.ID> = []
     var approval: ToolPermissionRequest?
     var mergesProcesses = false
     var preferredBubbleWidths: [UUID: CGFloat] = [:]

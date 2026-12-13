@@ -69,11 +69,14 @@ nonisolated struct ChatProcessHeader: Hashable, Sendable {
     let toolCount: Int
     let failedCount: Int
     let activeTool: InternalToolCall?
+    let activeToolTitle: String?
+    let liveThinkingTitle: String?
+    let awaitsApproval: Bool
     let running: Bool
     let seconds: Int?
     let startedAt: Date?
     let summary: String?
-    let preview: String?
+    let preview: ChatTextFragment?
     let previewHeight: CGFloat
     let pendingCall: ChatToolPresentation?
 }
