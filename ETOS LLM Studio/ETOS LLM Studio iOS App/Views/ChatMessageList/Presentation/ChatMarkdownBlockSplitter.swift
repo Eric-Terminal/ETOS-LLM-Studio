@@ -1,0 +1,226 @@
+import Foundation
+
+/// 行数、字节数和最长行宽在分块队列上统计，布局查询只读取定长数据。
+nonisolated struct ChatTextFragment: Hashable, Sendable {
+    enum Syntax: Hashable, Sendable {
+        case plain, paragraph, heading, quote, list, table, math
+        case code(language: String?)
+        case mermaid
+    }
+
+    let syntax: Syntax
+    let text: String
+    let blockIndex: Int
+    let part: Int
+    let lineCount: Int
+    let utf8Count: Int
+    let longestLineUnits: Int
+    let isLive: Bool
+    let closesFence: Bool
+}
+
+/// 切分只决定外层虚拟化边界。保留行内标记供排版器解析，代码正文不重复携带围栏。
+nonisolated enum ChatMarkdownBlockSplitter {
+    static let maximumCharacters = 1_600
+    static let maximumLines = 48
+
+    /// 缓存键使用实际展示文本，不能只比较业务消息 ID。正则、截断和角色扮演都可能改变输入。
+    struct Prepared: Sendable {
+        let source: String
+        let markdown: Bool
+        let advanced: Bool
+        let streaming: Bool
+        let fragments: [ChatTextFragment]
+
+        init(_ source: String, markdown: Bool, advanced: Bool, streaming: Bool) {
+            self.source = source
+            self.markdown = markdown
+            self.advanced = advanced
+            self.streaming = streaming
+            fragments = ChatMarkdownBlockSplitter.split(
+                source, markdown: markdown, advanced: advanced, streaming: streaming
+            )
+        }
+    }
+
+    private struct Fence: Sendable {
+        let marker: Character
+        let length: Int
+        let language: String?
+
+        init?(_ line: Substring) {
+            let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+            guard let first = trimmed.first, first == "\u{60}" || first == "~" else { return nil }
+            let size = trimmed.prefix(while: { $0 == first }).count
+            guard size >= 3 else { return nil }
+            marker = first
+            length = size
+            language = trimmed.dropFirst(size).split(whereSeparator: \.isWhitespace).first?.lowercased()
+        }
+
+        func closes(_ opening: Fence) -> Bool {
+            // 与旧预处理一致，接受模型偶尔在结束处重复输出语言名。
+            marker == opening.marker && length >= opening.length
+                && (language == nil || language == opening.language)
+        }
+    }
+
+    static func split(
+        _ source: String, markdown: Bool = true, advanced: Bool = true, streaming: Bool = false
+    ) -> [ChatTextFragment] {
+        guard !source.isEmpty else { return [] }
+        var lines: [Substring] = []
+        var start = source.startIndex
+        for index in source.indices where source[index].isNewline {
+            let end = source.index(after: index)
+            lines.append(source[start..<end])
+            start = end
+        }
+        if start < source.endIndex { lines.append(source[start...]) }
+
+        var result: [ChatTextFragment] = []
+        var cursor = 0
+        var blockIndex = 0
+        while cursor < lines.count {
+            if markdown && lines[cursor].allSatisfy(\.isWhitespace) {
+                cursor += 1
+                continue
+            }
+            let syntax: ChatTextFragment.Syntax
+            let range: Range<Int>
+            var closed = false
+            if !markdown {
+                syntax = .plain
+                range = lines.indices
+                cursor = lines.count
+            } else if let fence = Fence(lines[cursor]) {
+                let mermaid = fence.language == "mermaid" || fence.language == "mmd"
+                syntax = advanced && mermaid ? .mermaid : .code(language: fence.language)
+                cursor += 1
+                let bodyStart = cursor
+                while cursor < lines.count {
+                    if Fence(lines[cursor])?.closes(fence) == true {
+                        closed = true
+                        break
+                    }
+                    cursor += 1
+                }
+                range = bodyStart..<cursor
+                if closed { cursor += 1 }
+            } else {
+                let first = cursor
+                syntax = classify(lines, at: first)
+                cursor += 1
+                if syntax == .table {
+                    cursor += 1
+                    while cursor < lines.count, lines[cursor].contains("|"), Fence(lines[cursor]) == nil {
+                        cursor += 1
+                    }
+                } else if syntax == .math {
+                    let delimiter = lines[first].trimmingCharacters(in: .whitespacesAndNewlines) == "$$" ? "$$" : "\\]"
+                    while cursor < lines.count {
+                        let line = lines[cursor]
+                        cursor += 1
+                        if line.trimmingCharacters(in: .whitespacesAndNewlines) == delimiter { break }
+                    }
+                } else if syntax != .heading {
+                    while cursor < lines.count {
+                        let line = lines[cursor]
+                        guard !line.allSatisfy(\.isWhitespace) else { break }
+                        if syntax == .list, line.hasPrefix("  ") || line.hasPrefix("\t") {
+                            cursor += 1
+                            continue
+                        }
+                        guard Fence(line) == nil else { break }
+                        let next = classify(lines, at: cursor)
+                        guard next == syntax || (next == .paragraph && (syntax == .quote || syntax == .list)) else { break }
+                        cursor += 1
+                    }
+                }
+                range = first..<cursor
+            }
+            appendParts(
+                lines[range], syntax: syntax, index: blockIndex, closed: closed,
+                live: streaming && cursor == lines.count && !closed, to: &result
+            )
+            blockIndex += 1
+        }
+        return result
+    }
+
+    private static func classify(_ lines: [Substring], at index: Int) -> ChatTextFragment.Syntax {
+        let text = lines[index].drop(while: \.isWhitespace)
+        let hashes = text.prefix(while: { $0 == "#" }).count
+        if (1...6).contains(hashes), text.dropFirst(hashes).first?.isWhitespace != false {
+            return .heading
+        }
+        if text.first == ">" { return .quote }
+        if let first = text.first, "-+*".contains(first), text.dropFirst().first?.isWhitespace == true {
+            return .list
+        }
+        let digits = text.prefix(while: \.isNumber)
+        let suffix = text.dropFirst(digits.count)
+        if !digits.isEmpty, suffix.first == "." || suffix.first == ")", suffix.dropFirst().first?.isWhitespace == true {
+            return .list
+        }
+        if text.hasPrefix("$$") || text.hasPrefix("\\[") {
+            let token = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if token == "$$" || token == "\\[" { return .math }
+        }
+        if text.contains("|"), index + 1 < lines.count {
+            let separator = lines[index + 1]
+            let cells = separator.split(separator: "|").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if separator.contains("|"), !cells.isEmpty, cells.allSatisfy({ cell in
+                let body = cell.trimmingCharacters(in: CharacterSet(charactersIn: ":"))
+                return !body.isEmpty && body.allSatisfy { $0 == "-" }
+            }) { return .table }
+        }
+        return .paragraph
+    }
+
+    /// 先按完整行装箱。只有单行本身超过上限才按扩展字素切断，绝不平衡已封口的前页。
+    private static func appendParts(
+        _ lines: ArraySlice<Substring>, syntax: ChatTextFragment.Syntax, index: Int,
+        closed: Bool, live: Bool, to result: inout [ChatTextFragment]
+    ) {
+        var text = ""
+        var characters = 0
+        var lineCount = 0
+        var longest = 0
+        var part = 0
+        func flush(final: Bool) {
+            result.append(ChatTextFragment(
+                syntax: syntax, text: text, blockIndex: index, part: part,
+                lineCount: max(1, lineCount), utf8Count: text.utf8.count, longestLineUnits: longest,
+                isLive: final && live, closesFence: final && closed
+            ))
+            part += 1
+            text = ""
+            characters = 0
+            lineCount = 0
+            longest = 0
+        }
+
+        for line in lines {
+            var rest = line
+            let length = line.count
+            if characters > 0 && (lineCount == maximumLines || characters + length > maximumCharacters) {
+                flush(final: false)
+            }
+            while !rest.isEmpty {
+                let slice = rest.prefix(maximumCharacters)
+                let bytes = slice.utf8.count
+                let count = slice.count
+                longest = max(longest, min(count * 2, (bytes + count) / 2))
+                characters += count
+                lineCount += 1
+                text.append(contentsOf: slice)
+                rest = rest[slice.endIndex...]
+                if !rest.isEmpty { flush(final: false) }
+            }
+        }
+        // 刚收到开启围栏时也要保留代码标题的身份。
+        flush(final: true)
+    }
+}

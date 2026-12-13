@@ -1,0 +1,466 @@
+import UIKit
+import ETOSCore
+
+@MainActor
+final class ChatListInvalidationContext: UICollectionViewLayoutInvalidationContext {
+    var rebuildGeometry = false
+    override var invalidateEverything: Bool { rebuildGeometry || super.invalidateEverything }
+
+    func invalidateBubbles(_ paths: Set<IndexPath>) {
+        guard !paths.isEmpty else { return }
+        invalidateDecorationElements(
+            ofKind: ChatBubbleGroupDecorationAttributes.elementKind, at: Array(paths)
+        )
+    }
+}
+
+nonisolated struct ChatHeightUpdate: Sendable {
+    let key: ChatMessageHeightCache.Key
+    /// 与高度缓存一致，测量值不包含气泡首尾留白。
+    let height: CGFloat
+    let source: ChatMessageHeightCache.Source
+}
+
+/// 单 section。宿主安装数据源时先注册本列表对应的气泡装饰类，然后原子提交快照。
+@MainActor
+final class ChatMessageListLayout: UICollectionViewLayout {
+    override class var invalidationContextClass: AnyClass { ChatListInvalidationContext.self }
+    override class var layoutAttributesClass: AnyClass { ChatMessageCellAttributes.self }
+
+    let viewportController = ChatViewportController()
+    private(set) var snapshot: ChatPresentationSnapshot?
+    private(set) var heights = ChatMessageHeightIndex()
+    private var cache = ChatMessageHeightCache()
+    private var deferred: [ChatListItem.ID: ChatHeightUpdate] = [:]
+    private var indexedWidth: CGFloat = 0
+    private var pendingWidth: CGFloat?
+    private var resizeTask: Task<Void, Never>?
+    private let overscan: CGFloat = 48
+    private var scale: CGFloat { max(1, collectionView?.traitCollection.displayScale ?? 1) }
+    private var width: CGFloat { max(1, collectionView?.bounds.width ?? indexedWidth) }
+    private var interacting: Bool {
+        guard let view = collectionView else { return false }
+        return view.isDragging || view.isDecelerating || view.isTracking
+    }
+
+    convenience init(decorationViewClass: UICollectionReusableView.Type) {
+        self.init()
+        register(decorationViewClass, forDecorationViewOfKind: ChatBubbleGroupDecorationAttributes.elementKind)
+    }
+
+    override var collectionViewContentSize: CGSize {
+        CGSize(width: width, height: heights.contentHeight)
+    }
+
+    func apply(_ next: ChatPresentationSnapshot, fallbackTarget: ChatNavigationTarget? = nil) {
+        if let snapshot, snapshot.sessionID != next.sessionID {
+            cache.removeAll()
+            deferred.removeAll()
+            viewportController.pinToBottom()
+        }
+        snapshot = next
+        rebuild(for: width, reason: .snapshot, fallbackTarget: fallbackTarget)
+    }
+
+    /// 仅供身份和顺序均未变的事务使用。调用者传入布局或内容变化的全部项，包含宽度变化的同组块。
+    func reconfigure(_ next: ChatPresentationSnapshot, changedIDs: Set<ChatListItem.ID>) {
+        guard let old = snapshot, old.sessionID == next.sessionID, old.items.count == next.items.count,
+              old.environment.revision == next.environment.revision, indexedWidth == width,
+              changedIDs.allSatisfy({ old.indexByItemID[$0] == next.indexByItemID[$0] }) else {
+            apply(next)
+            return
+        }
+        let changedIndices = changedIDs.compactMap { next.indexByItemID[$0] }
+        // 装饰的增删或首项迁移属于结构变化，不能让 UIKit 按已经消失的旧路径回查属性。
+        guard changedIndices.allSatisfy({ decorationPath(at: $0, in: old) == decorationPath(at: $0, in: next) }) else {
+            apply(next)
+            return
+        }
+        snapshot = next
+        let oldContentHeight = heights.contentHeight
+        var firstShiftedIndex: Int?
+        for i in changedIndices {
+            let item = next.items[i]
+            let height = cachedHeight(item, in: next, width: width)
+            let heightDelta = heights.updateHeight(at: i, to: height)
+            let spacingDelta = heights.updateSpacing(at: i, to: item.spacingAfter)
+            if heightDelta != 0 || spacingDelta != 0 {
+                firstShiftedIndex = min(firstShiftedIndex ?? i, i)
+            }
+        }
+        let context = ChatListInvalidationContext()
+        invalidateGeometry(
+            in: next, context: context, oldContentHeight: oldContentHeight,
+            firstShiftedIndex: firstShiftedIndex, changedIndices: changedIndices
+        )
+        compensate(context, reason: .snapshot)
+        invalidateLayout(with: context)
+    }
+
+    /// 净高度只决定滚动范围。即使多项增减抵消，中间项目的前缀和仍可能改变。
+    private func invalidateGeometry(
+        in snapshot: ChatPresentationSnapshot, context: ChatListInvalidationContext,
+        oldContentHeight: CGFloat, firstShiftedIndex: Int?, changedIndices: [Int] = []
+    ) {
+        let start = firstShiftedIndex ?? snapshot.items.count
+        // 保留起点之前只改了内容的项。后缀仅标记缓存失效，不在此生成布局属性。
+        var paths = changedIndices.filter { $0 < start }.map { IndexPath(item: $0, section: 0) }
+        paths.reserveCapacity(paths.count + snapshot.items.count - start)
+        for i in start..<snapshot.items.count {
+            paths.append(IndexPath(item: i, section: 0))
+        }
+        if !paths.isEmpty { context.invalidateItems(at: paths) }
+        // 后缀首项可能落在跨块气泡内部，必须回溯它的组首。之后只需处理各组首块。
+        var bubbles = Set<IndexPath>()
+        for path in paths {
+            let i = path.item
+            guard i <= start || snapshot.items[i].segment?.startsGroup == true else { continue }
+            if let decoration = decorationPath(at: i, in: snapshot) { bubbles.insert(decoration) }
+        }
+        context.invalidateBubbles(bubbles)
+        let totalHeightDelta = heights.contentHeight - oldContentHeight
+        context.contentSizeAdjustment = CGSize(width: 0, height: totalHeightDelta)
+    }
+
+    override func prepare() {
+        super.prepare()
+        // UIKit 即使只失效装饰也会调用 prepare。拖动时这里没有建树或属性遍历。
+        guard snapshot != nil, let view = collectionView, view.bounds.width > 0 else { return }
+        if indexedWidth != view.bounds.width {
+            scheduleResize(to: view.bounds.width)
+        } else if pendingWidth != nil {
+            resizeTask?.cancel()
+            pendingWidth = nil
+        }
+    }
+
+    private func scheduleResize(to newWidth: CGFloat) {
+        guard pendingWidth != newWidth else { return }
+        pendingWidth = newWidth
+        resizeTask?.cancel()
+        resizeTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: 33_000_000) } catch { return }
+            guard let self, self.pendingWidth == newWidth else { return }
+            self.pendingWidth = nil
+            guard self.width == newWidth, self.indexedWidth != newWidth else { return }
+            self.rebuild(for: newWidth, reason: .resize)
+        }
+    }
+
+    private func rebuild(
+        for detailWidth: CGFloat, reason: ChatListTransaction.Reason,
+        fallbackTarget: ChatNavigationTarget? = nil
+    ) {
+        guard let snapshot else { return }
+        indexedWidth = detailWidth
+        var values: [CGFloat] = []
+        var gaps: [CGFloat] = []
+        values.reserveCapacity(snapshot.items.count)
+        gaps.reserveCapacity(snapshot.items.count)
+        for item in snapshot.items {
+            values.append(cachedHeight(item, in: snapshot, width: detailWidth))
+            gaps.append(item.spacingAfter)
+        }
+        heights.rebuild(heights: values, spacings: gaps)
+        let context = ChatListInvalidationContext()
+        context.rebuildGeometry = true
+        compensate(context, reason: reason, fallbackTarget: fallbackTarget)
+        invalidateLayout(with: context)
+    }
+
+    private func cachedHeight(
+        _ item: ChatListItem, in snapshot: ChatPresentationSnapshot, width: CGFloat
+    ) -> CGFloat {
+        let geometry = ChatItemGeometry(item: item, snapshot: snapshot, detailWidth: width)
+        let key = ChatMessageHeightCache.Key(item.revision, width: geometry.contentWidth, scale: scale)
+        if let hit = cache[key] { return hit.height + geometry.verticalPadding }
+        let estimate = ChatMessageHeightEstimator.estimate(
+            item.kind, width: geometry.contentWidth, environment: snapshot.environment
+        )
+        let height = max(1, ceil(estimate * scale) / scale)
+        cache.store(height, for: key, source: .estimated)
+        return height + geometry.verticalPadding
+    }
+
+    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        guard let snapshot, indexPath.section == 0, snapshot.items.indices.contains(indexPath.item) else { return nil }
+        return cell(at: indexPath.item, y: heights.minY(at: indexPath.item), in: snapshot)
+    }
+
+    private func cell(at index: Int, y: CGFloat, in snapshot: ChatPresentationSnapshot) -> ChatMessageCellAttributes {
+        let item = snapshot.items[index]
+        let geometry = ChatItemGeometry(item: item, snapshot: snapshot, detailWidth: width)
+        let attributes = ChatMessageCellAttributes(forCellWith: IndexPath(item: index, section: 0))
+        attributes.frame = CGRect(x: geometry.x, y: y, width: geometry.width, height: heights.height(at: index))
+        attributes.heightKey = ChatMessageHeightCache.Key(item.revision, width: geometry.contentWidth, scale: scale)
+        attributes.contentInsets = UIEdgeInsets(
+            top: geometry.top, left: geometry.horizontalInset, bottom: geometry.bottom, right: geometry.horizontalInset
+        )
+        if let avatarX = geometry.avatarX {
+            let diameter = snapshot.environment.avatarDiameter
+            attributes.sideAvatarFrame = CGRect(x: avatarX, y: y, width: diameter, height: diameter)
+        }
+        return attributes
+    }
+
+    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
+        guard let snapshot, let viewport = collectionView?.bounds, !rect.isNull else { return [] }
+        let range = heights.indexRange(intersecting: rect.minY...rect.maxY)
+        var attributes: [UICollectionViewLayoutAttributes] = []
+        var y = heights.minY(at: range.lowerBound)
+        var groups: [UUID: ClosedRange<CGFloat>] = [:]
+        for index in range {
+            let value = cell(at: index, y: y, in: snapshot)
+            if value.frame.intersects(rect) { attributes.append(value) }
+            if let group = snapshot.items[index].bubbleGroupID {
+                groups[group] = (groups[group]?.lowerBound ?? y)...value.frame.maxY
+            }
+            y += heights.height(at: index) + heights.spacing(at: index)
+        }
+        // 查询矩形可能只落在两个块之间的留白中。
+        if range.isEmpty, range.lowerBound > 0, range.lowerBound < heights.count,
+           let group = snapshot.items[range.lowerBound].bubbleGroupID,
+           snapshot.items[range.lowerBound - 1].bubbleGroupID == group {
+            groups[group] = rect.minY...rect.maxY
+        }
+        for (group, covered) in groups {
+            guard let span = snapshot.bubbleGroupSpans[group] else { continue }
+            // 完全覆盖的组已经知道首尾坐标。只有视口两端被截断的组才需要再查询前缀和。
+            let fullY = range.contains(span.lowerBound) && range.contains(span.upperBound - 1) ? covered : nil
+            if let value = bubble(group, span: span, viewport: viewport, knownY: fullY),
+               !value.isHidden, value.frame.intersects(rect) {
+                attributes.append(value)
+            }
+        }
+        return attributes
+    }
+
+    private func decorationPath(at index: Int, in snapshot: ChatPresentationSnapshot) -> IndexPath? {
+        guard snapshot.items.indices.contains(index), let group = snapshot.items[index].bubbleGroupID,
+              let row = snapshot.rows[group], row.fill != .none,
+              let first = snapshot.bubbleGroupSpans[group]?.lowerBound else { return nil }
+        return IndexPath(item: first, section: 0)
+    }
+
+    override func layoutAttributesForDecorationView(
+        ofKind elementKind: String, at indexPath: IndexPath
+    ) -> UICollectionViewLayoutAttributes? {
+        guard elementKind == ChatBubbleGroupDecorationAttributes.elementKind, let snapshot,
+              indexPath.section == 0,
+              snapshot.items.indices.contains(indexPath.item), let id = snapshot.items[indexPath.item].bubbleGroupID,
+              let span = snapshot.bubbleGroupSpans[id], span.lowerBound == indexPath.item else { return nil }
+        return bubble(id, span: span, viewport: collectionView?.bounds ?? .zero, includeHidden: true)
+    }
+
+    private func bubble(
+        _ group: UUID, span: Range<Int>, viewport: CGRect, knownY: ClosedRange<CGFloat>? = nil,
+        includeHidden: Bool = false
+    ) -> ChatBubbleGroupDecorationAttributes? {
+        guard let snapshot, let row = snapshot.rows[group], row.fill != .none else { return nil }
+        let geometry = ChatItemGeometry(
+            item: snapshot.items[span.lowerBound], snapshot: snapshot, detailWidth: width
+        )
+        let top = knownY?.lowerBound ?? heights.minY(at: span.lowerBound)
+        let bottom = knownY?.upperBound ?? heights.frameYRange(at: span.upperBound - 1).upperBound
+        let full = CGRect(x: geometry.x, y: top, width: geometry.width, height: bottom - top)
+        let clip = ChatBubbleClip(fullGroupFrame: full, viewport: viewport, overscan: overscan)
+        guard clip != nil || includeHidden else { return nil }
+        let attributes = ChatBubbleGroupDecorationAttributes(
+            forDecorationViewOfKind: ChatBubbleGroupDecorationAttributes.elementKind,
+            with: IndexPath(item: span.lowerBound, section: 0)
+        )
+        attributes.fullGroupFrame = full
+        attributes.clip = clip
+        attributes.style = ChatBubbleDecorationStyle(
+            groupID: group, role: row.message.role, outgoing: row.outgoing, fill: row.fill,
+            profile: snapshot.environment.profile, backgroundEnabled: snapshot.environment.enableBackground,
+            topRadius: row.mergedAbove ? 0 : 18, bottomRadius: row.mergedBelow ? 0 : 18,
+            separatorY: row.mergedAbove && !row.outgoing && clip?.showsTopCorners == true ? 0 : nil,
+            separatorThickness: 1 / scale
+        )
+        if let clip {
+            attributes.frame = clip.frame
+        } else {
+            // UIKit 可按已失效路径回查刚滚出视口的装饰。维持路径有效，避免创建整条长消息的表面。
+            attributes.isHidden = true
+            attributes.alpha = 0
+            attributes.frame = CGRect(x: full.minX, y: full.minY, width: max(1, full.width), height: 1)
+        }
+        attributes.zIndex = -1
+        return attributes
+    }
+
+    /// 两个扩展视口的四条边是裁剪状态可能改变的唯一位置。跨间距时检查插入点的两侧。
+    private func changedBubbles(from old: CGRect, to new: CGRect) -> Set<IndexPath> {
+        guard let snapshot, old != new else { return [] }
+        var candidates = Set<IndexPath>()
+        for edge in [old.minY - overscan, old.maxY + overscan, new.minY - overscan, new.maxY + overscan] {
+            let insertion = heights.indexRange(intersecting: edge...edge).lowerBound
+            for index in [insertion - 1, insertion, insertion + 1] {
+                if let path = decorationPath(at: index, in: snapshot) { candidates.insert(path) }
+            }
+        }
+        var changes = Set<IndexPath>()
+        for path in candidates {
+            guard let id = snapshot.items[path.item].bubbleGroupID, let span = snapshot.bubbleGroupSpans[id] else { continue }
+            let y = heights.minY(at: span.lowerBound)
+            let end = heights.frameYRange(at: span.upperBound - 1).upperBound
+            let oldTop = max(y, old.minY - overscan)
+            let oldEnd = min(end, old.maxY + overscan)
+            let newTop = max(y, new.minY - overscan)
+            let newEnd = min(end, new.maxY + overscan)
+            let clippedBefore = oldTop < oldEnd && (oldTop > y || oldEnd < end)
+            let clippedAfter = newTop < newEnd && (newTop > y || newEnd < end)
+            if (clippedBefore || clippedAfter) && (oldTop != newTop || oldEnd != newEnd) {
+                changes.insert(path)
+            }
+        }
+        return changes
+    }
+
+    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
+        guard let current = collectionView?.bounds else { return false }
+        return current.size != newBounds.size || !changedBubbles(from: current, to: newBounds).isEmpty
+    }
+
+    override func invalidationContext(forBoundsChange newBounds: CGRect) -> UICollectionViewLayoutInvalidationContext {
+        let context = ChatListInvalidationContext()
+        guard let current = collectionView?.bounds else { return context }
+        if current.width != newBounds.width {
+            // 当帧直接按最新宽度生成可见属性，连续分屏拖动结束后再统一重估全表。
+            context.rebuildGeometry = true
+            scheduleResize(to: newBounds.width)
+        } else {
+            context.invalidateBubbles(changedBubbles(from: current, to: newBounds))
+        }
+        if current.height != newBounds.height {
+            compensate(context, reason: .resize, bounds: newBounds)
+        }
+        return context
+    }
+
+    override func shouldInvalidateLayout(
+        forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
+        withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
+    ) -> Bool {
+        guard let update = measurement(preferredAttributes, original: originalAttributes) else { return false }
+        let id = update.key.revision.itemID
+        if interacting && viewportController.deferNonCriticalSelfSizing
+            && preferredAttributes.size.height < originalAttributes.size.height {
+            deferred[id] = update
+            return false
+        }
+        deferred.removeValue(forKey: id)
+        if abs(preferredAttributes.size.height - originalAttributes.size.height) < 0.5 / scale {
+            cache.store(update.height, for: update.key, source: .measured)
+            return false
+        }
+        return true
+    }
+
+    override func invalidationContext(
+        forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
+        withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
+    ) -> UICollectionViewLayoutInvalidationContext {
+        let context = ChatListInvalidationContext()
+        if let update = measurement(preferredAttributes, original: originalAttributes) {
+            applyHeights([update], to: context)
+        }
+        return context
+    }
+
+    private func measurement(
+        _ preferred: UICollectionViewLayoutAttributes, original: UICollectionViewLayoutAttributes
+    ) -> ChatHeightUpdate? {
+        guard let original = original as? ChatMessageCellAttributes,
+              let key = original.heightKey, preferred.indexPath == original.indexPath,
+              (preferred as? ChatMessageCellAttributes)?.heightKey == key,
+              let snapshot, snapshot.accepts(key.revision),
+              snapshot.indexByItemID[key.revision.itemID] == original.indexPath.item,
+              let current = layoutAttributesForItem(at: original.indexPath) as? ChatMessageCellAttributes,
+              current.heightKey == key, current.contentInsets == original.contentInsets else { return nil }
+        let raw = preferred.size.height - original.contentInsets.top - original.contentInsets.bottom
+        guard raw.isFinite, raw > 0 else { return nil }
+        return ChatHeightUpdate(key: key, height: ceil(raw * scale) / scale, source: .measured)
+    }
+
+    func updateHeights(_ updates: [ChatHeightUpdate]) {
+        guard !updates.isEmpty else { return }
+        let context = ChatListInvalidationContext()
+        if applyHeights(updates, to: context) { invalidateLayout(with: context) }
+    }
+
+    @discardableResult
+    private func applyHeights(_ updates: [ChatHeightUpdate], to context: ChatListInvalidationContext) -> Bool {
+        guard let snapshot else { return false }
+        let oldContentHeight = heights.contentHeight
+        var firstShiftedIndex: Int?
+        for update in updates {
+            let key = update.key
+            let id = key.revision.itemID
+            guard snapshot.accepts(key.revision), let i = snapshot.indexByItemID[id] else { continue }
+            let geometry = ChatItemGeometry(item: snapshot.items[i], snapshot: snapshot, detailWidth: width)
+            guard key == ChatMessageHeightCache.Key(key.revision, width: geometry.contentWidth, scale: scale),
+                  update.height.isFinite, update.height > 0 else { continue }
+            if let queued = deferred[id], queued.key == key, queued.source.rawValue > update.source.rawValue { continue }
+            if interacting && viewportController.deferNonCriticalSelfSizing
+                && update.height + geometry.verticalPadding < heights.height(at: i) {
+                deferred[id] = update
+                continue
+            }
+            deferred.removeValue(forKey: id)
+            guard cache.store(update.height, for: key, source: update.source) else { continue }
+            let delta = heights.updateHeight(at: i, to: update.height + geometry.verticalPadding)
+            guard delta != 0 else { continue }
+            firstShiftedIndex = min(firstShiftedIndex ?? i, i)
+        }
+        guard let firstShiftedIndex else { return false }
+        invalidateGeometry(
+            in: snapshot, context: context, oldContentHeight: oldContentHeight, firstShiftedIndex: firstShiftedIndex
+        )
+        compensate(context, reason: .selfSizing)
+        return true
+    }
+
+    /// 在拖拽结束且没有减速，或减速结束时调用。先取用户实际停下的位置，再一次合入延迟测量。
+    func finishInteraction(pinnedToBottom: Bool) {
+        guard let view = collectionView, let snapshot, !interacting else { return }
+        if pinnedToBottom {
+            viewportController.pinToBottom()
+        } else {
+            viewportController.recordReadingPosition(in: snapshot, heights: heights, viewport: ChatViewportMetrics(view))
+        }
+        let pending = Array(deferred.values)
+        deferred.removeAll(keepingCapacity: true)
+        updateHeights(pending)
+    }
+
+    func adjustedContentInsetDidChange() {
+        let context = ChatListInvalidationContext()
+        compensate(context, reason: .insets)
+        if context.contentOffsetAdjustment.y != 0 { invalidateLayout(with: context) }
+    }
+
+    func navigate(to target: ChatNavigationTarget) {
+        viewportController.navigate(to: target)
+        let context = ChatListInvalidationContext()
+        compensate(context, reason: .navigation)
+        invalidateLayout(with: context)
+    }
+
+    private func compensate(
+        _ context: ChatListInvalidationContext, reason: ChatListTransaction.Reason,
+        bounds: CGRect? = nil, fallbackTarget: ChatNavigationTarget? = nil
+    ) {
+        guard let view = collectionView, let snapshot, !interacting, view.bounds.height > 0 else { return }
+        let metrics = ChatViewportMetrics(
+            offsetY: view.contentOffset.y, viewportHeight: bounds?.height ?? view.bounds.height,
+            adjustedContentInset: view.adjustedContentInset
+        )
+        let transaction = ChatListTransaction(reason: reason, viewport: metrics, fallbackTarget: fallbackTarget)
+        let result = viewportController.resolve(transaction, in: snapshot, heights: heights)
+        // 贴底时只补超过可见高度的部分。阅读时只有锚点上方的前缀和变化能改变目标。
+        context.contentOffsetAdjustment = CGPoint(x: 0, y: result.targetOffsetY - metrics.offsetY)
+        viewportController.complete(result, in: snapshot, heights: heights, viewport: metrics)
+    }
+}
