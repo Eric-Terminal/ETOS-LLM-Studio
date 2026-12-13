@@ -165,7 +165,6 @@ final class ChatMediaAttachmentCell: ChatMessageListCell {
             button.alpha = button.isHighlighted ? 0.68 : 1.0
         }
         play.addAction(UIAction { [weak self] _ in
-            self?.owner?.audio.toggle(name)
             self?.send(.toggleAudio(name))
         }, for: .touchUpInside)
         play.widthAnchor.constraint(equalToConstant: 44).isActive = true
@@ -179,7 +178,6 @@ final class ChatMediaAttachmentCell: ChatMessageListCell {
         slider.addAction(UIAction { [weak self, weak slider] _ in
             guard let self, let slider else { return }
             let fraction = Double(slider.value)
-            self.owner?.audio.seek(name, fraction: fraction)
             self.send(.seekAudio(name, fraction: fraction))
         }, for: .valueChanged)
 

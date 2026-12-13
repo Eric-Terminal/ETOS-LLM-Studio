@@ -13,9 +13,9 @@ nonisolated struct ChatListRenderInput: Sendable {
     let effectiveNames: [String: String]
 
     @MainActor
-    init(_ state: ChatMessageRenderState, showsToolTitles: Bool) {
+    init(_ state: ChatMessageRenderState, showsToolTitles: Bool, usesStreamingFastPath: Bool = true) {
         var message = state.visualMessage
-        if state.message.isReceivingStream {
+        if usesStreamingFastPath && state.message.isReceivingStream {
             // 流式快车道只更新业务真值，展示副本可能仍停留在上一帧。
             message = state.message
         }
@@ -36,7 +36,7 @@ nonisolated struct ChatListRenderInput: Sendable {
     }
 }
 
-nonisolated struct ChatListEnvironment: Sendable {
+nonisolated struct ChatListEnvironment: Sendable, Equatable {
     // 字体、行距、头像布局、文字规则等排版输入变化时由宿主递增，纯滚动和流式追加不递增。
     var revision: UInt = 0
     var avatars = ChatAvatarLayout()

@@ -7,6 +7,10 @@ final class ChatViewportController {
     var deferNonCriticalSelfSizing = true
 
     func pinToBottom() { ownership = .pinnedToBottom }
+
+    func restoreReadingAnchor(_ anchor: ChatReadingAnchor) {
+        ownership = .reading(anchor)
+    }
     func navigate(to target: ChatNavigationTarget) { ownership = .navigating(target) }
 
     /// 调用方收到 true 后先向历史窗口请求最新尾部，避免在旧窗口底部启动发送动画。

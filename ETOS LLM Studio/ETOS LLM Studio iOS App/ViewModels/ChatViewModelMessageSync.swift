@@ -50,6 +50,7 @@ extension ChatViewModel {
 
     func beginHistorySession(_ sessionID: UUID?) {
         guard historyWindowSessionID != sessionID else { return }
+        defer { nativeMessageListDidChange.send() }
         historyWindowSessionID = sessionID
         historyWindow = nil
         allMessagesForSession = []
@@ -72,6 +73,7 @@ extension ChatViewModel {
     }
 
     func applyMessagesUpdate(_ update: ChatMessageListSnapshot) {
+        defer { nativeMessageListDidChange.send() }
         let sessionID = update.sessionID
         let didChangeSession = historyWindowSessionID != sessionID
         if didChangeSession {
@@ -81,6 +83,7 @@ extension ChatViewModel {
             && preparedMessageSnapshot != nil
         let previousVisibleMessages = visibleMessagesCache
         let previousIndex = preparedMessageSnapshot?.historyIndex
+        let hadMergedPresentations = preparedMessageSnapshot?.mergedProcessSnapshot.hostPresentations.isEmpty == false
         let previousHistoryWindow = historyWindow
         preparedMessageSnapshot = update
         messageRenderConfiguration = update.renderConfiguration
@@ -121,7 +124,9 @@ extension ChatViewModel {
         if !hasSameMessageIdentity {
             allMessageIdentityVersion &+= 1
         }
-        autoOpenedPendingToolCallIDs.formIntersection(update.existingToolCallIDs)
+        if !autoOpenedPendingToolCallIDs.isSubset(of: update.existingToolCallIDs) {
+            autoOpenedPendingToolCallIDs.formIntersection(update.existingToolCallIDs)
+        }
         let nextAbsorbedIDs = update.mergedProcessSnapshot.absorbedMessageIDs
         let absorbedChanged = absorbedMessageIDs != nextAbsorbedIDs
         if absorbedChanged {
@@ -142,7 +147,9 @@ extension ChatViewModel {
         }
         if hasSameMessageIdentity, !update.historyStructureChanged, !absorbedChanged, !messages.isEmpty, !update.forceRendering {
             applyIncrementalMessageUpdates(update.changes)
-            syncMergedProcessOnVisibleStates(allowsSilentTextUpdate: true)
+            if !update.mergedProcessSnapshot.hostPresentations.isEmpty || hadMergedPresentations {
+                syncMergedProcessOnVisibleStates(allowsSilentTextUpdate: true)
+            }
             if needsDisplayRefilter { updateDisplayMessagesIfNeeded() }
         } else {
             updateDisplayedMessages(forcePreparation: update.forceRendering)
@@ -153,6 +160,7 @@ extension ChatViewModel {
         let currentIDs = messages.map(\.id)
         let newIDs = newMessages.map(\.id)
         let visibleIDSet = Set(newIDs)
+        windowMessageIDs = visibleIDSet
         if forcePreparation {
             retainedRenderMessageIDs.removeAll()
         } else {
@@ -186,7 +194,7 @@ extension ChatViewModel {
             }
             state.update(with: message)
             state.updateMergedProcess(mergedPresentation)
-            if let absorbed = mergedPresentation?.absorbedMessages {
+            if nativeMessageListConsumers.isEmpty, let absorbed = mergedPresentation?.absorbedMessages {
                 for absorbedMessage in absorbed {
                     scheduleReasoningMarkdownPreparationIfNeeded(for: absorbedMessage)
                 }
@@ -236,6 +244,7 @@ extension ChatViewModel {
     }
 
     func scheduleMarkdownPreparationIfNeeded(for message: ChatMessage) {
+        guard nativeMessageListConsumers.isEmpty else { return }
         let messageID = message.id
         let sourceText = message.content
 
@@ -362,6 +371,7 @@ extension ChatViewModel {
     }
 
     func scheduleReasoningMarkdownPreparationIfNeeded(for message: ChatMessage) {
+        guard nativeMessageListConsumers.isEmpty else { return }
         let messageID = message.id
         let isStreamingReasoningMessage = isActivelyStreaming(message)
         updateReasoningThinkingTitle(for: messageID, sourceText: message.reasoningContent)
@@ -532,10 +542,9 @@ extension ChatViewModel {
     }
 
     func applyIncrementalMessageUpdates(_ changes: [ChatMessageListSnapshot.Change]) {
-        let visibleIDs = Set(messages.map(\.id))
         for change in changes {
             let newMessage = change.message
-            if visibleIDs.contains(newMessage.id) {
+            if windowMessageIDs.contains(newMessage.id) {
                 if let state = messageStateByID[newMessage.id] {
                     let usesFastPath = canUseStreamingMarkdownFastPath(for: newMessage)
                         && change.isTextOnly
@@ -589,7 +598,9 @@ extension ChatViewModel {
             return
         }
 
-        reasoningExpandedState[latestAssistantMessage.id] = targetExpandedState
+        if reasoningExpandedState[latestAssistantMessage.id] != targetExpandedState {
+            reasoningExpandedState[latestAssistantMessage.id] = targetExpandedState
+        }
         if targetExpandedState {
             autoReasoningPreviewMessageIDs.insert(latestAssistantMessage.id)
         } else {
@@ -602,7 +613,7 @@ extension ChatViewModel {
         for state in messages {
             let presentation = mergedPresentations[state.id]
             state.updateMergedProcess(presentation, allowsSilentTextUpdate: allowsSilentTextUpdate)
-            if let absorbed = presentation?.absorbedMessages {
+            if nativeMessageListConsumers.isEmpty, let absorbed = presentation?.absorbedMessages {
                 for absorbedMessage in absorbed {
                     scheduleReasoningMarkdownPreparationIfNeeded(for: absorbedMessage)
                 }
@@ -618,13 +629,16 @@ extension ChatViewModel {
             return
         }
 
-        let validGroupIDs = Set(
-            snapshot.mergedProcessSnapshot.hostPresentations.values
-                .flatMap(\.allGroups)
-                .map(\.id)
-        )
-        autoMergedProcessPreviewIDs.formIntersection(validGroupIDs)
-        userControlledMergedProcessPreviewIDs.formIntersection(validGroupIDs)
+        // 没有受控状态时不为每个流式分片分配整段历史的过程组集合。
+        if !autoMergedProcessPreviewIDs.isEmpty || !userControlledMergedProcessPreviewIDs.isEmpty {
+            let validGroupIDs = Set(
+                snapshot.mergedProcessSnapshot.hostPresentations.values
+                    .flatMap(\.allGroups)
+                    .map(\.id)
+            )
+            autoMergedProcessPreviewIDs.formIntersection(validGroupIDs)
+            userControlledMergedProcessPreviewIDs.formIntersection(validGroupIDs)
+        }
 
         guard enableAutoReasoningPreview else { return }
 
@@ -645,7 +659,7 @@ extension ChatViewModel {
             && !group.hasFollowingVisibleContent
             && (group.hasReasoningSteps || group.hasToolCallSteps)
         if shouldExpandForPreview {
-            mergedProcessExpandedState[group.id] = true
+            if mergedProcessExpandedState[group.id] != true { mergedProcessExpandedState[group.id] = true }
             autoMergedProcessPreviewIDs.insert(group.id)
         } else if autoMergedProcessPreviewIDs.contains(group.id) {
             mergedProcessExpandedState[group.id] = false

@@ -40,7 +40,7 @@ protocol ChatMessageListActionHandler: AnyObject {
     func handle(_ action: ChatCellAction, for revision: ChatItemRevision)
 }
 
-nonisolated struct ChatCellSettings: Sendable {
+nonisolated struct ChatCellSettings: Sendable, Equatable {
     var fontScale: Double = 1
     var lineSpacingEm = FontLibrary.defaultIOSLineSpacingEm
     var streaming = ChatStreamingDisplayMode.defaultMode

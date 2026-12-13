@@ -19,8 +19,17 @@ final class ChatScrollCoordinator: ObservableObject {
 
     @Published var chatScrollViewportWidth: CGFloat = 0
     @Published var chatScrollViewportHeight: CGFloat = 0
-    @Published var scrollDistanceToBottom: CGFloat = 0
-    @Published var scrollDistanceToTop: CGFloat = 0
+    var scrollDistanceToBottom: CGFloat = 0
+    var scrollDistanceToTop: CGFloat = 0
+
+    // 保留精确距离供命令读取，仅在跨过四键面板的边界阈值时刷新 SwiftUI。
+    func setListDistances(top: CGFloat, bottom: CGFloat) {
+        if (scrollDistanceToTop <= 1) != (top <= 1) || (scrollDistanceToBottom <= 1) != (bottom <= 1) {
+            objectWillChange.send()
+        }
+        scrollDistanceToTop = top
+        scrollDistanceToBottom = bottom
+    }
 
     @Published var pendingHistoryResetWorkItem: DispatchWorkItem?
     @Published var pendingBottomSnapTask: Task<Void, Never>?
@@ -48,6 +57,9 @@ final class ChatScrollCoordinator: ObservableObject {
     var needsImmediateBottomSnap = true
 
     let chatScrollPositionController = ChatScrollPositionController()
+    weak var messageListController: ChatMessageListViewController?
+    var retainedListPresentation: ChatListRetainedPresentation?
+    let sendFlightTransition = ChatSendFlightTransition()
     let chatHistoryViewportAnchorController = ChatHistoryViewportAnchorController()
     let chatLayoutIntegrityMonitor = ChatLayoutIntegrityMonitor()
 
@@ -282,6 +294,7 @@ final class ChatScrollCoordinator: ObservableObject {
     }
 
     func resetForSessionChange() {
+        retainedListPresentation = nil
         pendingHistoryResetWorkItem?.cancel()
         pendingHistoryResetWorkItem = nil
         pendingBottomSnapTask?.cancel()

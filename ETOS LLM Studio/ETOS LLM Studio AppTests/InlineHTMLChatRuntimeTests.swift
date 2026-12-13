@@ -72,6 +72,7 @@ struct InlineHTMLChatRuntimeTests {
         let host = try HostedInlineHTML(canvas)
         defer { host.dispose() }
         let webView = try await host.waitForWebView(containing: "etos-inline-probe", minimumHeight: 240)
+        #expect(isHostedBySpecialCell(webView))
         #expect(webView.bounds.width > 200)
         #expect(webView.bounds.height >= 240)
         let frame = webView.convert(webView.bounds, to: host.window)
@@ -186,6 +187,35 @@ struct InlineHTMLChatRuntimeTests {
         """)
         let updated = try await host.waitForWebView(containing: "updated-html", minimumHeight: 280)
         #expect(try await updated.evaluateJavaScript("document.getElementById('regex-html') === null") as? Bool == true)
+    }
+
+    private func isHostedBySpecialCell(_ webView: WKWebView) -> Bool {
+        var node = webView.superview
+        while let current = node {
+            if current is ChatSpecialContentCell { return true }
+            node = current.superview
+        }
+        return false
+    }
+
+    @Test("工具结果进入分块列表后挂载网页并保持脚本交互")
+    func widgetInMessageList() async throws {
+        let service = ChatService()
+        await service.waitForInitialPersistenceStateIfNeeded()
+        let model = ChatViewModel(chatService: service)
+        let session = ChatSession(id: UUID(), name: "内联工具卡片", isTemporary: true)
+        let content = #"{"widget_code":"<button id='widget-probe' onclick='this.textContent=42'>点我</button>","inline_aspect_ratio":"16:9"}"#
+        service.chatSessionsSubject.send([session])
+        service.currentSessionSubject.send(session)
+        service.messagesForSessionSubject.send([ChatMessage(role: .tool, content: content)])
+        let host = try HostedInlineHTML(NavigationStack {
+            ChatView(scrollCoordinator: ChatScrollCoordinator()).environmentObject(model)
+        })
+        defer { host.dispose() }
+        let webView = try await host.waitForWebView(containing: "widget-probe")
+        #expect(isHostedBySpecialCell(webView))
+        let result = try await webView.evaluateJavaScript("const b=document.getElementById('widget-probe');b.click();b.textContent")
+        #expect(result as? String == "42")
     }
 
     @Test("工具网页在真实 SwiftUI 卡片内有可见尺寸")

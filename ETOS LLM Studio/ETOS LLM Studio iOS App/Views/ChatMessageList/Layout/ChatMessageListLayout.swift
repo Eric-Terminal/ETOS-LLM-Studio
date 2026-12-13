@@ -63,6 +63,18 @@ final class ChatMessageListLayout: UICollectionViewLayout {
     }
 
     /// 仅供身份和顺序均未变的事务使用。调用者传入布局或内容变化的全部项，包含宽度变化的同组块。
+    // 身份、内容修订与几何均未变化时仍须接收最新业务原文，供后续菜单和复制使用。
+    func adoptContent(_ next: ChatPresentationSnapshot) {
+        snapshot = next
+    }
+
+    // 批量增删期间由 UIKit 在读完新旧数量后统一失效；中途主动 invalidate 会让
+    // UICollectionViewData 在旧计数下请求新坐标。偏移由宿主在本轮布局结束时解算。
+    func installForBatch(_ next: ChatPresentationSnapshot) {
+        snapshot = next
+        rebuild(for: width, reason: .snapshot, insideBatch: true)
+    }
+
     func reconfigure(_ next: ChatPresentationSnapshot, changedIDs: Set<ChatListItem.ID>) {
         guard let old = snapshot, old.sessionID == next.sessionID, old.items.count == next.items.count,
               old.environment.revision == next.environment.revision, indexedWidth == width,
@@ -81,7 +93,19 @@ final class ChatMessageListLayout: UICollectionViewLayout {
         var firstShiftedIndex: Int?
         for i in changedIndices {
             let item = next.items[i]
-            let height = cachedHeight(item, in: next, width: width)
+            let oldItem = old.items[i]
+            let height: CGFloat
+            if shouldKeepLiveHeight(from: oldItem, to: item) {
+                // 等待下一次 TextKit 回写期间仍展示上一帧正文。不要在每个 token 到来时
+                // 先把已测高度换成粗估值，随后又按真实值反向补偿滚动位置。
+                let geometry = ChatItemGeometry(item: item, snapshot: next, detailWidth: width)
+                let value = max(1, heights.height(at: i) - geometry.verticalPadding)
+                let key = ChatMessageHeightCache.Key(item.revision, width: geometry.contentWidth, scale: scale)
+                cache.store(value, for: key, source: .estimated)
+                height = (cache[key]?.height ?? value) + geometry.verticalPadding
+            } else {
+                height = cachedHeight(item, in: next, width: width)
+            }
             let heightDelta = heights.updateHeight(at: i, to: height)
             let spacingDelta = heights.updateSpacing(at: i, to: item.spacingAfter)
             if heightDelta != 0 || spacingDelta != 0 {
@@ -95,6 +119,16 @@ final class ChatMessageListLayout: UICollectionViewLayout {
         )
         compensate(context, reason: .snapshot)
         invalidateLayout(with: context)
+    }
+
+    private func shouldKeepLiveHeight(from old: ChatListItem, to new: ChatListItem) -> Bool {
+        guard old.segment == new.segment else { return false }
+        switch (old.kind, new.kind) {
+        case (.markdownBlock(let a), .markdownBlock(let b)),
+             (.codeBlock(let a), .codeBlock(let b)):
+            return a.isLive && a.syntax == b.syntax && !a.isCollapsed && !b.isCollapsed
+        default: return false
+        }
     }
 
     /// 净高度只决定滚动范围。即使多项增减抵消，中间项目的前缀和仍可能改变。
@@ -149,7 +183,7 @@ final class ChatMessageListLayout: UICollectionViewLayout {
 
     private func rebuild(
         for detailWidth: CGFloat, reason: ChatListTransaction.Reason,
-        fallbackTarget: ChatNavigationTarget? = nil
+        fallbackTarget: ChatNavigationTarget? = nil, insideBatch: Bool = false
     ) {
         guard let snapshot else { return }
         indexedWidth = detailWidth
@@ -162,6 +196,7 @@ final class ChatMessageListLayout: UICollectionViewLayout {
             gaps.append(item.spacingAfter)
         }
         heights.rebuild(heights: values, spacings: gaps)
+        guard !insideBatch else { return }
         let context = ChatListInvalidationContext()
         context.rebuildGeometry = true
         compensate(context, reason: reason, fallbackTarget: fallbackTarget)

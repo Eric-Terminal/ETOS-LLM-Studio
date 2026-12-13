@@ -289,6 +289,7 @@ extension ChatBubble {
 
 struct ChatFileAttachmentPreviewSheet: View {
     let payload: FileAttachmentPreviewPayload
+    var shareURL: URL?
 
     @Environment(\.dismiss) private var dismiss
 
@@ -333,6 +334,11 @@ struct ChatFileAttachmentPreviewSheet: View {
             .navigationTitle(NSLocalizedString("文件预览", comment: "Chat file attachment preview title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if let shareURL {
+                    ToolbarItem(placement: .topBarLeading) {
+                        ShareLink(item: shareURL)
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(NSLocalizedString("完成", comment: "")) {
                         dismiss()

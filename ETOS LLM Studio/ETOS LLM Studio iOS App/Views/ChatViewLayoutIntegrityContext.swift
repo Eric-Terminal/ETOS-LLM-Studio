@@ -26,8 +26,8 @@ extension ChatView {
             isSendingMessage: viewModel.isSendingMessage,
             isLayoutSettling: scrollCoordinator.isChatLayoutSettling,
             isHistoryLoadInFlight: scrollCoordinator.isHistoryLoadInFlight,
-            hasProgrammaticScrollTarget: hasChatProgrammaticScrollOwnership,
-            hasExclusiveViewportCommand: hasExclusiveChatViewportCommand,
+            hasProgrammaticScrollTarget: scrollCoordinator.hasPendingOrActiveScrollCommand,
+            hasExclusiveViewportCommand: scrollCoordinator.hasRetainedTimelineNavigationTarget,
             hasSendFlight: flightState != nil,
             scrollAnimationEnabled: appConfig.chatScrollAnimationEnabled,
             settleDelayNanoseconds: UInt64(transitionSettleDelay * 1_000_000_000),
@@ -40,11 +40,4 @@ extension ChatView {
         )
     }
 
-    func updateChatScrollInteractionState(_ isUserInteracting: Bool) {
-        // 只有 UIPanGestureRecognizer.began 可以开始接管；度量回报只负责确认手势结束。
-        guard !isUserInteracting else { return }
-        guard scrollCoordinator.updateInteractionState(false) else { return }
-        refreshMessageNavigationTargets()
-        scheduleScrollNavigationPanelHide()
-    }
 }

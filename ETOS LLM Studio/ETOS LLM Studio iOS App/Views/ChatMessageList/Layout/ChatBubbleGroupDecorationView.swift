@@ -26,6 +26,7 @@ final class ChatBubbleGroupDecorationView: UICollectionReusableView {
     private let borderLayer = CAShapeLayer()
     private(set) var glass: UIVisualEffectView?
     private var style: ChatBubbleDecorationStyle?
+    var representedGroupID: UUID? { style?.groupID }
     private var wantsSurface = false
     private var isTopClipped = false
     private var isBottomClipped = false
@@ -256,6 +257,7 @@ final class ChatBubbleGroupDecorationView: UICollectionReusableView {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        alpha = 1
         wantsSurface = false
         isTopClipped = false
         isBottomClipped = false

@@ -74,6 +74,10 @@ final class ChatViewModel: ObservableObject {
     @Published var responseAttemptVersionIndex: [UUID: ChatResponseAttemptVersionInfo] = [:]
     let messagePreparationQueue = DispatchQueue(label: "com.etos.chat.ios.message-preparation", qos: .userInitiated)
     var preparedMessageSnapshot: ChatMessageListSnapshot?
+    // 静默流式写入绕过了 ObservableObject。等窗口和渲染状态一起提交后再唤醒列表。
+    let nativeMessageListDidChange = PassthroughSubject<Void, Never>()
+    let nativeMessageListWillSend = PassthroughSubject<Void, Never>()
+    var nativeMessageListConsumers: Set<UUID> = []
     @Published var latestMessageAllowsQuickRetry = false
     let messageRenderingRefreshSubject = PassthroughSubject<Void, Never>()
     var messageRenderConfiguration = ChatMessageRenderConfiguration()
@@ -441,6 +445,7 @@ final class ChatViewModel: ObservableObject {
     var displayMessageIDs: [UUID] = []
     var activatedModelIDs: [String] = []
     var messageStateByID: [UUID: ChatMessageRenderState] = [:]
+    var windowMessageIDs: Set<UUID> = []
     var autoReasoningPreviewMessageIDs: Set<UUID> = []
     var userControlledReasoningPreviewMessageIDs: Set<UUID> = []
     var isPersistingGlobalSystemPrompts = false
@@ -516,6 +521,7 @@ final class ChatViewModel: ObservableObject {
             localAgentMode: localAgentMode,
             onMessagesPrepared: onMessagesPrepared
         ) else { return false }
+        nativeMessageListWillSend.send()
         let delay = AppConfigStore.shared.chatSendDelaySeconds
         guard delay > 0 else {
             sendCapturedMessage(payload)

@@ -98,11 +98,6 @@ enum MessageActionExportScope: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-struct MessageJumpRequest: Equatable {
-    let token = UUID()
-    let messageID: UUID
-}
-
 enum ChatAutomaticHistoryDirection: Equatable {
     case earlier
     case later

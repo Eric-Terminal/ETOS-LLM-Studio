@@ -22,6 +22,7 @@ extension ChatViewModel {
     }
 
     func updateDisplayedMessages(forcePreparation: Bool = false) {
+        defer { nativeMessageListDidChange.send() }
         ensureVisibleMessagesCachePrepared()
         ensureHistoryWindowPrepared()
         guard let historyWindow else {

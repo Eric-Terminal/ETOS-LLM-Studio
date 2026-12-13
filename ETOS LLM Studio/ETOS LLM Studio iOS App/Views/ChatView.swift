@@ -29,7 +29,17 @@ struct ChatView: View {
     @Environment(\.scenePhase) var scenePhase
     @ObservedObject var appConfig = AppConfigStore.shared
     @ObservedObject var toolPermissionCenter = ToolPermissionCenter.shared
-    @ObservedObject var ttsManager = TTSManager.shared
+    let ttsManager = TTSManager.shared
+    @Environment(\.openURL) var openChatURL
+    @State var chatListSheet: ChatListSheet?
+    @State var chatCodePreview: ChatListCodePreview?
+    @State var chatImagePreview: ImagePreviewPayload?
+    @State var chatImageSourceFrame: CGRect = .zero
+    @Namespace var chatImageNamespace
+    @State var chatQuickLookURL: URL?
+    @State var chatListFileTask: Task<Void, Never>?
+    @State var chatListSearchHit: UUID?
+    @State var chatListSearchQuery: String?
     @ObservedObject var localNotificationCenter = AppLocalNotificationCenter.shared
     @State var isChatVisible = false
     @StateObject var scrollCoordinator = ChatScrollCoordinator()
@@ -101,9 +111,6 @@ struct ChatView: View {
     @State var isKeyboardVisible = false
     @State var chatInputBarHeight: CGFloat = 0
     @State var isComposerRequestControlsExpanded = false
-    @State var shouldRestorePendingJumpOnAppear: Bool = false
-    @State var pendingJumpRequest: MessageJumpRequest?
-    @State var isMessageJumpInFlight = false
     @State var localResourceUsagePanelOffset: CGSize = .zero
     @State var localTerminalPreviewOffset: CGSize = .zero
     @State var localTerminalInitialJobID: UUID?
@@ -113,7 +120,6 @@ struct ChatView: View {
     @State var flightState: SendFlightState?
     @State var sendFlightSources = ChatSendFlightSources()
     @State var sendFlightController = ChatSendFlightController()
-    @State var flightHandoffProgress: CGFloat = 0
     @FocusState var composerFocused: Bool
     @FocusState var sessionPickerSearchFocused: Bool
     @ScaledMetric(relativeTo: .body) var modelPickerProviderIconSize: CGFloat = 40
@@ -144,11 +150,6 @@ struct ChatView: View {
     let navBarBlurFadeHeightRatio: CGFloat = 0.06
     let chatPickerAnimation = Animation.spring(response: 0.42, dampingFraction: 0.82)
     let scrollToBottomButtonAnimation = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.52)
-    let bottomPinnedDistanceThreshold: CGFloat = 24
-    let bottomScrollCommandArrivalTolerance: CGFloat = 1
-    let scrollToBottomButtonRevealDistance: CGFloat = 48
-    let automaticHistoryLoadTriggerDistance: CGFloat = 240
-    let historyJumpBatchSize = 12
     let scrollToBottomButtonSize: CGFloat = 40
     let scrollNavigationButtonHitSize: CGFloat = 44
     let scrollNavigationButtonSpacing: CGFloat = 4
@@ -301,7 +302,7 @@ struct ChatView: View {
         loadedSessionPickerSearchResults
     }
     var body: some View {
-        applyPresentationModifiers(to: adaptiveChatLayout)
+        chatWithListPresentations
             .environment(\.floatingWidgetSessionID, viewModel.currentSession?.id)
             .task { ToolWidgetFloatingController.shared.observe(viewModel.chatService) }
             .copyCompletionNoticeAction {
@@ -369,6 +370,10 @@ struct ChatView: View {
     var chatToolPermissionAutoPresentationBlocked: Bool {
         navigationDestination != nil
             || fullMessageContentTarget != nil
+            || chatListSheet != nil
+            || chatQuickLookURL != nil
+            || chatImagePreview != nil
+            || chatCodePreview != nil
             || isChatQuickActionFolderPresented
             || editingMessage != nil
             || viewModel.messageRewritePayload != nil

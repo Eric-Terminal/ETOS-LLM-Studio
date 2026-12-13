@@ -106,13 +106,16 @@ struct CodePreviewRuntimeTests {
             service.runningSessionIDsSubject.send([])
         }
         for _ in 0..<400 {
-            if model.preparedMarkdownByMessageID[message.id]?.sourceText == content { break }
+            if model.messages.first?.message.content == content, codeCell(in: host.view) != nil { break }
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(model.enableMarkdown)
         #expect(model.enableAdvancedRenderer == advanced)
         #expect(model.messages.first?.roleplayHTML == nil)
-        let prepared = try #require(model.preparedMarkdownByMessageID[message.id])
+        try #require(codeCell(in: host.view) != nil)
+        #expect(model.markdownPrepareTasks.isEmpty)
+        // 保留公式与代码隔离断言，独立生成离线产物，不依赖实时视图启动旧渲染器。
+        let prepared = await ETPreparedMarkdownRenderPayload.build(from: content)
         #expect(prepared.sourceText == content)
         #expect(prepared.containsMathContent == (scenario == .surroundingMath))
         #expect(prepared.mathRenderText.contains(source))
@@ -122,8 +125,10 @@ struct CodePreviewRuntimeTests {
         var previewButton: NSObject?
         for _ in 0..<200 {
             host.view.layoutIfNeeded()
-            previewButton = accessibilityObjects(host.view).first {
-                $0.accessibilityLabel == NSLocalizedString("预览代码", comment: "")
+            if let cell = codeCell(in: host.view) {
+                previewButton = accessibilityObjects(cell).first {
+                    $0.accessibilityLabel == NSLocalizedString("预览代码", comment: "")
+                }
             }
             if previewButton != nil { break }
             try await Task.sleep(for: .milliseconds(50))
@@ -202,6 +207,16 @@ struct CodePreviewRuntimeTests {
             }
             Attachment.record(returnedPNG, named: "混排公式-返回聊天.png")
         }
+    }
+
+    private func codeCell(in view: UIView) -> ChatCodeBlockCell? {
+        if let list = view as? ChatMessageListCollectionView {
+            return list.visibleCells.compactMap { $0 as? ChatCodeBlockCell }.first
+        }
+        for child in view.subviews {
+            if let cell = codeCell(in: child) { return cell }
+        }
+        return nil
     }
 
     private func accessibilityObjects(_ object: NSObject, depth: Int = 0) -> [NSObject] {

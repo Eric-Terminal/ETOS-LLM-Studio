@@ -27,6 +27,9 @@ nonisolated struct ChatReadingAnchor: Equatable, Sendable {
         if first < heights.count - 2, heights.frameYRange(at: first).upperBound <= top {
             first += 1
         }
+        // 历史横幅会随窗口前移而换位或消失，优先锁住它下面正在阅读的第一块。
+        if snapshot.items[first].id == .historyBanner, first + 1 < hits.upperBound,
+           first + 1 < heights.count - 1 { first += 1 }
         var neighbors: [Int] = []
         for distance in 1...4 {
             for i in [first + distance, first - distance] where i > 0 && i < heights.count - 1 {

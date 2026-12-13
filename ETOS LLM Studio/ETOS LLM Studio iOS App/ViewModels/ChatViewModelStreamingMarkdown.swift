@@ -51,6 +51,7 @@ extension ChatViewModel {
         for state: ChatMessageRenderState,
         message: ChatMessage
     ) {
+        guard nativeMessageListConsumers.isEmpty else { return }
         guard canUseStreamingMarkdownFastPath(for: message) else {
             state.streamingMarkdownState.clear()
             cancelStreamingMarkdownPreparation(for: message.id)
@@ -69,6 +70,7 @@ extension ChatViewModel {
     }
 
     func finalizeStreamingMarkdownIfNeeded() {
+        guard nativeMessageListConsumers.isEmpty else { return }
         guard let messageID = latestAssistantMessageID,
               let state = messageStateByID[messageID] else { return }
         guard state.streamingMarkdownState.contentSnapshot?.isFinal == false

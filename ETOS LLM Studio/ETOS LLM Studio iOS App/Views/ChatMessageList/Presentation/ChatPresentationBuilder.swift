@@ -104,7 +104,8 @@ nonisolated struct ChatPresentationBuilder: Sendable {
             )
             let interaction = ChatRowInteraction(
                 isSelecting: options.selectionMode, isSelected: options.selectedIDs.contains(id),
-                isSearchHit: options.searchHitIDs.contains(id), searchQuery: options.searchQuery,
+                isSearchHit: options.searchHitIDs.contains(id),
+                searchQuery: options.searchHitIDs.contains(id) ? options.searchQuery : nil,
                 allowsMenu: !options.selectionMode, hasTurnChoices: merged?.absorbedMessages.isEmpty == false
             )
             let actions = actionBar(message, outgoing: outgoing, bare: bare)

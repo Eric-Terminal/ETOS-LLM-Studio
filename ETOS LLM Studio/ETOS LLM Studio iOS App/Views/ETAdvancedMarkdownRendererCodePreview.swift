@@ -190,7 +190,7 @@ struct ETCodePreviewButton: View {
     }
 }
 
-private struct ETCodePreviewSheet: View {
+struct ETCodePreviewSheet: View {
     let content: String
     let language: String?
     let prefersDarkPalette: Bool

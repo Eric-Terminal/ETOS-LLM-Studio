@@ -10,7 +10,7 @@ import ETOSCore
 
 struct SendFlightState: Equatable {
     let id: UUID
-    let sessionID: UUID?
+    var sessionID: UUID?
     var sourcesByMessageID: [UUID: ChatSendPresentationSource] = [:]
     var responseGroupID: UUID?
 
@@ -65,11 +65,8 @@ extension ChatView {
         transaction.disablesAnimations = true
         // 同步清空草稿与附件也属于这次发送，避免紧接着以默认事务再提交一轮页面更新。
         return withTransaction(transaction) {
-            flightHandoffProgress = 0
-            flightState = SendFlightState(
-                id: id,
-                sessionID: viewModel.currentSession?.id
-            )
+            let initial = SendFlightState(id: id, sessionID: viewModel.currentSession?.id)
+            flightState = initial
             // 先完成同步草稿捕获；Core 任务要等当前 MainActor 调用返回后才可能交回身份。
             // 原生浮层从清空工作结束后开始计时，避免尚未展示就耗尽等待预算。
             let consumedDraft = viewModel.sendMessage(localAgentMode: localAgentMode) { [weak controller = sendFlightController] presentation in
@@ -79,6 +76,14 @@ extension ChatView {
                 cancelSendFlight()
                 return false
             }
+            scrollCoordinator.sendFlightTransition.begin(
+                initial, controller: sendFlightController,
+                reportFrames: handleFlightTargetRect, confirm: confirmSendFlightDisplayedSources(in:),
+                timeout: {
+                    guard flightState?.id == id else { return }
+                    cancelSendFlight()
+                }
+            )
             sendFlightController.begin(
                 id: id,
                 sessionID: viewModel.currentSession?.id,
@@ -89,8 +94,9 @@ extension ChatView {
                 departureBounds: departureBounds,
                 onMessagesPrepared: { presentation in
                     guard var state = flightState, state.id == id,
-                          state.sessionID == presentation.sessionID,
-                          viewModel.currentSession?.id == presentation.sessionID else { return false }
+                          state.sessionID == nil || state.sessionID == presentation.sessionID,
+                          viewModel.currentSession?.id == nil || viewModel.currentSession?.id == presentation.sessionID else { return false }
+                    state.sessionID = presentation.sessionID
                     let captured = sendFlightController.capturedSources
                     state.sourcesByMessageID = Dictionary(uniqueKeysWithValues:
                         presentation.messageIDsBySource.compactMap { source, messageID in
@@ -100,21 +106,20 @@ extension ChatView {
                     state.responseGroupID = presentation.responseGroupID
                     flightState = state
                     // 展示事件可能先于此处的 UI 身份绑定，仅在绑定时补确认一次现成索引。
-                    confirmSendFlightDisplayedSources(in: Set(viewModel.displayMessageIDs))
+                    scrollCoordinator.sendFlightTransition.update(state)
                     return true
                 },
                 onSourcesRetired: { sources in
                     guard var state = flightState, state.id == id else { return }
                     state.sourcesByMessageID = state.sourcesByMessageID.filter { !sources.contains($0.value) }
                     flightState = state
+                    scrollCoordinator.sendFlightTransition.update(state)
                 },
                 onHandoff: { completedID, completedSessionID in
                     guard completedID == id, flightState?.id == id,
                           flightState?.sessionID == completedSessionID,
                           viewModel.currentSession?.id == completedSessionID else { return false }
-                    withAnimation(.easeOut(duration: 0.12), completionCriteria: .removed) {
-                        flightHandoffProgress = 1
-                    } completion: {
+                    scrollCoordinator.sendFlightTransition.handoff(id: id) {
                         guard flightState?.id == id,
                               flightState?.sessionID == completedSessionID,
                               viewModel.currentSession?.id == completedSessionID else { return }
@@ -147,16 +152,6 @@ extension ChatView {
         sendFlightController.updateDisplayedSources(sources, for: state.id, sessionID: state.sessionID)
     }
 
-    func sendFlightTarget(for messageID: UUID) -> ChatSendFlightTarget? {
-        guard let state = flightState, let source = state.sourcesByMessageID[messageID] else { return nil }
-        return ChatSendFlightTarget(flightID: state.id, source: source)
-    }
-
-    func sendFlightMessageOpacity(for message: ChatMessage) -> Double {
-        guard let state = flightState else { return 1 }
-        return state.hidesDuringFlight(message) ? Double(flightHandoffProgress) : 1
-    }
-
     var flightOverlayLayer: some View {
         ChatSendFlightSurface(controller: sendFlightController)
             .allowsHitTesting(false)
@@ -165,12 +160,12 @@ extension ChatView {
     }
 
     func cancelSendFlight() {
+        scrollCoordinator.sendFlightTransition.reset()
         sendFlightController.cancel()
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             flightState = nil
-            flightHandoffProgress = 0
         }
     }
 

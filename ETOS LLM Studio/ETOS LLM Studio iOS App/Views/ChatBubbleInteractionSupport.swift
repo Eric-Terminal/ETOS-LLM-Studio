@@ -587,6 +587,10 @@ extension ChatBubble {
     }
 
     func toolDisplayLabel(for toolName: String) -> String {
+        Self.resolvedToolDisplayLabel(for: toolName)
+    }
+
+    static func resolvedToolDisplayLabel(for toolName: String) -> String {
         if toolName == "save_memory" {
             return NSLocalizedString("添加记忆", comment: "Tool label for saving memory.")
         }

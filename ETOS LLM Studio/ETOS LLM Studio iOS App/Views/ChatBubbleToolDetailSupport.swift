@@ -14,7 +14,7 @@ enum ToolCallTextPreviewConstants {
     nonisolated static let previewLimit = 3_000
 }
 
-func formattedToolCallJSONOrRaw(_ raw: String) -> String {
+nonisolated func formattedToolCallJSONOrRaw(_ raw: String) -> String {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return "{}" }
 

@@ -34,9 +34,11 @@ extension ChatView {
         chatTransientNoticeDismissTask?.cancel()
 
         if accessibilityReduceMotion {
-            chatTransientNotice = notice
+            withAnimation(.easeInOut(duration: 0.16)) {
+                chatTransientNotice = notice
+            }
         } else {
-            withAnimation(.easeOut(duration: 0.18)) {
+            withAnimation(.spring(response: 0.30, dampingFraction: 1.0)) {
                 chatTransientNotice = notice
             }
         }
@@ -46,7 +48,9 @@ extension ChatView {
             guard !Task.isCancelled else { return }
 
             if accessibilityReduceMotion {
-                chatTransientNotice = nil
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    chatTransientNotice = nil
+                }
             } else {
                 withAnimation(.easeIn(duration: 0.18)) {
                     chatTransientNotice = nil
@@ -219,9 +223,17 @@ extension ChatView {
     }
 
     var scrollNavigationPanelTransition: AnyTransition {
-        accessibilityReduceMotion
-            ? .opacity
-            : .move(edge: .trailing).combined(with: .opacity)
+        if accessibilityReduceMotion {
+            return .opacity
+        }
+        return .asymmetric(
+            insertion: .opacity
+                .combined(with: .scale(scale: 0.90, anchor: .bottomTrailing))
+                .combined(with: .offset(y: 8)),
+            removal: .opacity
+                .combined(with: .scale(scale: 0.94, anchor: .bottomTrailing))
+                .combined(with: .offset(y: 4))
+        )
     }
 
     @ViewBuilder
@@ -298,7 +310,7 @@ extension ChatView {
                     .background(scrollToBottomButtonBackground)
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ScrollNavigationButtonStyle(reduceMotion: accessibilityReduceMotion))
         .frame(width: scrollNavigationButtonHitSize, height: scrollNavigationButtonHitSize)
         .contentShape(Rectangle())
         .accessibilityLabel(accessibilityLabel)
@@ -474,5 +486,21 @@ private struct LoopingBackgroundVideoView: UIViewRepresentable {
         var playerLayer: AVPlayerLayer {
             layer as! AVPlayerLayer
         }
+    }
+}
+
+private struct ScrollNavigationButtonStyle: ButtonStyle {
+    let reduceMotion: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.90 : 1.0)
+            .opacity(configuration.isPressed ? 0.78 : 1.0)
+            .animation(
+                reduceMotion
+                    ? .easeOut(duration: 0.1)
+                    : .spring(response: 0.22, dampingFraction: 0.85),
+                value: configuration.isPressed
+            )
     }
 }

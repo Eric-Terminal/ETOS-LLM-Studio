@@ -147,7 +147,8 @@ struct ChatLongConversationRuntimeTests {
             fixture.chatService.runningSessionIDsSubject.send([])
             let finished = await waitForRuntimeCondition {
                 !fixture.viewModel.isSendingMessage
-                    && fixture.viewModel.preparedMarkdownByMessageID[reply.id]?.sourceText == reply.content
+                    && fixture.viewModel.markdownPrepareTasks.isEmpty
+                    && fixture.hasStaticText("静态完成尾标", messageID: reply.id)
                     && fixture.viewModel.messageStateByID[reply.id]?.streamingMarkdownState.isAwaitingStaticHandoff(channel: .content) == false
                     && !fixture.coordinator.isStreamingViewportFollowing
                     && !fixture.coordinator.isChatLayoutSettling
@@ -194,17 +195,45 @@ struct ChatLongConversationRuntimeTests {
         #expect(firstVisibleIndex > 0)
         let targetID = navigationIDs[firstVisibleIndex - 1]
 
-        #expect(fixture.viewModel.shiftHistoryWindow(
-            toward: targetID,
-            weightedBatchSize: 1,
-            preservesCurrentWindowSize: true
-        ))
-
+        let list = try #require(fixture.chatScrollView as? ChatMessageListCollectionView)
+        try fixture.beginUserPan()
+        list.setContentOffset(CGPoint(x: 0, y: minimumContentOffsetY(of: list)), animated: false)
+        fixture.endUserPan()
+        fixture.coordinator.issueViewportPageRequest(direction: .upward)
+        let paged = await waitForRuntimeCondition {
+            fixture.coordinator.pendingViewportPageRequest == nil
+                && list.host?.layout.snapshot?.primaryItemID(for: targetID) != nil
+        }
+        try #require(paged, "向上一页必须经过宿主的单步扩窗和布局提交")
         let shiftedIDs = fixture.viewModel.displayMessages.map(\.id)
         #expect(initialIDs.count == 4)
         #expect(shiftedIDs.count == 4)
         #expect(shiftedIDs.first == targetID)
         #expect(shiftedIDs.dropFirst() == initialIDs.dropLast())
+        fixture.coordinator.issueViewportPageRequest(direction: .downward)
+        let pageReturned = await waitForRuntimeCondition { fixture.coordinator.pendingViewportPageRequest == nil }
+        try #require(pageReturned)
+        let position = fixture.coordinator.chatScrollPositionController
+        try #require(position.issueCommand(to: .top, anchor: .top))
+        let atTop = await waitForRuntimeCondition {
+            !position.hasActiveCommand && fixture.viewModel.isHistoryFullyLoaded
+                && abs(list.contentOffset.y - minimumContentOffsetY(of: list)) < 2
+        }
+        try #require(atTop)
+        try #require(position.issueCommand(to: .message(targetID), anchor: .top))
+        let targetReached = await waitForRuntimeCondition {
+            guard !position.hasActiveCommand, let layout = list.host?.layout, let snapshot = layout.snapshot,
+                  let id = snapshot.primaryItemID(for: targetID), let index = snapshot.indexByItemID[id] else { return false }
+            return abs(layout.heights.minY(at: index) - list.contentOffset.y - list.adjustedContentInset.top) < 2
+        }
+        try #require(targetReached, "跨窗命令必须对齐目标消息主体首块")
+        try #require(position.issueCommand(to: .bottom, anchor: .bottom))
+        let atBottom = await waitForRuntimeCondition {
+            !position.hasActiveCommand && fixture.viewModel.isLaterHistoryFullyLoaded
+                && fixture.coordinator.shouldKeepBottomPinned
+                && abs(list.contentOffset.y - maximumContentOffsetY(of: list)) < 2
+        }
+        #expect(atBottom)
     }
 
     @MainActor
@@ -233,7 +262,7 @@ struct ChatLongConversationRuntimeTests {
             CGPoint(x: scrollView.contentOffset.x, y: slightlyAwayFromBottomOffset),
             animated: false
         )
-        fixture.coordinator.updateInteractionState(false)
+        fixture.endUserPan()
         await settleLayout(fixture.host.view, duration: 0.35)
 
         #expect(abs(scrollView.contentOffset.y - slightlyAwayFromBottomOffset) < 2)
@@ -253,7 +282,7 @@ struct ChatLongConversationRuntimeTests {
 
         #expect(!acceptedLateBottomCommand)
         #expect(!fixture.coordinator.chatScrollPositionController.hasActiveCommand)
-        fixture.coordinator.updateInteractionState(false)
+        fixture.endUserPan()
         await settleLayout(fixture.host.view, duration: 0.6)
 
         #expect(abs(scrollView.contentOffset.y - settledReadingOffset) < 2)
@@ -269,13 +298,7 @@ struct ChatLongConversationRuntimeTests {
         let maximumOffset = maximumContentOffsetY(of: scrollView)
         #expect(maximumOffset > 500)
 
-        fixture.coordinator.updateInteractionState(true)
-        _ = fixture.coordinator.prepareForUserPan(
-            isMessageJumpInFlight: false,
-            bottomScrollTarget: .bottom
-        )
-        fixture.coordinator.chatScrollPositionController.releaseCommand()
-        fixture.coordinator.shouldKeepBottomPinned = false
+        try fixture.beginUserPan()
         let readingOffset = max(
             minimumContentOffsetY(of: scrollView),
             maximumOffset * 0.45
@@ -284,7 +307,7 @@ struct ChatLongConversationRuntimeTests {
             CGPoint(x: scrollView.contentOffset.x, y: readingOffset),
             animated: false
         )
-        fixture.coordinator.updateInteractionState(false)
+        fixture.endUserPan()
         await settleLayout(fixture.host.view, duration: 0.25)
 
         let monitor = fixture.coordinator.chatLayoutIntegrityMonitor
@@ -307,13 +330,15 @@ struct ChatLongConversationRuntimeTests {
         await settleLayout(fixture.host.view, duration: 0.25)
         let settledOffset = scrollView.contentOffset.y
         // 微滚动会触发一次必要的布局审计；新测量完成后才开始检查稳态反馈。
-        let auditDeadline = ContinuousClock.now + .seconds(3)
-        while ContinuousClock.now < auditDeadline,
-              monitor.layoutProbeRevision <= initialProbeRevision || monitor.isContentFrameProbeActive {
-            await settleMainQueue(duration: 0.02)
+        let list = try #require(scrollView as? ChatMessageListCollectionView)
+        try #require(!list.visibleCells.isEmpty)
+        for cell in list.visibleCells {
+            let path = try #require(list.indexPath(for: cell))
+            let attributes = try #require(list.collectionViewLayout.layoutAttributesForItem(at: path))
+            #expect(abs(cell.frame.minY - attributes.frame.minY) < 1)
         }
-        try #require(monitor.layoutProbeRevision > initialProbeRevision, "本次滚动必须完成新一轮布局测量")
-        try #require(!monitor.isContentFrameProbeActive, "布局测量必须在有界等待内结束")
+        #expect(monitor.layoutProbeRevision == initialProbeRevision)
+        #expect(!monitor.isContentFrameProbeActive)
         let settledChangeCount = coordinatorChangeCount
         await settleLayout(fixture.host.view, duration: 0.5)
 
@@ -333,70 +358,34 @@ struct ChatLongConversationRuntimeTests {
             defer { fixture.dispose() }
             let scrollView = try #require(fixture.chatScrollView)
 
-            fixture.coordinator.updateInteractionState(true)
-            _ = fixture.coordinator.prepareForUserPan(
-                isMessageJumpInFlight: false,
-                bottomScrollTarget: .bottom
-            )
-            fixture.coordinator.chatScrollPositionController.releaseCommand()
-            fixture.coordinator.shouldKeepBottomPinned = false
-            scrollView.setContentOffset(
-                CGPoint(
-                    x: scrollView.contentOffset.x,
-                    y: minimumContentOffsetY(of: scrollView) + 8
-                ),
-                animated: false
-            )
-            fixture.coordinator.updateInteractionState(false)
+            let list = try #require(scrollView as? ChatMessageListCollectionView)
+            let controller = try #require(list.host)
+            try fixture.beginUserPan()
+            list.setContentOffset(CGPoint(x: 0, y: minimumContentOffsetY(of: list) + 8), animated: false)
             await settleLayout(fixture.host.view, duration: 0.35)
-
-            let displayedIDs = fixture.viewModel.displayMessages.map(\.id)
-            let originalOffset = scrollView.contentOffset.y
-            let originalFrames = measuredMessageFrames(
-                in: fixture.coordinator.chatHistoryViewportAnchorController
-            )
-            guard let anchorID = displayedIDs.first(where: { originalFrames[$0] != nil }) else {
-                Issue.record(
-                    "\(usesAutomaticHistory ? "自动" : "手动")历史模式没有上报可见消息几何。"
-                )
-                continue
+            let originalOffset = list.contentOffset.y
+            let originalCount = fixture.viewModel.displayMessages.count
+            let visible = list.bounds.inset(by: list.adjustedContentInset)
+            let first = try #require(list.visibleCells.compactMap { $0 as? ChatMessageListCell }
+                .filter { $0.item?.messageID != nil && $0.frame.intersects(visible) }
+                .min { $0.frame.minY < $1.frame.minY })
+            let itemID = try #require(first.item?.id)
+            let originalY = first.convert(first.bounds, to: fixture.window).minY
+            // 自动模式只靠滚动停止触发，手动模式必须等待用户点横幅。
+            fixture.endUserPan()
+            if !usesAutomaticHistory {
+                #expect(fixture.viewModel.displayMessages.count == originalCount)
+                let banner = try #require(controller.layout.snapshot?.indexByItemID[.historyBanner])
+                let snapshot = try #require(controller.layout.snapshot)
+                controller.handle(.loadHistory, for: snapshot.items[banner].revision)
             }
-            var emittedAdjustmentDelta: CGFloat?
-            let adjustmentSubscription = fixture.coordinator
-                .chatHistoryViewportAnchorController
-                .$pendingAdjustment
-                .compactMap { $0?.deltaY }
-                .sink { emittedAdjustmentDelta = $0 }
-            defer { adjustmentSubscription.cancel() }
-            let didBeginMutation = usesAutomaticHistory
-                ? fixture.coordinator.beginAutomaticHistoryMutation(
-                    anchorMessageID: anchorID,
-                    displayedMessageIDs: displayedIDs
-                )
-                : fixture.coordinator.beginManualHistoryMutation(
-                    anchorMessageID: anchorID,
-                    displayedMessageIDs: displayedIDs
-                )
-            guard didBeginMutation else {
-                Issue.record(
-                    "\(usesAutomaticHistory ? "自动" : "手动")历史模式未能取得已测量锚点。"
-                )
-                continue
-            }
-
-            let originalDisplayedCount = fixture.viewModel.displayMessages.count
-            let didLoad = usesAutomaticHistory
-                ? fixture.viewModel.loadMoreAutomaticHistoryIfNeeded()
-                : fixture.viewModel.loadMoreHistoryChunk()
-            fixture.coordinator.finishHistoryMutation(didLoad: didLoad)
-            #expect(didLoad)
-            #expect(fixture.viewModel.displayMessages.count > originalDisplayedCount)
-
             await waitForHistoryAdjustment(in: fixture)
-            let adjustmentDelta = try #require(emittedAdjustmentDelta)
-            let appliedOffsetDelta = scrollView.contentOffset.y - originalOffset
-
-            #expect(abs(appliedOffsetDelta - adjustmentDelta) < 4)
+            #expect(fixture.viewModel.displayMessages.count > originalCount)
+            #expect(list.contentOffset.y > originalOffset)
+            let anchor = try #require(list.visibleCells.compactMap { $0 as? ChatMessageListCell }
+                .first { $0.item?.id == itemID })
+            let currentY = anchor.convert(anchor.bounds, to: fixture.window).minY
+            #expect(abs(currentY - originalY) < 2)
             #expect(!fixture.coordinator.isHistoryLoadInFlight)
             #expect(!fixture.coordinator.chatHistoryViewportAnchorController.isRestoringAnchor)
         }
@@ -513,7 +502,8 @@ struct ChatLongConversationRuntimeTests {
         let viewport = window.convert(scrollView.convert(visibleBounds, to: window), to: window.screen.coordinateSpace)
         // AX 树由 SwiftUI 宿主提供，UIKit 滚动子树只用于确定真实可视边界。
         // 长段上半部相交不能证明末行可见；匹配尾标的元素末端必须仍在视口内。
-        return accessibilityObjects(root).compactMap { object in
+        let tree = scrollView is ChatMessageListCollectionView ? scrollView : root
+        return accessibilityObjects(tree).compactMap { object in
             let label = object.accessibilityLabel ?? ""
             let value = object.accessibilityValue ?? ""
             let frame = object.accessibilityFrame
@@ -527,6 +517,9 @@ struct ChatLongConversationRuntimeTests {
     @MainActor
     private func accessibilityObjects(_ object: NSObject, depth: Int = 0) -> [NSObject] {
         guard depth < 30 else { return [] }
+        if let list = object as? ChatMessageListCollectionView {
+            return list.visibleCells.flatMap { accessibilityObjects($0, depth: depth + 1) }
+        }
         let children: [NSObject]
         if let elements = object.accessibilityElements, !elements.isEmpty {
             children = elements.compactMap { $0 as? NSObject }
@@ -543,7 +536,7 @@ struct ChatLongConversationRuntimeTests {
         stage: String, fixture: HostedChatFixture, scrollView: UIScrollView,
         userFrames: [CGRect], replyFrames: [CGRect]
     ) {
-        let frames = measuredMessageFrames(in: fixture.coordinator.chatHistoryViewportAnchorController)
+        let frames = (scrollView as? ChatMessageListCollectionView)?.visibleCells ?? []
         let visibleBounds = scrollView.bounds.inset(by: scrollView.adjustedContentInset)
         let viewport = fixture.window.convert(
             scrollView.convert(visibleBounds, to: fixture.window),
@@ -573,20 +566,6 @@ struct ChatLongConversationRuntimeTests {
             }
         }
         await settleLayout(fixture.host.view, duration: 0.25)
-    }
-
-    @MainActor
-    private func measuredMessageFrames(
-        in controller: ChatHistoryViewportAnchorController
-    ) -> [UUID: CGRect] {
-        let mirror = Mirror(reflecting: controller)
-        guard let frames = mirror.children.first(where: { $0.label == "rowFrames" })?.value
-                as? [UUID: CGRect] else {
-            return [:]
-        }
-        return frames.filter { _, frame in
-            frame.width > 0 && frame.height > 0
-        }
     }
 
     @MainActor
@@ -674,7 +653,9 @@ private final class HostedChatFixture {
 
     var chatScrollView: UIScrollView? {
         // 输入栏 inset 也会形成滚动跨度；按内容高度筛选既会漏掉聊天区，也可能误选编辑器。
-        scrollMetricsObservers(in: host.view)
+        if let list = allScrollViews(in: host.view).compactMap({ $0 as? ChatMessageListCollectionView })
+            .first(where: { $0.window === window }) { return list }
+        return scrollMetricsObservers(in: host.view)
             .compactMap { $0.coordinator?.scrollView }
             .first { $0.window === window }
     }
@@ -693,6 +674,10 @@ private final class HostedChatFixture {
     }
 
     func beginUserPan() throws {
+        if let controller = (chatScrollView as? ChatMessageListCollectionView)?.host {
+            controller.beginUserPan()
+            return
+        }
         let observer = try #require(scrollMetricsObservers(in: host.view).first {
             $0.coordinator?.scrollView === chatScrollView
         })
@@ -700,6 +685,27 @@ private final class HostedChatFixture {
         // prepareForUserPan 只返回取消决定；实际 ChatView 回调还会释放任务与定位目标。
         bridge.onUserPanBegan()
         bridge.keepsBottomPinned.wrappedValue = false
+    }
+
+    func endUserPan() {
+        if let controller = (chatScrollView as? ChatMessageListCollectionView)?.host {
+            controller.endUserPan()
+        } else {
+            coordinator.updateInteractionState(false)
+        }
+    }
+
+    func hasStaticText(_ text: String, messageID: UUID) -> Bool {
+        func contains(_ view: UIView) -> Bool {
+            if let surface = view as? ChatStaticMarkdownTextView {
+                return surface.accessibilityLabel?.contains(text) == true
+            }
+            return view.subviews.contains(where: contains)
+        }
+        guard let list = chatScrollView as? ChatMessageListCollectionView else { return false }
+        return list.visibleCells.contains { cell in
+            (cell as? ChatMessageListCell)?.item?.messageID == messageID && contains(cell)
+        }
     }
 
     private func scrollMetricsObservers(in view: UIView) -> [ChatScrollMetricsObserver.ObserverView] {
