@@ -749,6 +749,7 @@ extension ChatViewModel {
 
     /// 导航索引与真实消息栈使用同一套过滤规则，避免跳到已折叠进工具卡片或合并框的隐藏消息。
     func messageNavigationIDs() -> [UUID] {
+        if let preparedMessageSnapshot { return preparedMessageSnapshot.renderableMessageIDs }
         ensureVisibleMessagesCachePrepared()
         return ChatJumpTargetSupport.renderedMessageIDs(
             in: visibleMessagesCache,

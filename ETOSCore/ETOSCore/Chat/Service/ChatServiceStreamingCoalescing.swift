@@ -12,6 +12,9 @@ struct StreamingUIPublishCoalescer {
     let interval: TimeInterval
     private(set) var lastPublishedAt: Date?
     private(set) var hasPendingUpdate = false
+    // 每次请求独占，允许用户在生成中插入消息。提示下标每次使用前仍需校验消息 ID。
+    var loadingIndex: Int?
+    var lastDisplay: (messageID: UUID, messages: [ChatMessage])?
 
     static var platformDefaultInterval: TimeInterval {
         ChatStreamingDisplayMode.defaultMode.uiPublishInterval

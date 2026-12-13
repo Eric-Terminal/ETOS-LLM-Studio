@@ -44,13 +44,15 @@ extension ChatService {
         var trailingUnparsedResponseBody = ""
         var trailingUnparsedHTTPStatusCode: Int?
         var messages = messagesSnapshot(for: currentSessionID)
-        let hasContentPrefix = messages.first { $0.id == loadingMessageID }?.content.isEmpty == false
+        let initialIndex = messages.streamingIndex(of: loadingMessageID)
+        let hasContentPrefix = initialIndex.map { !messages[$0].content.isEmpty } ?? false
         let streamingDisplayMode = await MainActor.run {
             ChatStreamingDisplayMode.normalized(AppConfigStore.shared.chatStreamingDisplayMode)
         }
         var streamingPublishCoalescer = StreamingUIPublishCoalescer.platformDefault(
             displayMode: streamingDisplayMode
         )
+        streamingPublishCoalescer.loadingIndex = initialIndex
         let shouldRecordRequestLog = AppConfigStore.boolValue(for: .requestLogEnabled)
         let shouldCaptureRawStreamingResponse = RequestLogCapturePolicy.shouldCaptureStreamingBody(
             requestLogEnabled: shouldRecordRequestLog,
@@ -150,14 +152,15 @@ extension ChatService {
                 }
                 trailingUnparsedResponseBody = ""
                 trailingUnparsedHTTPStatusCode = nil
-                if let index = messages.firstIndex(where: { $0.id == loadingMessageID }) {
+                if let index = messages.streamingIndex(of: loadingMessageID, hint: streamingPublishCoalescer.loadingIndex) {
                     let previousStreamingMessage = messages[index]
+                    var streamingMessage = previousStreamingMessage
                     let partReceivedAt = Date()
                     lastStreamPartReceivedAt = partReceivedAt
                     if let usage = part.tokenUsage {
                         let mergedUsage = mergeTokenUsage(existing: latestTokenUsage, incoming: usage)
                         latestTokenUsage = mergedUsage
-                        messages[index].tokenUsage = mergedUsage
+                        streamingMessage.tokenUsage = mergedUsage
                         if let completionTokens = mergedUsage.completionTokens, completionTokens > 0 {
                             latestOfficialCompletionTokens = completionTokens
                         }
@@ -165,13 +168,13 @@ extension ChatService {
                     var didReceiveTextDelta = false
                     var didReceiveGeneratedDelta = false
                     var shouldForceStreamingPublish = false
-                    if messages[index].requestRetryStatus != nil,
+                    if streamingMessage.requestRetryStatus != nil,
                        part.content?.isEmpty == false || part.reasoningContent?.isEmpty == false || part.toolCallDeltas?.isEmpty == false {
-                        messages[index].requestRetryStatus = nil
+                        streamingMessage.requestRetryStatus = nil
                         shouldForceStreamingPublish = true
                     }
                     if let contentPart = part.content {
-                        messages[index].content += contentPart
+                        streamingMessage.content += contentPart
                         if !contentPart.isEmpty {
                             accumulatedOutputText += contentPart
                             didReceiveTextDelta = true
@@ -193,17 +196,17 @@ extension ChatService {
                                 reasoningCompletedAt = reasoningLastDeltaAt
                             }
                         }
-                        if messages[index].role == .tool {
-                            let trimmedContent = messages[index].content.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if streamingMessage.role == .tool {
+                            let trimmedContent = streamingMessage.content.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !trimmedContent.isEmpty {
-                                messages[index].role = .assistant
+                                streamingMessage.role = .assistant
                                 shouldForceStreamingPublish = true
                             }
                         }
                     }
                     if let reasoningPart = part.reasoningContent {
-                        if messages[index].reasoningContent == nil { messages[index].reasoningContent = "" }
-                        messages[index].reasoningContent! += reasoningPart
+                        if streamingMessage.reasoningContent == nil { streamingMessage.reasoningContent = "" }
+                        streamingMessage.reasoningContent! += reasoningPart
                         if !reasoningPart.isEmpty {
                             accumulatedOutputText += reasoningPart
                             didReceiveTextDelta = true
@@ -218,23 +221,23 @@ extension ChatService {
                             reasoningLastDeltaAt = partReceivedAt
                             reasoningCompletedAt = nil
                         }
-                        if messages[index].role == .tool {
-                            let trimmedReasoning = messages[index].reasoningContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if streamingMessage.role == .tool {
+                            let trimmedReasoning = streamingMessage.reasoningContent?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                             if !trimmedReasoning.isEmpty {
-                                messages[index].role = .assistant
+                                streamingMessage.role = .assistant
                                 shouldForceStreamingPublish = true
                             }
                         }
                     }
                     if let reasoningProviderSpecificFields = part.reasoningProviderSpecificFields {
-                        messages[index].reasoningProviderSpecificFields = mergeReasoningProviderSpecificFields(
-                            existing: messages[index].reasoningProviderSpecificFields,
+                        streamingMessage.reasoningProviderSpecificFields = mergeReasoningProviderSpecificFields(
+                            existing: streamingMessage.reasoningProviderSpecificFields,
                             incoming: reasoningProviderSpecificFields
                         )
                     }
                     if let providerResponseMetadata = part.providerResponseMetadata {
-                        messages[index].providerResponseMetadata = mergeProviderResponseMetadata(
-                            existing: messages[index].providerResponseMetadata,
+                        streamingMessage.providerResponseMetadata = mergeProviderResponseMetadata(
+                            existing: streamingMessage.providerResponseMetadata,
                             incoming: providerResponseMetadata
                         )
                     }
@@ -286,10 +289,10 @@ extension ChatService {
                             )
                         }
                         if !partialToolCalls.isEmpty {
-                            if messages[index].toolCallsPlacement == nil {
-                                messages[index].toolCallsPlacement = inferredToolCallsPlacement(from: messages[index].content)
+                            if streamingMessage.toolCallsPlacement == nil {
+                                streamingMessage.toolCallsPlacement = inferredToolCallsPlacement(from: streamingMessage.content)
                             }
-                            messages[index].toolCalls = partialToolCalls
+                            streamingMessage.toolCalls = partialToolCalls
                             let previousToolSignature = (previousStreamingMessage.toolCalls ?? []).map { "\($0.id)|\($0.toolName)" }
                             let currentToolSignature = partialToolCalls.map { "\($0.id)|\($0.toolName)" }
                             if previousToolSignature != currentToolSignature {
@@ -326,7 +329,7 @@ extension ChatService {
                         } else {
                             speed = nil
                         }
-                        messages[index].responseMetrics = makeResponseMetrics(
+                        streamingMessage.responseMetrics = makeResponseMetrics(
                             requestStartedAt: requestStartedAt,
                             responseCompletedAt: nil,
                             totalResponseDuration: nil,
@@ -339,9 +342,8 @@ extension ChatService {
                             speedSamples: enableResponseSpeedMetrics && !speedSamples.isEmpty ? speedSamples : nil
                         )
                     }
-                    messages = publishStreamingMessages(
-                        messages,
-                        loadingMessageID: loadingMessageID,
+                    messages = publishStreamingMessage(
+                        streamingMessage,
                         sessionID: currentSessionID,
                         coalescer: &streamingPublishCoalescer,
                         force: shouldForceStreamingPublish
@@ -446,7 +448,7 @@ extension ChatService {
             }
 
             var finalAssistantMessage: ChatMessage?
-            if let index = messages.firstIndex(where: { $0.id == loadingMessageID }) {
+            if let index = messages.streamingIndex(of: loadingMessageID, hint: streamingPublishCoalescer.loadingIndex) {
                 let (finalContent, extractedReasoning) = parseResponseThoughtTags(
                     from: messages[index], trimWhitespace: !hasContentPrefix
                 )

@@ -349,6 +349,22 @@ public class ChatService {
         runtimeMessagesLock.unlock()
     }
 
+    /// 比较与写入共用临界区。数组合并、持久化读取和 Subject 回调均在锁外进行。
+    func replaceRuntimeMessagesSnapshot(
+        _ messages: [ChatMessage], for sessionID: UUID, ifUnchangedFrom expected: [ChatMessage]?
+    ) -> Bool {
+        runtimeMessagesLock.withLock {
+            let current = runtimeMessagesBySessionID[sessionID]
+            if let current, let expected {
+                guard current.sharesMessageStorage(with: expected) else { return false }
+            } else if (current == nil) != (expected == nil) {
+                return false
+            }
+            runtimeMessagesBySessionID[sessionID] = messages
+            return true
+        }
+    }
+
     func clearRuntimeMessagesSnapshot(for sessionID: UUID) {
         runtimeMessagesLock.lock()
         runtimeMessagesBySessionID.removeValue(forKey: sessionID)
@@ -1195,19 +1211,7 @@ public class ChatService {
         let display = normalizedMessagesForRuntime(messages)
         await MainActor.run {
             guard !self.hasActiveRequestContext(for: id) else { return }
-            let applied = self.runtimeMessagesLock.withLock {
-                let current = self.runtimeMessagesBySessionID[id]
-                if let current, let cached {
-                    // 两份数组同时持有缓冲区，任一写入都会产生新的写时复制缓冲区。
-                    let unchanged = current.withUnsafeBufferPointer { live in
-                        cached.withUnsafeBufferPointer { previous in live.baseAddress == previous.baseAddress && live.count == previous.count }
-                    }
-                    guard unchanged else { return false }
-                } else if (current == nil) != (cached == nil) { return false }
-                self.runtimeMessagesBySessionID[id] = messages
-                return true
-            }
-            guard applied else { return }
+            guard self.replaceRuntimeMessagesSnapshot(messages, for: id, ifUnchangedFrom: cached) else { return }
             self.sessionMessageUpdates.send((id, messages))
             if self.currentSessionSubject.value?.id == id { self.messagesForSessionSubject.send(display) }
         }

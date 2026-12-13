@@ -19,18 +19,12 @@ extension ChatService {
         guard !messages.isEmpty else { return messages }
         let keepMessageID = preferredMessageID ?? messages.last(where: { $0.role == .assistant })?.id
 
-        return messages.map { message in
-            guard var metrics = message.responseMetrics, metrics.speedSamples != nil else {
-                return message
-            }
-            if let keepMessageID, message.id == keepMessageID {
-                return message
-            }
-            var trimmedMessage = message
-            metrics.speedSamples = nil
-            trimmedMessage.responseMetrics = metrics
-            return trimmedMessage
+        var normalized = messages
+        for position in messages.indices where messages[position].id != keepMessageID
+            && messages[position].responseMetrics?.speedSamples != nil {
+            normalized[position].responseMetrics?.speedSamples = nil
         }
+        return normalized
     }
 
     /// 将流式采样作为临时 UI 数据，不写入磁盘，避免会话文件膨胀。
@@ -60,17 +54,35 @@ extension ChatService {
     func messagesByMergingStreamingUpdate(
         _ streamingMessages: [ChatMessage],
         loadingMessageID: UUID,
-        sessionID: UUID
+        sessionID: UUID,
+        storeInRuntime: Bool = false
     ) -> [ChatMessage] {
-        guard let streamingIndex = streamingMessages.firstIndex(where: { $0.id == loadingMessageID }) else {
+        guard let streamingIndex = streamingMessages.streamingIndex(of: loadingMessageID) else {
             return streamingMessages
         }
-        var latestMessages = messagesSnapshot(for: sessionID)
-        guard let latestIndex = latestMessages.firstIndex(where: { $0.id == loadingMessageID }) else {
-            return latestMessages
+        return mergeStreamingMessage(
+            streamingMessages[streamingIndex], sessionID: sessionID, hint: streamingIndex, storeInRuntime: storeInRuntime
+        ).messages
+    }
+
+    private func mergeStreamingMessage(
+        _ message: ChatMessage, sessionID: UUID, hint: Int?, storeInRuntime: Bool
+    ) -> (messages: [ChatMessage], replacement: ChatStreamingMessageReplacement?) {
+        var expected = runtimeMessagesSnapshot(for: sessionID)
+        var latest = messagesSnapshot(for: sessionID)
+        while true {
+            let replacement = ChatStreamingMessageReplacement(replacing: message, in: latest, hint: hint)
+            let merged = replacement?.messages ?? latest
+            if !storeInRuntime || replaceRuntimeMessagesSnapshot(merged, for: sessionID, ifUnchangedFrom: expected) {
+                return (merged, replacement)
+            }
+            // 并发插入、删除或版本更新先提交时，只在最新数组上重试。清理后的会话不再写回旧请求。
+            guard let current = runtimeMessagesSnapshot(for: sessionID) else {
+                return (messagesSnapshot(for: sessionID), nil)
+            }
+            expected = current
+            latest = current
         }
-        latestMessages[latestIndex] = streamingMessages[streamingIndex]
-        return latestMessages
     }
 
     func publishStreamingMessages(
@@ -81,28 +93,39 @@ extension ChatService {
         let merged = messagesByMergingStreamingUpdate(
             messages,
             loadingMessageID: loadingMessageID,
-            sessionID: sessionID
+            sessionID: sessionID,
+            storeInRuntime: true
         )
-        storeRuntimeMessagesSnapshot(merged, for: sessionID)
         publishMessagesIfCurrentSession(merged, for: sessionID, keepingSpeedSamplesFor: loadingMessageID)
         return merged
     }
 
-    func publishStreamingMessages(
-        _ messages: [ChatMessage],
-        loadingMessageID: UUID,
+    /// 流式循环只修改单条局部值，合并时才写一次最新会话数组。并发新增的消息不会被请求开始时的旧数组覆盖。
+    func publishStreamingMessage(
+        _ message: ChatMessage,
         sessionID: UUID,
         coalescer: inout StreamingUIPublishCoalescer,
         force: Bool = false
     ) -> [ChatMessage] {
-        let merged = messagesByMergingStreamingUpdate(
-            messages,
-            loadingMessageID: loadingMessageID,
-            sessionID: sessionID
+        let (merged, replacement) = mergeStreamingMessage(
+            message, sessionID: sessionID, hint: coalescer.loadingIndex, storeInRuntime: true
         )
-        storeRuntimeMessagesSnapshot(merged, for: sessionID)
-        if coalescer.shouldPublish(force: force) {
-            publishMessagesIfCurrentSession(merged, for: sessionID, keepingSpeedSamplesFor: loadingMessageID)
+        coalescer.loadingIndex = replacement?.position
+        guard coalescer.shouldPublish(force: force) else { return merged }
+        sessionMessageUpdates.send((sessionID, merged))
+        guard currentSessionSubject.value?.id == sessionID else { return merged }
+
+        // 首次发布及外部换入的数组仍须清理其他消息的测速样本。只有同一目标的已规范化基线可以直接单行发布。
+        if let replacement, let last = coalescer.lastDisplay, last.messageID == message.id,
+           replacement.base.sharesMessageStorage(with: last.messages) {
+            coalescer.lastDisplay = (message.id, merged)
+            ChatStreamingMessageReplacement.$current.withValue(replacement) {
+                messagesForSessionSubject.send(merged)
+            }
+        } else {
+            let normalized = normalizedMessagesForRuntime(merged, keepingSpeedSamplesFor: message.id)
+            coalescer.lastDisplay = (message.id, normalized)
+            messagesForSessionSubject.send(normalized)
         }
         return merged
     }
@@ -116,9 +139,9 @@ extension ChatService {
         let merged = messagesByMergingStreamingUpdate(
             messages,
             loadingMessageID: loadingMessageID,
-            sessionID: sessionID
+            sessionID: sessionID,
+            storeInRuntime: true
         )
-        storeRuntimeMessagesSnapshot(merged, for: sessionID)
         if coalescer.shouldFlushPending() {
             publishMessagesIfCurrentSession(merged, for: sessionID, keepingSpeedSamplesFor: loadingMessageID)
         }
@@ -130,9 +153,10 @@ extension ChatService {
         loadingMessageID: UUID,
         sessionID: UUID
     ) async -> [ChatMessage] {
-        guard let updatedMessage = messages.first(where: { $0.id == loadingMessageID }) else {
+        guard let index = messages.streamingIndex(of: loadingMessageID) else {
             return messagesSnapshot(for: sessionID)
         }
+        let updatedMessage = messages[index]
         do {
             _ = try await upsertConversationMessage(
                 updatedMessage,

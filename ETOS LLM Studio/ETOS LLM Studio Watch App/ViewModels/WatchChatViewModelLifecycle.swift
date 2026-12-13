@@ -329,32 +329,7 @@ extension ChatViewModel {
             }
             .store(in: &cancellables)
 
-        chatService.messagesForSessionSubject
-            .map { [chatService] messages in
-                (
-                    sessionID: chatService.currentSessionSubject.value?.id,
-                    messages: messages,
-                    forceRendering: false
-                )
-            }
-            .merge(with: messageRenderingRefreshSubject.map { [chatService] _ in
-                (
-                    sessionID: chatService.currentSessionSubject.value?.id,
-                    messages: chatService.messagesForSessionSubject.value,
-                    forceRendering: true
-                )
-            })
-            .receive(on: messagePreparationQueue)
-            .scan(Optional<ChatMessageListSnapshot>.none) { @Sendable previous, update in
-                ChatMessageListSnapshot(
-                    messages: update.messages, sessionID: update.sessionID, previous: previous,
-                    renderConfiguration: .load(sessionID: update.sessionID), forceRendering: update.forceRendering,
-                    previewCharacterLimit: ChatUserMessagePreview.configuredCharacterLimit,
-                    visualRules: MessageRegexRuleStore.currentRules(),
-                    mergeReasoningAndToolCalls: ChatMergedProcessSupport.isConfiguredEnabled
-                )
-            }
-            .compactMap { @Sendable snapshot in snapshot }
+        chatService.messageListSnapshots(on: messagePreparationQueue, refreshing: messageRenderingRefreshSubject)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] update in
                 guard let self else { return }

@@ -9,6 +9,38 @@
 import Foundation
 
 public enum ChatJumpTargetSupport {
+    /// 上游已经选好回复版本。合并步骤直接指向宿主，连续隐藏的工具结果沿用序号跳转的就近规则，等距时向前。
+    static func hiddenMessageHosts(
+        in messages: [ChatMessage],
+        renderableIDSet: Set<UUID>,
+        hostMessageIDByAbsorbedID: [UUID: UUID]
+    ) -> [UUID: UUID] {
+        guard !renderableIDSet.isEmpty, renderableIDSet.count < messages.count else { return [:] }
+        var hosts: [UUID: UUID] = [:]
+        var previous: (index: Int, host: UUID)?
+        for (index, message) in messages.enumerated() {
+            let host = hostMessageIDByAbsorbedID[message.id] ?? message.id
+            guard renderableIDSet.contains(host) else { continue }
+            if host != message.id { hosts[message.id] = host }
+            let start = previous.map { $0.index + 1 } ?? 0
+            for position in start..<index {
+                let id = messages[position].id
+                if let previous, position - previous.index <= index - position {
+                    hosts[id] = previous.host
+                } else {
+                    hosts[id] = host
+                }
+            }
+            previous = (index, host)
+        }
+        if let previous {
+            for position in (previous.index + 1)..<messages.count {
+                hosts[messages[position].id] = previous.host
+            }
+        }
+        return hosts
+    }
+
     public static func renderedMessageIDs(
         in messages: [ChatMessage],
         hiddenToolCallResultIDs: Set<String>,
@@ -45,54 +77,21 @@ public enum ChatJumpTargetSupport {
             selectedTarget = nil
         }
 
-        guard let selectedTarget,
-              let selectedIndex = visibleMessages.firstIndex(where: { $0.id == selectedTarget.id }) else {
-            return nil
-        }
-        if let mappedHostID = hostMessageIDByAbsorbedID[selectedTarget.id] {
-            return mappedHostID
-        }
+        guard let selectedTarget else { return nil }
+        if let hostID = hostMessageIDByAbsorbedID[selectedTarget.id] { return hostID }
         if isRenderedAsBubble(
-            selectedTarget,
-            hiddenToolCallResultIDs: hiddenToolCallResultIDs,
-            absorbedMessageIDs: absorbedMessageIDs
+            selectedTarget, hiddenToolCallResultIDs: hiddenToolCallResultIDs, absorbedMessageIDs: absorbedMessageIDs
         ) {
             return selectedTarget.id
         }
-
-        // 工具结果或中间推理步骤可能已合并进宿主气泡；序号仍应落到离它最近的实际气泡。
-        for distance in 1..<visibleMessages.count {
-            let previousIndex = selectedIndex - distance
-            if visibleMessages.indices.contains(previousIndex) {
-                let previous = visibleMessages[previousIndex]
-                if let mappedHostID = hostMessageIDByAbsorbedID[previous.id] {
-                    return mappedHostID
-                }
-                if isRenderedAsBubble(
-                    previous,
-                    hiddenToolCallResultIDs: hiddenToolCallResultIDs,
-                    absorbedMessageIDs: absorbedMessageIDs
-                ) {
-                    return previous.id
-                }
-            }
-
-            let nextIndex = selectedIndex + distance
-            if visibleMessages.indices.contains(nextIndex) {
-                let next = visibleMessages[nextIndex]
-                if let mappedHostID = hostMessageIDByAbsorbedID[next.id] {
-                    return mappedHostID
-                }
-                if isRenderedAsBubble(
-                    next,
-                    hiddenToolCallResultIDs: hiddenToolCallResultIDs,
-                    absorbedMessageIDs: absorbedMessageIDs
-                ) {
-                    return next.id
-                }
-            }
-        }
-        return nil
+        let renderable = Set(visibleMessages.compactMap { message in
+            isRenderedAsBubble(
+                message, hiddenToolCallResultIDs: hiddenToolCallResultIDs, absorbedMessageIDs: absorbedMessageIDs
+            ) ? message.id : nil
+        })
+        return hiddenMessageHosts(
+            in: visibleMessages, renderableIDSet: renderable, hostMessageIDByAbsorbedID: hostMessageIDByAbsorbedID
+        )[selectedTarget.id]
     }
 
     public static func isRenderedAsBubble(

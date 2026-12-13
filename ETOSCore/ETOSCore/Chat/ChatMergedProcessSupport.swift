@@ -257,12 +257,7 @@ public enum ChatMergedProcessSupport {
             }
 
             var end = index + 1
-            while end < candidates.count,
-                  candidates[end].role == .assistant,
-                  ChatResponseAttemptSupport.shouldMergeAdjacentAssistantTurnMessages(
-                      candidates[end - 1],
-                      candidates[end]
-                  ) {
+            while end < candidates.count, belongsToSameRun(candidates[end - 1], candidates[end]) {
                 end += 1
             }
 
@@ -281,6 +276,78 @@ public enum ChatMergedProcessSupport {
             absorbedMessageIDs: absorbedMessageIDs,
             hostMessageIDByAbsorbedID: hostMessageIDByAbsorbedID
         )
+    }
+
+    private static func belongsToSameRun(_ first: ChatMessage, _ second: ChatMessage) -> Bool {
+        first.role == .assistant && second.role == .assistant
+            && ChatResponseAttemptSupport.shouldMergeAdjacentAssistantTurnMessages(first, second)
+    }
+
+    /// 仅用于分支、角色、工具结果和相邻关系未变的文本更新。前一条消息的后置工具可能借给下一条，
+    /// 而空白正文变为可见正文还会拆分宿主，因此必须用与全量路径相同的完整连续组重新归并。
+    static func updatingText(
+        _ previous: ChatMergedProcessSnapshot,
+        in messages: [ChatMessage],
+        changedPositions: [Int],
+        hiddenToolCallResultIDs: Set<String>
+    ) -> (snapshot: ChatMergedProcessSnapshot, hostsChanged: Bool) {
+        var hosts = previous.hostPresentations
+        var absorbed = previous.absorbedMessageIDs
+        var mapping = previous.hostMessageIDByAbsorbedID
+        var hostsChanged = false
+        var visited = Set<Int>()
+
+        func neighbor(of position: Int, step: Int) -> Int? {
+            var candidate = position + step
+            while messages.indices.contains(candidate) {
+                let message = messages[candidate]
+                // 只跨过内联结果。被吸收的助手步骤仍是连续组的输入。
+                if ChatJumpTargetSupport.isRenderedAsBubble(message, hiddenToolCallResultIDs: hiddenToolCallResultIDs) {
+                    let first = min(position, candidate)
+                    let last = max(position, candidate)
+                    return belongsToSameRun(messages[first], messages[last]) ? candidate : nil
+                }
+                candidate += step
+            }
+            return nil
+        }
+
+        for position in changedPositions where !visited.contains(position) {
+            var start = position
+            while let earlier = neighbor(of: start, step: -1) { start = earlier }
+            var run: [ChatMessage] = []
+            var cursor: Int? = start
+            while let current = cursor {
+                visited.insert(current)
+                run.append(messages[current])
+                cursor = neighbor(of: current, step: 1)
+            }
+
+            var localHosts: [UUID: ChatHostMergedProcessPresentation] = [:]
+            var localAbsorbed = Set<UUID>()
+            var localMapping: [UUID: UUID] = [:]
+            resolveAssistantRun(
+                run, hostPresentations: &localHosts, absorbedMessageIDs: &localAbsorbed,
+                hostMessageIDByAbsorbedID: &localMapping
+            )
+            for message in run {
+                let id = message.id
+                // 普通正文追加经常完全不改变展示结构，避免写回相同值触发整份字典的写时复制。
+                if hosts[id] != localHosts[id] { hosts[id] = localHosts[id] }
+                if mapping[id] != localMapping[id] {
+                    mapping[id] = localMapping[id]
+                    hostsChanged = true
+                    if localAbsorbed.contains(id) {
+                        absorbed.insert(id)
+                    } else {
+                        absorbed.remove(id)
+                    }
+                }
+            }
+        }
+        return (ChatMergedProcessSnapshot(
+            hostPresentations: hosts, absorbedMessageIDs: absorbed, hostMessageIDByAbsorbedID: mapping
+        ), hostsChanged)
     }
 
     /// 生成合并过程框在单行折叠态或流式态的紧凑标题。
@@ -622,9 +689,7 @@ public enum ChatMergedProcessSupport {
             let stepNumber: Int
             if let existing = turnNumberByMessageID[piece.sourceMessage.id] {
                 stepNumber = existing
-                if let idx = orderedSourceMessages.firstIndex(where: { $0.id == piece.sourceMessage.id }) {
-                    orderedSourceMessages[idx] = piece.sourceMessage
-                }
+                orderedSourceMessages[existing - 1] = piece.sourceMessage
             } else {
                 stepNumber = orderedSourceMessages.count + 1
                 turnNumberByMessageID[piece.sourceMessage.id] = stepNumber

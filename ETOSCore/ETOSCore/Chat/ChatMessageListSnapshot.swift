@@ -32,6 +32,13 @@ public struct ChatMessageListSnapshot: Sendable {
     public let visibleMessages: [ChatMessage]
     public let visibleIDs: Set<UUID>
     public let historyIndex: ChatHistoryWindowIndex
+    public var renderableMessageIDs: [UUID] { historyIndex.renderableMessageIDs }
+    public var renderableIDSet: Set<UUID> { historyIndex.renderableIDSet }
+
+    public func hostMessageID(for messageID: UUID) -> UUID? {
+        historyIndex.hostMessageID(for: messageID)
+    }
+
     public let hasSameMessageIdentity: Bool
     public let historyStructureChanged: Bool
     public let changes: [Change]
@@ -62,6 +69,22 @@ public struct ChatMessageListSnapshot: Sendable {
         visualRules: [MessageRegexRule] = [],
         mergeReasoningAndToolCalls: Bool = false
     ) {
+        self.init(
+            input: ChatMessageListInput(messages: messages, sessionID: sessionID, forceRendering: forceRendering),
+            previous: previous, renderConfiguration: renderConfiguration, previewCharacterLimit: previewCharacterLimit,
+            visualRules: visualRules, mergeReasoningAndToolCalls: mergeReasoningAndToolCalls
+        )
+    }
+
+    init(
+        input: ChatMessageListInput, previous: Self?,
+        renderConfiguration: ChatMessageRenderConfiguration = .init(),
+        previewCharacterLimit: Int = ChatUserMessagePreview.defaultCharacterLimit,
+        visualRules: [MessageRegexRule] = [],
+        mergeReasoningAndToolCalls: Bool = false
+    ) {
+        let messages = input.messages
+        let sessionID = input.sessionID
         self.messages = messages
         self.sessionID = sessionID
         self.mergeReasoningAndToolCalls = mergeReasoningAndToolCalls
@@ -69,21 +92,33 @@ public struct ChatMessageListSnapshot: Sendable {
         let previous = previous?.sessionID == sessionID ? previous : nil
         self.renderConfiguration = renderConfiguration
         FontLibrary.preloadRuntimeCache()
-        fontRevision = FontLibrary.adapterCacheToken()
-        self.forceRendering = forceRendering || previous?.renderConfiguration != renderConfiguration
+        let fontRevision = FontLibrary.adapterCacheToken()
+        self.fontRevision = fontRevision
+        self.forceRendering = input.forceRendering || previous?.renderConfiguration != renderConfiguration
             || previous?.previewCharacterLimit != previewCharacterLimit || previous?.visualRules != visualRules
             || previous?.fontRevision != fontRevision
             || previous?.mergeReasoningAndToolCalls != mergeReasoningAndToolCalls
         baseRevision = previous?.revision
         let oldMessages = previous?.messages ?? []
-        hasSameMessageIdentity = previous != nil && oldMessages.count == messages.count
-            && zip(oldMessages, messages).allSatisfy { $0.id == $1.id }
-
+        // 普通数组可能包含任意位置的编辑，只有发布者与消费者同时确认同一份基线才能跳过全量对比。
+        let changedPosition = previous.flatMap { input.changedPosition(since: $0) }
+        var sameIdentity = previous != nil && oldMessages.count == messages.count
         var changes: [Change] = []
-        var topologyChanged = !hasSameMessageIdentity
-        var toolsChanged = !hasSameMessageIdentity
-        if hasSameMessageIdentity {
-            for (old, new) in zip(oldMessages, messages) where old != new {
+        var topologyChanged = !sameIdentity
+        var toolsChanged = !sameIdentity
+        if sameIdentity, !oldMessages.sharesMessageStorage(with: messages) {
+            let range = changedPosition.map { $0..<($0 + 1) } ?? messages.indices
+            for position in range {
+                let old = oldMessages[position]
+                let new = messages[position]
+                guard old.id == new.id else {
+                    sameIdentity = false
+                    topologyChanged = true
+                    toolsChanged = true
+                    changes.removeAll()
+                    break
+                }
+                guard old != new else { continue }
                 changes.append(Change(
                     message: new,
                     isTextOnly: ETStreamingMessageUpdatePolicy.isTextOnlyChange(from: old, to: new)
@@ -98,15 +133,29 @@ public struct ChatMessageListSnapshot: Sendable {
                 toolsChanged = toolsChanged || old.toolCalls != new.toolCalls
             }
         }
+        hasSameMessageIdentity = sameIdentity
         self.changes = changes
-        historyStructureChanged = topologyChanged
 
         if let previous, !topologyChanged {
             // Token 和倒计时不改变分支选择，复用可见位置和版本索引。
             visiblePositions = previous.visiblePositions
             visibleIDs = previous.visibleIDs
-            visibleMessages = visiblePositions.map { messages[$0] }
-            historyIndex = previous.historyIndex
+            if visiblePositions.count == messages.count {
+                visibleMessages = messages
+            } else {
+                var visible = previous.visibleMessages
+                for change in changes {
+                    if let position = previous.historyIndex.positions[change.message.id] {
+                        visible[position] = change.message
+                    }
+                }
+                visibleMessages = visible
+            }
+            if let id = previous.latestAssistantMessage?.id, let position = previous.historyIndex.positions[id] {
+                latestAssistantMessage = visibleMessages[position]
+            } else {
+                latestAssistantMessage = nil
+            }
             versionIndex = previous.versionIndex
             versionRevision = previous.versionRevision
             idleRetryableMessageIDs = previous.idleRetryableMessageIDs
@@ -114,10 +163,10 @@ public struct ChatMessageListSnapshot: Sendable {
         } else {
             let visible = ChatResponseAttemptSupport.visibleMessages(from: messages)
             let ids = Set(visible.map(\.id))
-            visibleMessages = visible
+            visibleMessages = visible.count == messages.count ? messages : visible
             visibleIDs = ids
             visiblePositions = messages.indices.filter { ids.contains(messages[$0].id) }
-            historyIndex = ChatHistoryWindowIndex(messages: visible)
+            latestAssistantMessage = visible.last { $0.role == .assistant }
             versionIndex = ChatResponseAttemptSupport.versionInfoByMessageID(in: messages)
             versionRevision = (previous?.versionRevision ?? 0) &+ 1
             // 重试遵循完整会话而非分页窗口；发送状态切换只选择已准备的集合。
@@ -128,40 +177,41 @@ public struct ChatMessageListSnapshot: Sendable {
                 in: messages, isSending: true
             )
         }
-        latestAssistantMessage = visibleMessages.last { $0.role == .assistant }
         self.previewCharacterLimit = previewCharacterLimit
         self.visualRules = visualRules
-        let canReusePreviews = previous?.previewCharacterLimit == previewCharacterLimit
-            && previous?.visualRules == visualRules && !self.forceRendering
-            && (!renderConfiguration.hasRoleplay || !topologyChanged)
-        // 角色上下文只解析一次，不能为每条历史用户消息重复扫描整个会话。
-        let resolvedRoleplay = renderConfiguration.hasRoleplay ? sessionID.flatMap {
-            RoleplayRuntime.resolve(sessionID: $0, messages: messages, store: .shared)
-        } : nil
-        var previews: [UUID: ChatUserMessagePreview] = [:]
-        var previewSources: [UUID: String] = [:]
-        // 与消息身份一起发布，避免主线程先插入省略号气泡，再等待第二轮后台任务。
-        for (position, message) in visibleMessages.enumerated() where message.role == .user {
-            previewSources[message.id] = message.content
-            if canReusePreviews, previous?.userPreviewSources[message.id] == message.content,
-               let cached = previous?.userContentPreviews[message.id],
-               cached.fontSnapshot.revision == fontRevision {
-                previews[message.id] = cached
-                continue
+        let canReuseDerivedState = !topologyChanged && !toolsChanged && !self.forceRendering
+        if let previous, canReuseDerivedState, !changes.contains(where: { $0.message.role == .user }) {
+            userContentPreviews = previous.userContentPreviews
+            userPreviewSources = previous.userPreviewSources
+        } else {
+            let canReusePreviews = !self.forceRendering && (!renderConfiguration.hasRoleplay || !topologyChanged)
+            let resolvedRoleplay = renderConfiguration.hasRoleplay ? sessionID.flatMap {
+                RoleplayRuntime.resolve(sessionID: $0, messages: messages, store: .shared)
+            } : nil
+            var previews: [UUID: ChatUserMessagePreview] = [:]
+            var previewSources: [UUID: String] = [:]
+            for (position, message) in visibleMessages.enumerated() where message.role == .user {
+                previewSources[message.id] = message.content
+                if canReusePreviews, previous?.userPreviewSources[message.id] == message.content,
+                   let cached = previous?.userContentPreviews[message.id],
+                   cached.fontSnapshot.revision == fontRevision {
+                    previews[message.id] = cached
+                    continue
+                }
+                var visual = ChatService.visualMessage(from: message, rules: visualRules)
+                if let resolvedRoleplay {
+                    visual.content = RoleplayRuntime.visualContent(
+                        visual.content, resolved: resolvedRoleplay, placement: .userInput,
+                        depth: max(0, messages.count - visiblePositions[position] - 1)
+                    )
+                }
+                previews[message.id] = ChatUserMessagePreview(content: visual.content, characterLimit: previewCharacterLimit)
             }
-            var visual = ChatService.visualMessage(from: message, rules: visualRules)
-            if let resolvedRoleplay {
-                visual.content = RoleplayRuntime.visualContent(
-                    visual.content, resolved: resolvedRoleplay, placement: .userInput,
-                    depth: max(0, messages.count - visiblePositions[position] - 1)
-                )
-            }
-            previews[message.id] = ChatUserMessagePreview(content: visual.content, characterLimit: previewCharacterLimit)
+            userContentPreviews = previews
+            userPreviewSources = previewSources
         }
-        userContentPreviews = previews
-        userPreviewSources = previewSources
         canQuickRetry = ChatQuickRetrySupport.canRetryLatestMessage(
-            visibleMessages.last, hasUserMessage: visibleMessages.contains { $0.role == .user }
+            visibleMessages.last, hasUserMessage: !userContentPreviews.isEmpty
         )
 
         if let previous, !topologyChanged, !toolsChanged {
@@ -191,17 +241,45 @@ public struct ChatMessageListSnapshot: Sendable {
             agentToolPreview = preview.preferred
         }
 
+        let hostsChanged: Bool
         if !mergeReasoningAndToolCalls {
             mergedProcessSnapshot = .empty
-        } else if let previous, !self.forceRendering, !topologyChanged, !toolsChanged,
-                  changes.allSatisfy({ $0.message.role != .assistant }) {
+            hostsChanged = previous?.mergedProcessSnapshot.absorbedMessageIDs.isEmpty == false
+        } else if let previous, canReuseDerivedState, changes.allSatisfy(\.isTextOnly) {
+            let result = ChatMergedProcessSupport.updatingText(
+                previous.mergedProcessSnapshot, in: visibleMessages,
+                changedPositions: changes.compactMap { previous.historyIndex.positions[$0.message.id] },
+                hiddenToolCallResultIDs: toolCallResultIDs
+            )
+            mergedProcessSnapshot = result.snapshot
+            hostsChanged = result.hostsChanged
+        } else if let previous, canReuseDerivedState, changes.allSatisfy({ $0.message.role != .assistant }) {
             mergedProcessSnapshot = previous.mergedProcessSnapshot
+            hostsChanged = false
         } else {
             mergedProcessSnapshot = ChatMergedProcessSupport.resolve(
                 in: visibleMessages,
                 hiddenToolCallResultIDs: toolCallResultIDs,
                 isEnabled: true
             )
+            hostsChanged = previous?.mergedProcessSnapshot.hostMessageIDByAbsorbedID
+                != mergedProcessSnapshot.hostMessageIDByAbsorbedID
+        }
+
+        // 正文从空白变成有效内容时，即使原始 ID 不变，宿主集合和窗口边界也可能同时改变。
+        if let previous, !topologyChanged, !hostsChanged, !toolsChanged {
+            historyIndex = previous.historyIndex
+            historyStructureChanged = false
+        } else {
+            let index = ChatHistoryWindowIndex(
+                messages: visibleMessages,
+                absorbedMessageIDs: mergedProcessSnapshot.absorbedMessageIDs,
+                hiddenToolCallResultIDs: toolCallResultIDs,
+                hostMessageIDByAbsorbedID: mergedProcessSnapshot.hostMessageIDByAbsorbedID
+            )
+            historyIndex = index
+            historyStructureChanged = topologyChanged || hostsChanged
+                || previous?.historyIndex.renderableMessageIDs != index.renderableMessageIDs
         }
     }
 }

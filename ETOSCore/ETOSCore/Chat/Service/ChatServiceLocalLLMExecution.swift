@@ -291,8 +291,9 @@ extension ChatService {
                     reasoningCompletedAt = reasoningLastDeltaAt ?? receivedAt
                 }
 
-                if let index = messages.firstIndex(where: { $0.id == loadingMessageID }) {
+                if let index = messages.streamingIndex(of: loadingMessageID, hint: streamingPublishCoalescer.loadingIndex) {
                     let previousStreamingMessage = messages[index]
+                    var streamingMessage = previousStreamingMessage
                     var shouldForceStreamingPublish = previousStreamingMessage.role != .assistant
                     if previousStreamingMessage.content.isEmpty, !parsedStreamingOutput.content.isEmpty {
                         shouldForceStreamingPublish = true
@@ -302,16 +303,16 @@ extension ChatService {
                         shouldForceStreamingPublish = true
                     }
 
-                    messages[index].role = .assistant
-                    messages[index].content = parsedStreamingOutput.content
-                    messages[index].reasoningContent = parsedStreamingOutput.reasoningContent
+                    streamingMessage.role = .assistant
+                    streamingMessage.content = parsedStreamingOutput.content
+                    streamingMessage.reasoningContent = parsedStreamingOutput.reasoningContent
                     if parsedStreamingOutput.toolCalls.isEmpty {
-                        messages[index].toolCalls = nil
-                        messages[index].toolCallsPlacement = nil
+                        streamingMessage.toolCalls = nil
+                        streamingMessage.toolCallsPlacement = nil
                     } else {
-                        messages[index].toolCalls = parsedStreamingOutput.toolCalls
-                        if messages[index].toolCallsPlacement == nil {
-                            messages[index].toolCallsPlacement = inferredToolCallsPlacement(from: parsedStreamingOutput.content)
+                        streamingMessage.toolCalls = parsedStreamingOutput.toolCalls
+                        if streamingMessage.toolCallsPlacement == nil {
+                            streamingMessage.toolCallsPlacement = inferredToolCallsPlacement(from: parsedStreamingOutput.content)
                         }
                     }
                     let previousToolSignature = (previousStreamingMessage.toolCalls ?? []).map { "\($0.id)|\($0.toolName)" }
@@ -319,7 +320,7 @@ extension ChatService {
                     if previousToolSignature != currentToolSignature {
                         shouldForceStreamingPublish = true
                     }
-                    messages[index].modelReference = requestLogContext.modelReference
+                    streamingMessage.modelReference = requestLogContext.modelReference
                     if enableResponseSpeedMetrics || reasoningStartedAt != nil {
                         let estimatedTokens = estimatedCompletionTokens(from: outputForMetrics)
                         let speed: Double?
@@ -338,7 +339,7 @@ extension ChatService {
                         } else {
                             speed = nil
                         }
-                        messages[index].responseMetrics = makeResponseMetrics(
+                        streamingMessage.responseMetrics = makeResponseMetrics(
                             requestStartedAt: requestStartedAt,
                             responseCompletedAt: nil,
                             totalResponseDuration: nil,
@@ -351,9 +352,8 @@ extension ChatService {
                             speedSamples: enableResponseSpeedMetrics && !speedSamples.isEmpty ? speedSamples : nil
                         )
                     }
-                    messages = publishStreamingMessages(
-                        messages,
-                        loadingMessageID: loadingMessageID,
+                    messages = publishStreamingMessage(
+                        streamingMessage,
                         sessionID: currentSessionID,
                         coalescer: &streamingPublishCoalescer,
                         force: shouldForceStreamingPublish
