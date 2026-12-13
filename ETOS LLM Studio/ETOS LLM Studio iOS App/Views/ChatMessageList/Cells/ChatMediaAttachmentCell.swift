@@ -15,7 +15,7 @@ final class ChatMediaAttachmentCell: ChatMessageListCell {
         if !media.images.isEmpty { images(media.images) }
         for file in media.files {
             let video = VideoAttachmentSupport.isVideo(fileName: file)
-            let isOutgoingBubble = row?.outgoing == true && row?.fill != .none
+            let isOutgoingBubble = row?.outgoing == true && row?.fill != ChatBubbleFill.none
             var config = UIButton.Configuration.plain()
             config.title = file
             config.image = UIImage(systemName: video ? "video" : "doc")
@@ -30,7 +30,7 @@ final class ChatMediaAttachmentCell: ChatMessageListCell {
                 result.font = fileFont
                 return result
             }
-            let button = UIButton(configuration: config)
+            let button = ChatActionButton(configuration: config)
             button.contentHorizontalAlignment = .leading
             button.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             button.configurationUpdateHandler = { button in
@@ -75,7 +75,7 @@ final class ChatMediaAttachmentCell: ChatMessageListCell {
                 line = ChatCellStyle.row(spacing: gap)
                 grid.addArrangedSubview(line)
             }
-            let button = UIButton(type: .custom)
+            let button = ChatActionButton(type: .custom)
             button.clipsToBounds = true
             button.layer.cornerRadius = 16
             button.layer.cornerCurve = .continuous
@@ -152,14 +152,14 @@ final class ChatMediaAttachmentCell: ChatMessageListCell {
 
     private func player(_ name: String) {
         audioName = name
-        let isOutgoingBubble = row?.outgoing == true && row?.fill != .none
+        let isOutgoingBubble = row?.outgoing == true && row?.fill != ChatBubbleFill.none
         var config = UIButton.Configuration.filled()
         config.image = UIImage(systemName: "play.fill")
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
         config.cornerStyle = .capsule
         config.baseForegroundColor = ink
         config.baseBackgroundColor = ink.withAlphaComponent(isOutgoingBubble ? 0.20 : 0.10)
-        let play = UIButton(configuration: config)
+        let play = ChatActionButton(configuration: config)
         play.accessibilityLabel = NSLocalizedString("播放", comment: "")
         play.configurationUpdateHandler = { button in
             button.alpha = button.isHighlighted ? 0.68 : 1.0

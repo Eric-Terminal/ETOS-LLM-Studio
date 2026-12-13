@@ -150,12 +150,21 @@ final class ChatMessageListCells {
 }
 
 @MainActor
+final class ChatActionButton: UIButton {
+    override func accessibilityActivate() -> Bool {
+        guard isEnabled, !isHidden, alpha > 0.01 else { return false }
+        sendActions(for: .touchUpInside)
+        return true
+    }
+}
+
+@MainActor
 enum ChatCellStyle {
-    static let gap: CGFloat = 6
-    static let cardInset: CGFloat = 8
-    static let cardRadius: CGFloat = 12
-    static let controlHeight: CGFloat = 32
-    static let timelineWidth: CGFloat = 26
+    nonisolated static let gap: CGFloat = 6
+    nonisolated static let cardInset: CGFloat = 8
+    nonisolated static let cardRadius: CGFloat = 12
+    nonisolated static let controlHeight: CGFloat = 32
+    nonisolated static let timelineWidth: CGFloat = 26
 
     static func row(_ views: [UIView] = [], spacing: CGFloat = gap) -> UIStackView {
         let row = UIStackView(arrangedSubviews: views)
@@ -205,7 +214,7 @@ enum ChatCellStyle {
         config.imagePadding = 5
         config.contentInsets = .init(top: 4, leading: 5, bottom: 4, trailing: 5)
         config.titleLineBreakMode = .byTruncatingTail
-        let button = UIButton(configuration: config)
+        let button = ChatActionButton(configuration: config)
         button.configurationUpdateHandler = { button in
             // 按下即刻反馈，禁用态同步降透明以保持明确视觉层级。
             button.alpha = button.isHighlighted ? 0.55 : (button.isEnabled ? 1.0 : 0.38)

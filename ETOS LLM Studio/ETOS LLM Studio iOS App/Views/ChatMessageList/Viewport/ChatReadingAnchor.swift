@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 nonisolated struct ChatReadingAnchor: Equatable, Sendable {
     struct Witness: Equatable, Sendable {
@@ -16,7 +17,7 @@ nonisolated struct ChatReadingAnchor: Equatable, Sendable {
     /// 邻居按距离交替记录，各自保存原屏幕位置。删除首行时不把下一行强行吸到屏幕顶部。
     static func capture(
         in snapshot: ChatPresentationSnapshot, heights: ChatMessageHeightIndex,
-        viewport: ChatViewportMetrics
+        viewport: ChatViewportMetrics, preferredItemID: ChatListItem.ID? = nil
     ) -> Self? {
         guard heights.count == snapshot.items.count, heights.count > 2 else { return nil }
         let top = viewport.offsetY + viewport.adjustedContentInset.top
@@ -30,6 +31,15 @@ nonisolated struct ChatReadingAnchor: Equatable, Sendable {
         // 历史横幅会随窗口前移而换位或消失，优先锁住它下面正在阅读的第一块。
         if snapshot.items[first].id == .historyBanner, first + 1 < hits.upperBound,
            first + 1 < heights.count - 1 { first += 1 }
+        // 非手势扩窗或测高回写期间保留仍在视口内的原锚点，避免被上方刚插入但尚未实测高度的消息抢走锚点。
+        if let preferredItemID, preferredItemID != .historyBanner,
+           let preferred = snapshot.indexByItemID[preferredItemID],
+           preferred > 0, preferred < heights.count - 1 {
+            let range = heights.frameYRange(at: preferred)
+            if range.upperBound > top && range.lowerBound <= bottom {
+                first = preferred
+            }
+        }
         var neighbors: [Int] = []
         for distance in 1...4 {
             for i in [first + distance, first - distance] where i > 0 && i < heights.count - 1 {

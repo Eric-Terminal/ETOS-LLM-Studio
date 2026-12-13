@@ -48,14 +48,12 @@ final class ChatBubbleGroupDecorationAttributes: UICollectionViewLayoutAttribute
     var gradientStartRatio: CGFloat { clip?.gradientStartRatio ?? 0 }
     var gradientEndRatio: CGFloat { clip?.gradientEndRatio ?? 1 }
 
-    nonisolated override func copy(with zone: NSZone? = nil) -> Any {
+    override func copy(with zone: NSZone? = nil) -> Any {
         let result = super.copy(with: zone)
         if let copy = result as? ChatBubbleGroupDecorationAttributes {
-            MainActor.assumeIsolated {
-                copy.clip = clip
-                copy.style = style
-                copy.fullGroupFrame = fullGroupFrame
-            }
+            copy.clip = clip
+            copy.style = style
+            copy.fullGroupFrame = fullGroupFrame
         }
         return result
     }
@@ -74,14 +72,12 @@ final class ChatMessageCellAttributes: UICollectionViewLayoutAttributes {
     var contentInsets: UIEdgeInsets = .zero
     var sideAvatarFrame: CGRect?
 
-    nonisolated override func copy(with zone: NSZone? = nil) -> Any {
+    override func copy(with zone: NSZone? = nil) -> Any {
         let result = super.copy(with: zone)
         if let copy = result as? ChatMessageCellAttributes {
-            MainActor.assumeIsolated {
-                copy.heightKey = heightKey
-                copy.contentInsets = contentInsets
-                copy.sideAvatarFrame = sideAvatarFrame
-            }
+            copy.heightKey = heightKey
+            copy.contentInsets = contentInsets
+            copy.sideAvatarFrame = sideAvatarFrame
         }
         return result
     }

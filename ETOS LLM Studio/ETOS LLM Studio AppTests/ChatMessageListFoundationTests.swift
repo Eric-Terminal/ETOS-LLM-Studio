@@ -291,8 +291,9 @@ struct ChatMessageListFoundationTests {
         #expect(snapshot.items[a + 1].id == .mediaAttachments(answer.id, placement: .trailing))
         for i in [u - 1, u + 1, a + 1] { #expect(snapshot.items[i].bubbleGroupID == nil) }
         let geometry = ChatItemGeometry(item: userItem, snapshot: snapshot, detailWidth: 400)
+        let expectedMaxX: CGFloat = 400 - 8 - 6 - 32 - 6
         #expect(geometry.width == 110)
-        #expect(geometry.x + geometry.width == 400 - 8 - 6 - 32 - 6)
+        #expect(geometry.x + geometry.width == expectedMaxX)
         let bare = ChatItemGeometry(item: snapshot.items[a], snapshot: snapshot, detailWidth: 400)
         #expect(bare.width == 368)
         #expect(bare.horizontalInset == 2)
@@ -616,7 +617,8 @@ struct ChatMessageListFoundationTests {
         let copied = try #require(original.copy() as? ChatBubbleGroupDecorationAttributes)
         #expect(original.isEqual(copied))
         #expect(copied.style?.fill == .liquidGlass)
-        #expect(copied.fullGroupFrame.height == 8_000)
+        let expectedGroupHeight = CGFloat(span.count) * 400 + CGFloat(span.count - 1) * 6
+        #expect(copied.fullGroupFrame.height == expectedGroupHeight)
         #expect(copied.frame.height <= 896)
         let newBounds = view.bounds.offsetBy(dx: 0, dy: 100)
         #expect(layout.shouldInvalidateLayout(forBoundsChange: newBounds))

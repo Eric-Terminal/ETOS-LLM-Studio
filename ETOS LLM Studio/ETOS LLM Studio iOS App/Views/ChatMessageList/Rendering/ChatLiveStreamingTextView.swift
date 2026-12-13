@@ -40,9 +40,11 @@ final class ChatLiveStreamingTextView: ChatInteractiveTextSurface {
         let old = snapshot
         let next = part.string
         let prefix = NSRange(location: 0, length: storage.length)
-        // 增量 Markdown 可能在闭合标记到来时追溯修改旧字形的样式，必须连同属性一起验证前缀。
+        let previousString = old?.parts.first?.string
+        // 增量 Markdown 可能在闭合标记到来时追溯修改旧字形的样式，必须连同原始属性一起验证前缀。
         let append = old?.request.key.revision.itemID == layout.request.key.revision.itemID
-            && storage.length <= next.length && storage.isEqual(to: next.attributedSubstring(from: prefix))
+            && previousString?.length == storage.length && storage.length <= next.length
+            && previousString?.isEqual(to: next.attributedSubstring(from: prefix)) == true
         let start = append ? storage.length : 0
         let delta = NSRange(location: start, length: next.length - start)
         UIView.performWithoutAnimation {

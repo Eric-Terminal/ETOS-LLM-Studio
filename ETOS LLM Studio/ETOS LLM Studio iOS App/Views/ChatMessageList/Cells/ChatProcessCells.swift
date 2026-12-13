@@ -539,7 +539,7 @@ class ChatProcessCell: ChatMessageListCell {
             result.font = buttonFont
             return result
         }
-        let button = UIButton(configuration: config)
+        let button = ChatActionButton(configuration: config)
         button.accessibilityLabel = title
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: minHeight).isActive = true
         button.configurationUpdateHandler = { button in

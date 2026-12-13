@@ -30,7 +30,7 @@ final class ChatUserMessageCell: ChatMessageListCell {
                 result.font = buttonFont
                 return result
             }
-            let button = UIButton(configuration: config)
+            let button = ChatActionButton(configuration: config)
             button.accessibilityLabel = NSLocalizedString("查看完整内容", comment: "")
             button.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
             button.configurationUpdateHandler = { button in
@@ -151,7 +151,7 @@ final class ChatCodeBlockCell: ChatMessageListCell {
         config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)
         config.contentInsets = .zero
         config.baseForegroundColor = ink.withAlphaComponent(0.78)
-        let button = UIButton(configuration: config)
+        let button = ChatActionButton(configuration: config)
         button.accessibilityLabel = title
         button.widthAnchor.constraint(equalToConstant: 32).isActive = true
         button.heightAnchor.constraint(equalToConstant: 32).isActive = true

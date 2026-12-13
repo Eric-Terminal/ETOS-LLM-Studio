@@ -472,8 +472,7 @@ struct ChatLongConversationRuntimeTests {
         host.view.frame = window.bounds
         await settleLayout(host.view, duration: 0.8)
 
-        fixtureCreated = true
-        return HostedChatFixture(
+        let fixture = HostedChatFixture(
             window: window,
             previousKeyWindow: previousKeyWindow,
             host: host,
@@ -482,6 +481,14 @@ struct ChatLongConversationRuntimeTests {
             coordinator: coordinator,
             savedConfiguration: savedConfiguration
         )
+        fixtureCreated = true
+        if !messages.isEmpty {
+            _ = await waitForRuntimeCondition {
+                ((fixture.chatScrollView as? ChatMessageListCollectionView)?.numberOfItems(inSection: 0) ?? 0) > 2
+            }
+            await settleLayout(host.view, duration: 0.15)
+        }
+        return fixture
     }
 
     @MainActor

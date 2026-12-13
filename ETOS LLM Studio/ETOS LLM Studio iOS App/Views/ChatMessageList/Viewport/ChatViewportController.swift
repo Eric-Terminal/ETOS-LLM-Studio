@@ -22,9 +22,12 @@ final class ChatViewportController {
     }
 
     func recordReadingPosition(
-        in snapshot: ChatPresentationSnapshot, heights: ChatMessageHeightIndex, viewport: ChatViewportMetrics
+        in snapshot: ChatPresentationSnapshot, heights: ChatMessageHeightIndex,
+        viewport: ChatViewportMetrics, preferredItemID: ChatListItem.ID? = nil
     ) {
-        if let anchor = ChatReadingAnchor.capture(in: snapshot, heights: heights, viewport: viewport) {
+        if let anchor = ChatReadingAnchor.capture(
+            in: snapshot, heights: heights, viewport: viewport, preferredItemID: preferredItemID
+        ) {
             ownership = .reading(anchor)
         } else {
             pinToBottom()
@@ -109,7 +112,8 @@ final class ChatViewportController {
             viewport: ChatViewportMetrics(
                 offsetY: resolution.targetOffsetY, viewportHeight: viewport.viewportHeight,
                 adjustedContentInset: viewport.adjustedContentInset
-            )
+            ),
+            preferredItemID: resolution.itemID
         )
     }
 }

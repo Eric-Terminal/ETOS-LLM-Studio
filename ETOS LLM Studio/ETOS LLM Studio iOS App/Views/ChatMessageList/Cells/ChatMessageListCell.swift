@@ -203,7 +203,7 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
                         : UIColor.secondaryLabel.withAlphaComponent(0.82)
                 }
             }
-            let button = UIButton(configuration: config)
+            let button = ChatActionButton(configuration: config)
             button.contentHorizontalAlignment = row.outgoing ? .leading : .trailing
             button.contentVerticalAlignment = .top
             button.configurationUpdateHandler = { button in

@@ -23,7 +23,7 @@ final class ChatSurfaceRelease {
             }
         }
         observer = next
-        CFRunLoopAddObserver(CFRunLoopGetMain(), next, kCFRunLoopCommonModes)
+        CFRunLoopAddObserver(CFRunLoopGetMain(), next, .commonModes)
     }
 }
 
