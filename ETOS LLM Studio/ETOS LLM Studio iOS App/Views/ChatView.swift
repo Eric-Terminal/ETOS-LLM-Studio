@@ -29,17 +29,10 @@ struct ChatView: View {
     @Environment(\.scenePhase) var scenePhase
     @ObservedObject var appConfig = AppConfigStore.shared
     @ObservedObject var toolPermissionCenter = ToolPermissionCenter.shared
-    let ttsManager = TTSManager.shared
+    var ttsManager: TTSManager { TTSManager.shared }
     @Environment(\.openURL) var openChatURL
-    @State var chatListSheet: ChatListSheet?
-    @State var chatCodePreview: ChatListCodePreview?
-    @State var chatImagePreview: ImagePreviewPayload?
-    @State var chatImageSourceFrame: CGRect = .zero
+    @State var chatListPresentation = ChatListPresentationState()
     @Namespace var chatImageNamespace
-    @State var chatQuickLookURL: URL?
-    @State var chatListFileTask: Task<Void, Never>?
-    @State var chatListSearchHit: UUID?
-    @State var chatListSearchQuery: String?
     @ObservedObject var localNotificationCenter = AppLocalNotificationCenter.shared
     @State var isChatVisible = false
     @StateObject var scrollCoordinator = ChatScrollCoordinator()
@@ -140,25 +133,80 @@ struct ChatView: View {
         nonmutating set { appConfig.chatComposerDraft = newValue }
     }
 
-    let navBarTitleFont = UIFont.systemFont(ofSize: 16, weight: .semibold)
-    let navBarSubtitleFont = UIFont.systemFont(ofSize: 12)
-    let navBarVerticalPadding: CGFloat = 8
-    let navBarPillVerticalPadding: CGFloat = 6
-    let navBarPillSpacing: CGFloat = 1
-    let navBarBlurFadeMinHeight: CGFloat = 44
-    let navBarBlurFadeMaxHeight: CGFloat = 96
-    let navBarBlurFadeHeightRatio: CGFloat = 0.06
-    let chatPickerAnimation = Animation.spring(response: 0.42, dampingFraction: 0.82)
-    let scrollToBottomButtonAnimation = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.52)
-    let scrollToBottomButtonSize: CGFloat = 40
-    let scrollNavigationButtonHitSize: CGFloat = 44
-    let scrollNavigationButtonSpacing: CGFloat = 4
-    let scrollToBottomButtonInputSpacing: CGFloat = 16
-    let reasoningPreviewHeightRatio: CGFloat = 0.208
-    let reasoningPreviewMinHeight: CGFloat = 118
-    let reasoningPreviewMaxHeightLimit: CGFloat = 220
-    let sessionPickerMaxSessionsPerPage = 100
-    let sessionPickerInfiniteScrollTriggerRemainingCount = 5
+    private enum LayoutConstants {
+        static let navBarTitleFont = UIFont.systemFont(ofSize: 16, weight: .semibold)
+        static let navBarSubtitleFont = UIFont.systemFont(ofSize: 12)
+        static let navBarVerticalPadding: CGFloat = 8
+        static let navBarPillVerticalPadding: CGFloat = 6
+        static let navBarPillSpacing: CGFloat = 1
+        static let navBarBlurFadeMinHeight: CGFloat = 44
+        static let navBarBlurFadeMaxHeight: CGFloat = 96
+        static let navBarBlurFadeHeightRatio: CGFloat = 0.06
+        static let chatPickerAnimation = Animation.spring(response: 0.42, dampingFraction: 0.82)
+        static let scrollToBottomButtonAnimation = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.52)
+        static let scrollToBottomButtonSize: CGFloat = 40
+        static let scrollNavigationButtonHitSize: CGFloat = 44
+        static let scrollNavigationButtonSpacing: CGFloat = 4
+        static let scrollToBottomButtonInputSpacing: CGFloat = 16
+        static let reasoningPreviewHeightRatio: CGFloat = 0.208
+        static let reasoningPreviewMinHeight: CGFloat = 118
+        static let reasoningPreviewMaxHeightLimit: CGFloat = 220
+        static let sessionPickerMaxSessionsPerPage = 100
+        static let sessionPickerInfiniteScrollTriggerRemainingCount = 5
+    }
+
+    var chatListSheet: ChatListSheet? {
+        get { chatListPresentation.sheet }
+        nonmutating set { chatListPresentation.sheet = newValue }
+    }
+    var chatCodePreview: ChatListCodePreview? {
+        get { chatListPresentation.codePreview }
+        nonmutating set { chatListPresentation.codePreview = newValue }
+    }
+    var chatImagePreview: ImagePreviewPayload? {
+        get { chatListPresentation.imagePreview }
+        nonmutating set { chatListPresentation.imagePreview = newValue }
+    }
+    var chatImageSourceFrame: CGRect {
+        get { chatListPresentation.imageSourceFrame }
+        nonmutating set { chatListPresentation.imageSourceFrame = newValue }
+    }
+    var chatQuickLookURL: URL? {
+        get { chatListPresentation.quickLookURL }
+        nonmutating set { chatListPresentation.quickLookURL = newValue }
+    }
+    var chatListFileTask: Task<Void, Never>? {
+        get { chatListPresentation.fileTask }
+        nonmutating set { chatListPresentation.fileTask = newValue }
+    }
+    var chatListSearchHit: UUID? {
+        get { chatListPresentation.searchHit }
+        nonmutating set { chatListPresentation.searchHit = newValue }
+    }
+    var chatListSearchQuery: String? {
+        get { chatListPresentation.searchQuery }
+        nonmutating set { chatListPresentation.searchQuery = newValue }
+    }
+
+    var navBarTitleFont: UIFont { LayoutConstants.navBarTitleFont }
+    var navBarSubtitleFont: UIFont { LayoutConstants.navBarSubtitleFont }
+    var navBarVerticalPadding: CGFloat { LayoutConstants.navBarVerticalPadding }
+    var navBarPillVerticalPadding: CGFloat { LayoutConstants.navBarPillVerticalPadding }
+    var navBarPillSpacing: CGFloat { LayoutConstants.navBarPillSpacing }
+    var navBarBlurFadeMinHeight: CGFloat { LayoutConstants.navBarBlurFadeMinHeight }
+    var navBarBlurFadeMaxHeight: CGFloat { LayoutConstants.navBarBlurFadeMaxHeight }
+    var navBarBlurFadeHeightRatio: CGFloat { LayoutConstants.navBarBlurFadeHeightRatio }
+    var chatPickerAnimation: Animation { LayoutConstants.chatPickerAnimation }
+    var scrollToBottomButtonAnimation: Animation { LayoutConstants.scrollToBottomButtonAnimation }
+    var scrollToBottomButtonSize: CGFloat { LayoutConstants.scrollToBottomButtonSize }
+    var scrollNavigationButtonHitSize: CGFloat { LayoutConstants.scrollNavigationButtonHitSize }
+    var scrollNavigationButtonSpacing: CGFloat { LayoutConstants.scrollNavigationButtonSpacing }
+    var scrollToBottomButtonInputSpacing: CGFloat { LayoutConstants.scrollToBottomButtonInputSpacing }
+    var reasoningPreviewHeightRatio: CGFloat { LayoutConstants.reasoningPreviewHeightRatio }
+    var reasoningPreviewMinHeight: CGFloat { LayoutConstants.reasoningPreviewMinHeight }
+    var reasoningPreviewMaxHeightLimit: CGFloat { LayoutConstants.reasoningPreviewMaxHeightLimit }
+    var sessionPickerMaxSessionsPerPage: Int { LayoutConstants.sessionPickerMaxSessionsPerPage }
+    var sessionPickerInfiniteScrollTriggerRemainingCount: Int { LayoutConstants.sessionPickerInfiniteScrollTriggerRemainingCount }
     var navBarPillHeight: CGFloat {
         navBarTitleFont.lineHeight
             + navBarSubtitleFont.lineHeight
@@ -302,69 +350,83 @@ struct ChatView: View {
         loadedSessionPickerSearchResults
     }
     var body: some View {
-        chatWithListPresentations
-            .environment(\.floatingWidgetSessionID, viewModel.currentSession?.id)
-            .task { ToolWidgetFloatingController.shared.observe(viewModel.chatService) }
-            .copyCompletionNoticeAction {
-                showChatTransientNotice(.copyCompleted, duration: .seconds(1.4))
-            }
-            .onAppear {
-                isChatVisible = true
-                reloadChatQuickActions()
-                refreshTemporaryChatState()
-                refreshChatToolPermissionAutoPresentationBlocker()
-                resolvePendingSearchJumpIfNeeded()
-            }
-            .onDisappear {
-                isChatVisible = false
-                setChatToolPermissionAutoPresentationBlocked(false)
-            }
-            .onChange(of: chatToolPermissionAutoPresentationBlocked) { _, _ in
-                refreshChatToolPermissionAutoPresentationBlocker()
-            }
-            .onChange(of: appConfig.chatQuickActionIDs) { _, _ in
-                reloadChatQuickActions()
-            }
-            .onChange(of: appConfig.chatToolbarActionIDs) { _, _ in
-                reloadChatQuickActions()
-            }
-            .onChange(of: viewModel.currentSession?.id) { _, _ in
-                localAgentModeSelectionRevision &+= 1
-                currentLocalAgentMode = .chat
-                refreshTemporaryChatState()
-                continuationExpansionState = .collapsed
-                if isMessageSelectionMode {
-                    exitMessageSelection()
+        applyChatSessionTasks(to: applyChatLifecycleObservers(to: chatWithListPresentations))
+    }
+
+    @inline(never)
+    private func applyChatLifecycleObservers(to content: AnyView) -> AnyView {
+        AnyView(
+            content
+                .environment(\.floatingWidgetSessionID, viewModel.currentSession?.id)
+                .task { ToolWidgetFloatingController.shared.observe(viewModel.chatService) }
+                .copyCompletionNoticeAction {
+                    showChatTransientNotice(.copyCompleted, duration: .seconds(1.4))
                 }
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .temporaryChatStateDidChange)) { _ in
-                refreshTemporaryChatState()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .cloudSyncLocalDataDidChange)) { _ in
-                Task { await reloadCurrentLocalAgentMode() }
-            }
-            .task(id: viewModel.currentSession?.id) {
-                await reloadCurrentLocalAgentMode()
-            }
-            .task(id: conversationContinuationRelationshipRefreshKey) {
-                await reloadConversationContinuationRelationships()
-            }
-            .task(id: contextCompressionReminderRefreshKey) {
-                await refreshContextCompressionReminderEstimate()
-            }
-            .task(id: localNotificationCenter.pendingContextCompressionSessionID) {
-                await presentPendingContextCompressionNotification()
-            }
-            .onChange(of: viewModel.chatSessions) { _, _ in
-                Task { @MainActor in
-                    await reloadConversationContinuationRelationships()
+                .onAppear {
+                    isChatVisible = true
+                    reloadChatQuickActions()
+                    refreshTemporaryChatState()
+                    refreshChatToolPermissionAutoPresentationBlocker()
+                    resolvePendingSearchJumpIfNeeded()
                 }
-                if localNotificationCenter.pendingContextCompressionSessionID != nil {
-                    Task { @MainActor in
-                        await presentPendingContextCompressionNotification()
+                .onDisappear {
+                    isChatVisible = false
+                    setChatToolPermissionAutoPresentationBlocked(false)
+                }
+                .onChange(of: chatToolPermissionAutoPresentationBlocked) { _, _ in
+                    refreshChatToolPermissionAutoPresentationBlocker()
+                }
+                .onChange(of: appConfig.chatQuickActionIDs) { _, _ in
+                    reloadChatQuickActions()
+                }
+                .onChange(of: appConfig.chatToolbarActionIDs) { _, _ in
+                    reloadChatQuickActions()
+                }
+        )
+    }
+
+    @inline(never)
+    private func applyChatSessionTasks(to content: AnyView) -> AnyView {
+        AnyView(
+            content
+                .onChange(of: viewModel.currentSession?.id) { _, _ in
+                    localAgentModeSelectionRevision &+= 1
+                    currentLocalAgentMode = .chat
+                    refreshTemporaryChatState()
+                    continuationExpansionState = .collapsed
+                    if isMessageSelectionMode {
+                        exitMessageSelection()
                     }
                 }
-            }
+                .onReceive(NotificationCenter.default.publisher(for: .temporaryChatStateDidChange)) { _ in
+                    refreshTemporaryChatState()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .cloudSyncLocalDataDidChange)) { _ in
+                    Task { await reloadCurrentLocalAgentMode() }
+                }
+                .task(id: viewModel.currentSession?.id) {
+                    await reloadCurrentLocalAgentMode()
+                }
+                .task(id: conversationContinuationRelationshipRefreshKey) {
+                    await reloadConversationContinuationRelationships()
+                }
+                .task(id: contextCompressionReminderRefreshKey) {
+                    await refreshContextCompressionReminderEstimate()
+                }
+                .task(id: localNotificationCenter.pendingContextCompressionSessionID) {
+                    await presentPendingContextCompressionNotification()
+                }
+                .onChange(of: viewModel.chatSessions) { _, _ in
+                    Task { @MainActor in
+                        await reloadConversationContinuationRelationships()
+                    }
+                    if localNotificationCenter.pendingContextCompressionSessionID != nil {
+                        Task { @MainActor in
+                            await presentPendingContextCompressionNotification()
+                        }
+                    }
+                }
+        )
     }
 
     var chatToolPermissionAutoPresentationBlocked: Bool {
@@ -406,25 +468,27 @@ struct ChatView: View {
         setChatToolPermissionAutoPresentationBlocked(chatToolPermissionAutoPresentationBlocked)
     }
 
-    @ViewBuilder
-    var adaptiveChatLayout: some View {
-        GeometryReader { proxy in
-            let layout = ChatAdaptiveLayout.resolve(
-                size: proxy.size,
-                showsSidebar: isLandscapeSessionSidebarPresented && activeChatPickerSheet != .session,
-                safeAreaInsets: proxy.safeAreaInsets,
-                division: chatDivision(in: proxy)
-            )
+    @inline(never)
+    var adaptiveChatLayout: AnyView {
+        AnyView(
+            GeometryReader { proxy in
+                let layout = ChatAdaptiveLayout.resolve(
+                    size: proxy.size,
+                    showsSidebar: isLandscapeSessionSidebarPresented && activeChatPickerSheet != .session,
+                    safeAreaInsets: proxy.safeAreaInsets,
+                    division: chatDivision(in: proxy)
+                )
 
-            // 始终保留同一棵会话子树；宽度变化不能取消录音、附件导入或重建文本编辑器。
-            adaptiveConversationLayout(layout: layout)
-            .onAppear {
-                handleChatLayoutChange(isWide: layout.canShowSidebar)
+                // 始终保留同一棵会话子树；宽度变化不能取消录音、附件导入或重建文本编辑器。
+                adaptiveConversationLayout(layout: layout)
+                    .onAppear {
+                        handleChatLayoutChange(isWide: layout.canShowSidebar)
+                    }
+                    .onChange(of: layout.canShowSidebar) { _, newValue in
+                        handleChatLayoutChange(isWide: newValue)
+                    }
             }
-            .onChange(of: layout.canShowSidebar) { _, newValue in
-                handleChatLayoutChange(isWide: newValue)
-            }
-        }
+        )
     }
 
 }

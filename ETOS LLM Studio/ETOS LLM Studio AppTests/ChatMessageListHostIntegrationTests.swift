@@ -1,8 +1,15 @@
 import Combine
+import Darwin
+import ObjectiveC.runtime
+import SwiftUI
 import Testing
 import UIKit
 import ETOSCore
 @testable import ETOS_LLM_Studio_App
+
+private nonisolated final class StackAddressProbeBox: @unchecked Sendable {
+    var deepestLeafStackAddress: UInt = 0
+}
 
 @MainActor
 @Suite("原生消息列表宿主与发送交接", .serialized)
@@ -282,5 +289,91 @@ struct ChatMessageListHostIntegrationTests {
         #expect(surface.subviews.isEmpty)
         transition.update(state)
         #expect(target.alpha == 1 && response.alpha == 1)
+    }
+
+    @Test("完整 ChatView 宿主树值体积与挂载栈深满足真机 1MB 主线程栈预算")
+    func chatViewHierarchyFitsPhysicalMainThreadStackBudget() async throws {
+        // 守住叶节点宿主结构体体积（仅两个引用盒指针 = 16B），禁止再次把巨型 ChatView 按值嵌入 UIViewControllerRepresentable。
+        #expect(MemoryLayout<ChatListHostState>.size <= 16)
+        #expect(MemoryLayout<ChatMessageListHost>.size <= 32)
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+
+        let model = ChatViewModel(chatService: ChatService())
+        let session = ChatSession(id: UUID(), name: "真机栈预算回归", isTemporary: true)
+        model.currentSession = session
+        let messages = [
+            ChatMessage(role: .user, content: "测试启动挂载栈深"),
+            ChatMessage(role: .assistant, content: "确保完整 ChatView 视图树不会击穿真机主线程 1,008 KB 栈空间。")
+        ]
+        model.applyMessagesUpdate(ChatMessageListSnapshot(messages: messages, sessionID: session.id))
+        model.updateDisplayedMessages()
+        let coordinator = ChatScrollCoordinator()
+
+        let method = try #require(
+            class_getInstanceMethod(ChatMessageListViewController.self, #selector(UIViewController.viewDidLoad))
+        )
+        let originalIMP = method_getImplementation(method)
+        let probeBox = StackAddressProbeBox()
+        typealias ViewDidLoadIMP = @convention(c) (AnyObject, Selector) -> Void
+        let originalCallable = unsafeBitCast(originalIMP, to: ViewDidLoadIMP.self)
+        let probeBlock: @convention(block) (AnyObject) -> Void = { receiver in
+            var marker: UInt8 = 0
+            withUnsafePointer(to: &marker) { pointer in
+                let address = UInt(bitPattern: pointer)
+                if probeBox.deepestLeafStackAddress == 0 || address < probeBox.deepestLeafStackAddress {
+                    probeBox.deepestLeafStackAddress = address
+                }
+            }
+            originalCallable(receiver, #selector(UIViewController.viewDidLoad))
+        }
+        let swizzledIMP = imp_implementationWithBlock(probeBlock)
+        method_setImplementation(method, swizzledIMP)
+        defer {
+            method_setImplementation(method, originalIMP)
+            imp_removeBlock(swizzledIMP)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        var entryMarker: UInt8 = 0
+        let entryStackAddress = withUnsafePointer(to: &entryMarker) { UInt(bitPattern: $0) }
+        let threadStackTop = UInt(bitPattern: pthread_get_stackaddr_np(pthread_self()))
+
+        let hostingController = UIHostingController(
+            rootView: NavigationStack {
+                ChatView(scrollCoordinator: coordinator)
+                    .environmentObject(model)
+            }
+        )
+        window.rootViewController = hostingController
+        window.isHidden = false
+        hostingController.view.frame = window.bounds
+        hostingController.view.layoutIfNeeded()
+
+        // 同时验证宽屏双栏分支也不会引入深层栈帧膨胀。
+        window.frame = CGRect(x: 0, y: 0, width: 1180, height: 820)
+        hostingController.view.frame = window.bounds
+        hostingController.view.layoutIfNeeded()
+
+        let listController = try #require(coordinator.messageListController)
+        let deepestLeafStackAddress = probeBox.deepestLeafStackAddress
+        try #require(deepestLeafStackAddress > 0)
+        #expect(entryStackAddress > deepestLeafStackAddress)
+
+        let mountConsumedBytes = entryStackAddress - deepestLeafStackAddress
+        let totalThreadConsumedBytes = threadStackTop - deepestLeafStackAddress
+        // iOS 真机主线程栈严格为 1,008 KB (1,032,192 B)，要求完整挂载增量栈深控制在 256 KB 以内。
+        #expect(mountConsumedBytes < 256 * 1024, "ChatView 挂载消耗栈空间过大: \(mountConsumedBytes) bytes")
+        #expect(totalThreadConsumedBytes < 512 * 1024, "主线程总栈深逼近真机红线: \(totalThreadConsumedBytes) bytes")
+
+        let deadline = ContinuousClock.now + .seconds(2)
+        while listController.snapshot == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let renderedSnapshot = try #require(listController.snapshot)
+        #expect(renderedSnapshot.source.renderableMessageIDs.count == 2)
     }
 }

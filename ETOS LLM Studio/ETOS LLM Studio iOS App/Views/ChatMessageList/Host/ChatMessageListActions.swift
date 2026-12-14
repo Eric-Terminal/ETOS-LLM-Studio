@@ -21,27 +21,42 @@ enum ChatListSheet: Identifiable {
     }
 }
 
+struct ChatListPresentationState {
+    var sheet: ChatListSheet?
+    var codePreview: ChatListCodePreview?
+    var imagePreview: ImagePreviewPayload?
+    var imageSourceFrame: CGRect = .zero
+    var quickLookURL: URL?
+    var fileTask: Task<Void, Never>?
+    var searchHit: UUID?
+    var searchQuery: String?
+}
+
 extension ChatView {
     // 弹窗归聊天页所有，来源单元格离屏、版本切换或被吸收均不应意外关闭预览。
-    var chatWithListPresentations: some View {
-        applyPresentationModifiers(to: adaptiveChatLayout)
-            .overlay { chatImageTransitionSource }
-            .sheet(item: $chatListSheet) { sheet in
-                switch sheet {
-                case .tool(let tool, let state):
-                    ChatListToolDetails(tool: tool, state: state)
-                case .file(let payload, let url):
-                    ChatFileAttachmentPreviewSheet(payload: payload, shareURL: url)
+    // 通过 @inline(never) 与 AnyView 截断跨层泛型嵌套深度，防止真机 Release 主线程栈溢出。
+    @inline(never)
+    var chatWithListPresentations: AnyView {
+        AnyView(
+            applyPresentationModifiers(to: adaptiveChatLayout)
+                .overlay { chatImageTransitionSource }
+                .sheet(item: $chatListPresentation.sheet) { sheet in
+                    switch sheet {
+                    case .tool(let tool, let state):
+                        ChatListToolDetails(tool: tool, state: state)
+                    case .file(let payload, let url):
+                        ChatFileAttachmentPreviewSheet(payload: payload, shareURL: url)
+                    }
                 }
-            }
-            .fullScreenCover(item: $chatCodePreview) { preview in
-                ETCodePreviewSheet(content: preview.code, language: preview.language, prefersDarkPalette: colorScheme == .dark)
-            }
-            .fullScreenCover(item: $chatImagePreview) { payload in
-                ChatAttachmentImagePreview(payload: payload)
-                    .modifier(ChatAttachmentImagePreviewTransition(sourceID: payload.fileName, namespace: chatImageNamespace))
-            }
-            .quickLookPreview($chatQuickLookURL)
+                .fullScreenCover(item: $chatListPresentation.codePreview) { preview in
+                    ETCodePreviewSheet(content: preview.code, language: preview.language, prefersDarkPalette: colorScheme == .dark)
+                }
+                .fullScreenCover(item: $chatListPresentation.imagePreview) { payload in
+                    ChatAttachmentImagePreview(payload: payload)
+                        .modifier(ChatAttachmentImagePreviewTransition(sourceID: payload.fileName, namespace: chatImageNamespace))
+                }
+                .quickLookPreview($chatListPresentation.quickLookURL)
+        )
     }
 
     // 用点击时的真实按钮坐标建立转场源，不持有随时可能被回收的图片单元格。
