@@ -431,7 +431,7 @@ struct ChatMessageListFoundationTests {
 
     @MainActor
     private final class Items: NSObject, UICollectionViewDataSource {
-        let count: Int
+        var count: Int
 
         init(_ snapshot: ChatPresentationSnapshot, view: UICollectionView) {
             count = snapshot.items.count
@@ -731,6 +731,98 @@ struct ChatMessageListFoundationTests {
         let after = layout.heights.height(at: index)
         layout.updateHeights([ChatHeightUpdate(key: key, height: 3_000, source: .measured)])
         #expect(layout.heights.height(at: index) == after)
+    }
+
+    @Test("快速跨步滑动命中一步进出视口的短气泡，顶部历史扩窗后无重复或失配装饰图层")
+    @MainActor
+    func fastScrollStepAndBatchPrependDecorations() throws {
+        let session = UUID()
+        let messages = (0..<24).map {
+            ChatMessage(role: $0.isMultiple(of: 2) ? .user : .assistant, content: "消息 \($0)")
+        }
+        var options = ChatPresentationOptions()
+        options.environment.enableLiquidGlass = true
+        options.window = ChatHistoryWindow(lowerBound: 8, upperBound: messages.count)
+        let initial = presentation(messages, session: session, options: options)
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        let layout = ChatMessageListLayout(decorationViewClass: ChatBubbleGroupDecorationView.self)
+        let view = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 360), collectionViewLayout: layout)
+        view.contentInsetAdjustmentBehavior = .never
+        let dataSource = Items(initial, view: view)
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+            withExtendedLifetime(dataSource) {}
+        }
+        host.view.addSubview(view)
+        layout.apply(initial)
+        window.isHidden = false
+        window.layoutIfNeeded()
+        view.contentOffset = .zero
+        view.layoutIfNeeded()
+
+        // 找到一条当前完全在 old.maxY + 48 外、但一步滚动 260pt 后将完全落在 new 扩展视口内（不被上下边截断）的短气泡。
+        let oldBounds = view.bounds
+        let oldExpandedMaxY = oldBounds.maxY + 48
+        let steppedBounds = oldBounds.offsetBy(dx: 0, dy: 260)
+        let newExpandedMinY = steppedBounds.minY - 48
+        let newExpandedMaxY = steppedBounds.maxY + 48
+        let kind = ChatBubbleGroupDecorationAttributes.elementKind
+
+        var steppedInPath: IndexPath?
+        for message in messages[8..<messages.count] {
+            guard let span = initial.bubbleGroupSpans[message.id] else { continue }
+            let minY = layout.heights.minY(at: span.lowerBound)
+            let maxY = layout.heights.frameYRange(at: span.upperBound - 1).upperBound
+            if minY > oldExpandedMaxY && minY > newExpandedMinY && maxY < newExpandedMaxY {
+                steppedInPath = IndexPath(item: span.lowerBound, section: 0)
+                break
+            }
+        }
+        let expectedPath = try #require(steppedInPath)
+        #expect(layout.shouldInvalidateLayout(forBoundsChange: steppedBounds))
+        let stepContext = layout.invalidationContext(forBoundsChange: steppedBounds)
+        #expect(stepContext.invalidatedDecorationIndexPaths?[kind]?.contains(expectedPath) == true)
+
+        // 模拟点击“加载更早的消息”顶部批量插入，验证旧下标装饰被干净回收且可见装饰不重叠。
+        options.window = ChatHistoryWindow(lowerBound: 0, upperBound: messages.count)
+        let expanded = ChatPresentationBuilder(
+            source: initial.source, options: options, previous: initial
+        ).build()
+        let change = ChatListChange(previous: initial, next: expanded)
+        try #require(!change.insertions.isEmpty && change.deletions.isEmpty && !change.replace)
+
+        UIView.performWithoutAnimation {
+            view.performBatchUpdates {
+                dataSource.count = expanded.items.count
+                layout.installForBatch(expanded)
+                view.insertItems(at: change.insertions)
+            }
+            view.contentOffset = CGPoint(x: 0, y: 240)
+            layout.refreshBatchDecorations()
+            view.layoutIfNeeded()
+        }
+
+        let visibleDecorations = view.subviews
+            .compactMap { $0 as? ChatBubbleGroupDecorationView }
+            .filter { !$0.isHidden && $0.alpha > 0.01 && $0.frame.height > 1 && $0.frame.intersects(view.bounds) }
+        try #require(!visibleDecorations.isEmpty)
+        let groupIDs = visibleDecorations.compactMap(\.representedGroupID)
+        #expect(groupIDs.count == visibleDecorations.count)
+        #expect(Set(groupIDs).count == groupIDs.count, "同一气泡组不能残留双层装饰视图叠加")
+        for i in visibleDecorations.indices {
+            if #available(iOS 26.0, *) {
+                #expect(visibleDecorations[i].glass?.frame == visibleDecorations[i].bounds)
+            }
+            for j in visibleDecorations.indices where j > i {
+                let overlap = visibleDecorations[i].frame.intersection(visibleDecorations[j].frame)
+                #expect(overlap.isNull || overlap.height < 0.5, "相邻气泡装饰视图不应发生叠层染色")
+            }
+        }
     }
 
     private func presentation(

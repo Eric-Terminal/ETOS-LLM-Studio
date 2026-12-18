@@ -53,11 +53,20 @@ final class ChatBubbleGroupDecorationView: UICollectionReusableView {
 
     override func apply(_ layoutAttributes: UICollectionViewLayoutAttributes) {
         super.apply(layoutAttributes)
-        guard let attributes = layoutAttributes as? ChatBubbleGroupDecorationAttributes,
-              let next = attributes.style else { return }
+        guard let attributes = layoutAttributes as? ChatBubbleGroupDecorationAttributes else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        guard let next = attributes.style else {
+            wantsSurface = false
+            style = nil
+            gradient.colors = nil
+            gradient.isHidden = true
+            separator.isHidden = true
+            borderLayer.isHidden = true
+            glass?.isHidden = true
+            return
+        }
         let changed = style != next
         style = next
         wantsSurface = !attributes.isHidden && attributes.clip != nil && next.fill != .none
@@ -66,7 +75,7 @@ final class ChatBubbleGroupDecorationView: UICollectionReusableView {
         gradient.isHidden = !wantsSurface
         separator.isHidden = !wantsSurface || next.separatorY == nil
         borderLayer.isHidden = !wantsSurface || next.fill != .solid
-        if changed { refreshColors() }
+        if changed || gradient.colors == nil { refreshColors() }
         let coordinates = ChatBubbleGradientCoordinates(
             startRatio: attributes.gradientStartRatio, endRatio: attributes.gradientEndRatio
         )
@@ -98,16 +107,24 @@ final class ChatBubbleGroupDecorationView: UICollectionReusableView {
             colors = [UIColor(outgoing.start.opacity(alpha)), UIColor(outgoing.end.opacity(alpha))]
         } else {
             let slot = profile.assistantBubble
-            let base: UIColor
+            let color: UIColor
             if slot.isEnabled {
-                base = UIColor(ChatAppearanceColorCodec.color(from: slot.hex, fallback: Color(uiColor: .secondarySystemBackground)))
-            } else if style.backgroundEnabled {
-                base = .secondarySystemBackground
+                // 保留自定义助手气泡颜色自带的不透明度（0% ~ 100%），壁纸启用时按乘法缩放而非覆写 alpha。
+                let custom = ChatAppearanceColorCodec.color(
+                    from: slot.hex,
+                    fallback: Color(uiColor: .secondarySystemBackground)
+                )
+                color = UIColor(custom.opacity(effectiveBackground ? 0.75 : 1.0))
             } else {
-                // 无壁纸时暗色模式抬升为 secondarySystemBackground，浅色模式保持白底并辅以细描边。
-                base = isDark ? .secondarySystemBackground : .systemBackground
+                let base: UIColor
+                if style.backgroundEnabled {
+                    base = .secondarySystemBackground
+                } else {
+                    // 无壁纸时暗色模式抬升为 secondarySystemBackground，浅色模式保持白底并辅以细描边。
+                    base = isDark ? .secondarySystemBackground : .systemBackground
+                }
+                color = base.withAlphaComponent(effectiveBackground ? 0.78 : 1.0)
             }
-            let color = base.withAlphaComponent(effectiveBackground ? 0.78 : 1.0)
             colors = [color, color]
         }
         CATransaction.begin()
@@ -138,6 +155,8 @@ final class ChatBubbleGroupDecorationView: UICollectionReusableView {
         release.cancel()
         if #available(iOS 26.0, *), glass == nil {
             let surface = UIVisualEffectView(effect: UIGlassEffect(style: .clear))
+            surface.frame = bounds
+            surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             surface.isUserInteractionEnabled = false
             surface.clipsToBounds = true
             surface.layer.cornerCurve = .continuous
@@ -147,8 +166,12 @@ final class ChatBubbleGroupDecorationView: UICollectionReusableView {
             layer.insertSublayer(separator, above: surface.layer)
             layer.insertSublayer(borderLayer, above: separator)
             glass = surface
+            setNeedsLayout()
         }
-        glass?.isHidden = false
+        if let glass {
+            glass.frame = bounds
+            glass.isHidden = false
+        }
         if #available(iOS 26.0, *), let glass {
             let top = layer.maskedCorners.contains(.layerMinXMinYCorner) ? style.topRadius : 0
             let bottom = layer.maskedCorners.contains(.layerMinXMaxYCorner) ? style.bottomRadius : 0
@@ -246,7 +269,10 @@ final class ChatBubbleGroupDecorationView: UICollectionReusableView {
             }
         } else {
             release.cancel()
+            // UIKit 先调用 apply(_:) 再将装饰视图挂入窗口；入窗后须按窗口真实 Trait 解析动态色并立即同步玻璃尺寸。
+            refreshColors()
             updateGlass()
+            setNeedsLayout()
         }
     }
 

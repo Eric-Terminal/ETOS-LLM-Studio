@@ -17,11 +17,23 @@ final class ChatMessageActionCell: ChatMessageListCell {
         bar.tintColor = tint
         if actions.showsBorder {
             let profile = snapshot?.environment.profile ?? .defaultProfile
+            let backgroundEnabled = snapshot?.environment.enableBackground == true
+            let effectiveBackground = backgroundEnabled && !UIAccessibility.isReduceTransparencyEnabled
             if row?.outgoing == true {
-                bar.backgroundColor = UIColor(ChatOutgoingBubbleColors(profile: profile).end)
+                let endColor = ChatOutgoingBubbleColors(profile: profile).end
+                bar.backgroundColor = UIColor(endColor.opacity(effectiveBackground ? 0.85 : 1.0))
             } else if row?.message.role == .error {
-                bar.backgroundColor = UIColor.systemRed.withAlphaComponent(0.7)
-            } else { bar.backgroundColor = .secondarySystemBackground }
+                bar.backgroundColor = UIColor.systemRed.withAlphaComponent(0.7 * (effectiveBackground ? 0.8 : 1.0))
+            } else if profile.assistantBubble.isEnabled {
+                let custom = ChatAppearanceColorCodec.color(
+                    from: profile.assistantBubble.hex,
+                    fallback: Color(uiColor: .secondarySystemBackground)
+                )
+                bar.backgroundColor = UIColor(custom.opacity(effectiveBackground ? 0.75 : 1.0))
+            } else {
+                let base: UIColor = (backgroundEnabled || isDark) ? .secondarySystemBackground : .systemBackground
+                bar.backgroundColor = base.withAlphaComponent(effectiveBackground ? 0.75 : 1.0)
+            }
             bar.layer.cornerRadius = 18
             bar.layer.cornerCurve = .continuous
             bar.layer.borderWidth = 0.5

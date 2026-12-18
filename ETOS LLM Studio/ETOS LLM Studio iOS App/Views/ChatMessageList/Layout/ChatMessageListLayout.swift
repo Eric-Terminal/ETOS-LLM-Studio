@@ -35,6 +35,9 @@ final class ChatMessageListLayout: UICollectionViewLayout {
     private var indexedWidth: CGFloat = 0
     private var pendingWidth: CGFloat?
     private var resizeTask: Task<Void, Never>?
+    private var batchDeletedDecorationPaths: Set<IndexPath> = []
+    private var batchInsertedDecorationPaths: Set<IndexPath> = []
+    private var pendingPostBatchDecorationPaths: Set<IndexPath> = []
     private let overscan: CGFloat = 48
     private var scale: CGFloat { max(1, collectionView?.traitCollection.displayScale ?? 1) }
     private var width: CGFloat { max(1, collectionView?.bounds.width ?? indexedWidth) }
@@ -53,6 +56,9 @@ final class ChatMessageListLayout: UICollectionViewLayout {
     }
 
     func apply(_ next: ChatPresentationSnapshot, fallbackTarget: ChatNavigationTarget? = nil) {
+        batchDeletedDecorationPaths.removeAll()
+        batchInsertedDecorationPaths.removeAll()
+        pendingPostBatchDecorationPaths.removeAll()
         if let snapshot, snapshot.sessionID != next.sessionID {
             cache.removeAll()
             deferred.removeAll()
@@ -68,11 +74,64 @@ final class ChatMessageListLayout: UICollectionViewLayout {
         snapshot = next
     }
 
+    private func allDecorationPaths(in snapshot: ChatPresentationSnapshot) -> Set<IndexPath> {
+        var paths = Set<IndexPath>()
+        paths.reserveCapacity(snapshot.bubbleGroupSpans.count)
+        for (group, span) in snapshot.bubbleGroupSpans {
+            guard let row = snapshot.rows[group], row.fill != .none else { continue }
+            paths.insert(IndexPath(item: span.lowerBound, section: 0))
+        }
+        return paths
+    }
+
     // 批量增删期间由 UIKit 在读完新旧数量后统一失效；中途主动 invalidate 会让
     // UICollectionViewData 在旧计数下请求新坐标。偏移由宿主在本轮布局结束时解算。
     func installForBatch(_ next: ChatPresentationSnapshot) {
+        let oldPaths = snapshot.map(allDecorationPaths(in:)) ?? []
+        let newPaths = allDecorationPaths(in: next)
+        batchDeletedDecorationPaths = oldPaths.subtracting(newPaths)
+        batchInsertedDecorationPaths = newPaths.subtracting(oldPaths)
+        pendingPostBatchDecorationPaths = newPaths
         snapshot = next
         rebuild(for: width, reason: .snapshot, insideBatch: true)
+    }
+
+    /// 批量增删并恢复阅读偏移后，强制刷新全部新气泡装饰，杜绝下标重合或视口平移导致的旧样式残留。
+    func refreshBatchDecorations() {
+        guard !pendingPostBatchDecorationPaths.isEmpty else { return }
+        let paths = pendingPostBatchDecorationPaths
+        pendingPostBatchDecorationPaths.removeAll()
+        let context = ChatListInvalidationContext()
+        context.invalidateBubbles(paths)
+        invalidateLayout(with: context)
+    }
+
+    override func indexPathsToDeleteForDecorationView(ofKind elementKind: String) -> [IndexPath] {
+        guard elementKind == ChatBubbleGroupDecorationAttributes.elementKind else { return [] }
+        return Array(batchDeletedDecorationPaths)
+    }
+
+    override func indexPathsToInsertForDecorationView(ofKind elementKind: String) -> [IndexPath] {
+        guard elementKind == ChatBubbleGroupDecorationAttributes.elementKind else { return [] }
+        return Array(batchInsertedDecorationPaths)
+    }
+
+    override func finalLayoutAttributesForDisappearingDecorationElement(
+        ofKind elementKind: String, at decorationIndexPath: IndexPath
+    ) -> UICollectionViewLayoutAttributes? {
+        guard elementKind == ChatBubbleGroupDecorationAttributes.elementKind else {
+            return super.finalLayoutAttributesForDisappearingDecorationElement(ofKind: elementKind, at: decorationIndexPath)
+        }
+        if batchDeletedDecorationPaths.contains(decorationIndexPath) {
+            return hiddenDecorationPlaceholder(at: decorationIndexPath)
+        }
+        return layoutAttributesForDecorationView(ofKind: elementKind, at: decorationIndexPath)
+    }
+
+    override func finalizeCollectionViewUpdates() {
+        super.finalizeCollectionViewUpdates()
+        batchDeletedDecorationPaths.removeAll()
+        batchInsertedDecorationPaths.removeAll()
     }
 
     func reconfigure(_ next: ChatPresentationSnapshot, changedIDs: Set<ChatListItem.ID>) {
@@ -277,12 +336,27 @@ final class ChatMessageListLayout: UICollectionViewLayout {
         return IndexPath(item: first, section: 0)
     }
 
+    private func hiddenDecorationPlaceholder(at indexPath: IndexPath) -> ChatBubbleGroupDecorationAttributes {
+        let attributes = ChatBubbleGroupDecorationAttributes(
+            forDecorationViewOfKind: ChatBubbleGroupDecorationAttributes.elementKind,
+            with: indexPath
+        )
+        attributes.isHidden = true
+        attributes.alpha = 0
+        attributes.frame = .zero
+        attributes.zIndex = -1
+        return attributes
+    }
+
     override func layoutAttributesForDecorationView(
         ofKind elementKind: String, at indexPath: IndexPath
     ) -> UICollectionViewLayoutAttributes? {
         guard elementKind == ChatBubbleGroupDecorationAttributes.elementKind, let snapshot,
-              indexPath.section == 0,
-              snapshot.items.indices.contains(indexPath.item), let id = snapshot.items[indexPath.item].bubbleGroupID,
+              indexPath.section == 0 else { return nil }
+        if batchDeletedDecorationPaths.contains(indexPath) {
+            return hiddenDecorationPlaceholder(at: indexPath)
+        }
+        guard snapshot.items.indices.contains(indexPath.item), let id = snapshot.items[indexPath.item].bubbleGroupID,
               let span = snapshot.bubbleGroupSpans[id], span.lowerBound == indexPath.item else { return nil }
         return bubble(id, span: span, viewport: collectionView?.bounds ?? .zero, includeHidden: true)
     }
@@ -325,28 +399,38 @@ final class ChatMessageListLayout: UICollectionViewLayout {
         return attributes
     }
 
-    /// 两个扩展视口的四条边是裁剪状态可能改变的唯一位置。跨间距时检查插入点的两侧。
+    /// 扫描扩展视口顶边与底边在两次滚动位置之间扫过的连续区间带，确保快速跨步滑动不漏掉完整进出视口的短气泡。
     private func changedBubbles(from old: CGRect, to new: CGRect) -> Set<IndexPath> {
-        guard let snapshot, old != new else { return [] }
+        guard let snapshot, old != new, heights.count > 0 else { return [] }
+        let oldMin = old.minY - overscan
+        let oldMax = old.maxY + overscan
+        let newMin = new.minY - overscan
+        let newMax = new.maxY + overscan
+        let bands = [
+            min(oldMin, newMin)...max(oldMin, newMin),
+            min(oldMax, newMax)...max(oldMax, newMax)
+        ]
         var candidates = Set<IndexPath>()
-        for edge in [old.minY - overscan, old.maxY + overscan, new.minY - overscan, new.maxY + overscan] {
-            let insertion = heights.indexRange(intersecting: edge...edge).lowerBound
-            for index in [insertion - 1, insertion, insertion + 1] {
-                if let path = decorationPath(at: index, in: snapshot) { candidates.insert(path) }
+        for band in bands {
+            let range = heights.indexRange(intersecting: band)
+            let lower = max(0, range.lowerBound - 1)
+            let upper = min(heights.count - 1, max(range.lowerBound, range.upperBound) + 1)
+            if lower <= upper {
+                for index in lower...upper {
+                    if let path = decorationPath(at: index, in: snapshot) { candidates.insert(path) }
+                }
             }
         }
         var changes = Set<IndexPath>()
         for path in candidates {
             guard let id = snapshot.items[path.item].bubbleGroupID, let span = snapshot.bubbleGroupSpans[id] else { continue }
+            let geometry = ChatItemGeometry(item: snapshot.items[span.lowerBound], snapshot: snapshot, detailWidth: width)
             let y = heights.minY(at: span.lowerBound)
             let end = heights.frameYRange(at: span.upperBound - 1).upperBound
-            let oldTop = max(y, old.minY - overscan)
-            let oldEnd = min(end, old.maxY + overscan)
-            let newTop = max(y, new.minY - overscan)
-            let newEnd = min(end, new.maxY + overscan)
-            let clippedBefore = oldTop < oldEnd && (oldTop > y || oldEnd < end)
-            let clippedAfter = newTop < newEnd && (newTop > y || newEnd < end)
-            if (clippedBefore || clippedAfter) && (oldTop != newTop || oldEnd != newEnd) {
+            let full = CGRect(x: geometry.x, y: y, width: geometry.width, height: end - y)
+            let oldClip = ChatBubbleClip(fullGroupFrame: full, viewport: old, overscan: overscan)
+            let newClip = ChatBubbleClip(fullGroupFrame: full, viewport: new, overscan: overscan)
+            if oldClip != newClip {
                 changes.insert(path)
             }
         }

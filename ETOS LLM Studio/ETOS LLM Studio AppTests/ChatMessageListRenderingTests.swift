@@ -416,5 +416,82 @@ struct ChatMessageListRenderingTests {
         #expect(view.glass == nil)
         host.view.addSubview(view)
         #expect(view.glass != nil)
+        #expect(view.glass?.frame == view.bounds)
+    }
+
+    @Test("助手气泡保留 0% 至 100% 自定义不透明度，且先 apply 后入窗无需二次布局即铺满玻璃表面")
+    func assistantBubbleOpacityAndPreMountApplyGlassFrame() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let bubbleFrame = CGRect(x: 16, y: 64, width: 300, height: 180)
+        let clip = try #require(ChatBubbleClip(
+            fullGroupFrame: bubbleFrame,
+            viewport: CGRect(x: 0, y: 0, width: 390, height: 844)
+        ))
+
+        var zeroAlphaProfile = ChatAppearanceProfile.defaultProfile
+        zeroAlphaProfile.assistantBubble = ChatAppearanceColorSlot(isEnabled: true, hex: "F2F2F700")
+
+        let attributes = ChatBubbleGroupDecorationAttributes(
+            forDecorationViewOfKind: ChatBubbleGroupDecorationAttributes.elementKind,
+            with: IndexPath(item: 0, section: 0)
+        )
+        attributes.fullGroupFrame = bubbleFrame
+        attributes.clip = clip
+        attributes.frame = clip.frame
+        attributes.style = ChatBubbleDecorationStyle(
+            groupID: UUID(), role: .assistant, outgoing: false, fill: .liquidGlass,
+            profile: zeroAlphaProfile, backgroundEnabled: true,
+            topRadius: 18, bottomRadius: 18, separatorY: nil, separatorThickness: 0.5
+        )
+
+        // 模拟 UICollectionView 真实挂载顺序：先以最终 frame 初始化并 apply 属性（此时 window == nil），随后 addSubview 入窗且不再触发尺寸变更。
+        let view = ChatBubbleGroupDecorationView(frame: bubbleFrame)
+        view.apply(attributes)
+        host.view.addSubview(view)
+
+        let zeroColors = try #require(view.gradient.colors as? [CGColor])
+        #expect(zeroColors.count == 2)
+        for cgColor in zeroColors {
+            #expect(cgColor.alpha == 0)
+        }
+        if #available(iOS 26.0, *) {
+            let glass = try #require(view.glass)
+            #expect(!glass.isHidden)
+            #expect(glass.frame == view.bounds)
+            #expect(glass.bounds.size == bubbleFrame.size)
+        }
+
+        var halfAlphaProfile = ChatAppearanceProfile.defaultProfile
+        halfAlphaProfile.assistantBubble = ChatAppearanceColorSlot(isEnabled: true, hex: "10182080")
+        let halfExpectedBaseAlpha = CGFloat(0x80) / 255.0
+
+        attributes.style = ChatBubbleDecorationStyle(
+            groupID: UUID(), role: .assistant, outgoing: false, fill: .liquidGlass,
+            profile: halfAlphaProfile, backgroundEnabled: false,
+            topRadius: 18, bottomRadius: 18, separatorY: nil, separatorThickness: 0.5
+        )
+        view.apply(attributes)
+        let halfNoWallpaper = try #require((view.gradient.colors as? [CGColor])?.first)
+        #expect(abs(halfNoWallpaper.alpha - halfExpectedBaseAlpha) < 0.01)
+
+        if !UIAccessibility.isReduceTransparencyEnabled {
+            attributes.style = ChatBubbleDecorationStyle(
+                groupID: UUID(), role: .assistant, outgoing: false, fill: .liquidGlass,
+                profile: halfAlphaProfile, backgroundEnabled: true,
+                topRadius: 18, bottomRadius: 18, separatorY: nil, separatorThickness: 0.5
+            )
+            view.apply(attributes)
+            let halfWithWallpaper = try #require((view.gradient.colors as? [CGColor])?.first)
+            #expect(abs(halfWithWallpaper.alpha - halfExpectedBaseAlpha * 0.75) < 0.01)
+        }
     }
 }

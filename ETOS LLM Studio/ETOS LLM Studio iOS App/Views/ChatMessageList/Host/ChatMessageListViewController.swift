@@ -430,6 +430,7 @@ final class ChatMessageListViewController: UIViewController, UICollectionViewDat
                 if !reload.isEmpty { list.reloadItems(at: reload) }
             }
             if structural || change.replace || !change.changed.isEmpty { restorePosition() }
+            if structural { layout.refreshBatchDecorations() }
             list.layoutIfNeeded()
         }
         inTransaction = false
