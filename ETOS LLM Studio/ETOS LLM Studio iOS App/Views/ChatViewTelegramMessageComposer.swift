@@ -17,7 +17,7 @@ import ETOSCore
 /// Telegram 风格的消息输入框
 struct TelegramMessageComposer: View {
     @EnvironmentObject var viewModel: ChatViewModel
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorScheme) var colorScheme
     @Environment(\.accessibilityReduceMotion) var accessibilityReduceMotion
     @ObservedObject var appConfig = AppConfigStore.shared
     @ObservedObject var avatarModel = ChatAvatarModel.shared
@@ -407,7 +407,8 @@ struct TelegramMessageComposer: View {
     ) -> some View {
         let label = Image(systemName: embeddedInCard ? "plus" : "paperclip")
             .etFont(.system(size: max(14, size * 0.45), weight: .semibold))
-            .foregroundColor(TelegramColors.attachButtonColor)
+            .foregroundColor(composerControlIconColor)
+            .environment(\.colorScheme, colorScheme)
             .frame(width: size, height: size)
 
         if embeddedInCard {
@@ -466,7 +467,8 @@ struct TelegramMessageComposer: View {
     ) -> some View {
         let label = Image(systemName: isAutoActive ? "person.2.wave.2.fill" : "person.2.wave.2")
             .etFont(.system(size: max(13, size * 0.4), weight: .semibold))
-            .foregroundColor(isAutoActive ? Color.accentColor : TelegramColors.attachButtonColor)
+            .foregroundColor(isAutoActive ? Color.accentColor : composerControlIconColor)
+            .environment(\.colorScheme, colorScheme)
             .frame(width: size, height: size)
 
         if embeddedInCard {
@@ -898,17 +900,35 @@ struct TelegramMessageComposer: View {
         }
     }
 
+    var composerPrimaryTextColor: Color {
+        TelegramColors.primaryText(for: colorScheme)
+    }
+
+    var composerSecondaryTextColor: Color {
+        TelegramColors.secondaryText(for: colorScheme)
+    }
+
+    var composerPlaceholderColor: Color {
+        TelegramColors.placeholderText(for: colorScheme)
+    }
+
+    var composerControlIconColor: Color {
+        TelegramColors.controlTint(for: colorScheme)
+    }
+
     var glassOverlayColor: Color {
-        let opacity = LiquidGlassTintSetting.normalized(appConfig.liquidGlassTintOpacity)
-        return colorScheme == .dark ? Color.black.opacity(opacity) : Color.white.opacity(opacity)
+        TelegramColors.glassOverlay(
+            for: colorScheme,
+            tintOpacity: appConfig.liquidGlassTintOpacity
+        )
     }
 
     var glassStrokeColor: Color {
-        Color.white.opacity(colorScheme == .dark ? 0.18 : 0.28)
+        TelegramColors.glassStroke(for: colorScheme)
     }
 
     var glassShadowColor: Color {
-        Color.black.opacity(colorScheme == .dark ? 0.3 : 0.1)
+        TelegramColors.glassShadow(for: colorScheme)
     }
 }
 

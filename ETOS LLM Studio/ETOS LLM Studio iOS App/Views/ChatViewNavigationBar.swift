@@ -83,7 +83,7 @@ extension ChatView {
         navBarIconSurface(
             Image(systemName: "ellipsis")
                 .etFont(.system(size: 17, weight: .semibold))
-                .foregroundColor(TelegramColors.navBarText)
+                .foregroundColor(TelegramColors.primaryText(for: resolvedTopChromeColorScheme))
                 .frame(width: navBarIconSize, height: navBarIconSize),
             strokeColor: Color.red.opacity(0.7),
             lineWidth: 1
@@ -101,11 +101,12 @@ extension ChatView {
         navBarIconSurface(
             Image(systemName: navBarSessionIconName)
                 .etFont(.system(size: 17, weight: .semibold))
-                .foregroundColor(TelegramColors.navBarText)
+                .foregroundColor(TelegramColors.primaryText(for: resolvedTopChromeColorScheme))
                 .frame(width: navBarIconSize, height: navBarIconSize),
-            strokeColor: isSessionPickerPresented
-                ? Color.white.opacity(0.35)
-                : Color.white.opacity(0.2),
+            strokeColor: TelegramColors.glassStroke(
+                for: resolvedTopChromeColorScheme,
+                emphasized: isSessionPickerPresented
+            ),
             lineWidth: 0.6
         )
             .contentShape(Circle())
@@ -116,9 +117,9 @@ extension ChatView {
         navBarIconSurface(
             Image(systemName: systemName)
                 .etFont(.system(size: 17, weight: .semibold))
-                .foregroundColor(TelegramColors.navBarText)
+                .foregroundColor(TelegramColors.primaryText(for: resolvedTopChromeColorScheme))
                 .frame(width: navBarIconSize, height: navBarIconSize),
-            strokeColor: Color.white.opacity(0.2),
+            strokeColor: TelegramColors.glassStroke(for: resolvedTopChromeColorScheme),
             lineWidth: 0.5
         )
             .contentShape(Circle())
@@ -129,36 +130,47 @@ extension ChatView {
         Group {
             if #available(iOS 26.0, *), isLiquidGlassEnabled {
                 navBarCenterPillContent
+                    .environment(\.colorScheme, resolvedTopChromeColorScheme)
                     .background(Capsule().fill(navBarGlassOverlayColor))
                     .glassEffect(.clear.interactive(), in: Capsule())
             } else {
                 navBarCenterPillContent
+                    .environment(\.colorScheme, resolvedTopChromeColorScheme)
                     .background(navBarPillBackground)
             }
         }
         .overlay(
             Capsule()
-                .stroke(isModelPickerPresented ? Color.white.opacity(0.35) : Color.white.opacity(0.2), lineWidth: 0.6)
+                .stroke(
+                    TelegramColors.glassStroke(
+                        for: resolvedTopChromeColorScheme,
+                        emphasized: isModelPickerPresented
+                    ),
+                    lineWidth: 0.6
+                )
         )
-        .shadow(color: .black.opacity(0.08), radius: 6, x: 0, y: 2)
+        .shadow(color: TelegramColors.glassShadow(for: resolvedTopChromeColorScheme), radius: 6, x: 0, y: 2)
     }
 
     var navBarCenterPillContent: some View {
-        VStack(spacing: navBarPillSpacing) {
+        let primaryText = TelegramColors.primaryText(for: resolvedTopChromeColorScheme)
+        let secondaryText = TelegramColors.secondaryText(for: resolvedTopChromeColorScheme)
+
+        return VStack(spacing: navBarPillSpacing) {
             MarqueeText(
                 content: viewModel.currentSession?.name ?? NSLocalizedString("新的对话", comment: ""),
                 uiFont: navBarTitleFont
             )
-            .foregroundColor(TelegramColors.navBarText)
+            .foregroundColor(primaryText)
             .allowsHitTesting(false)
 
             if viewModel.activatedConversationModels.isEmpty {
                 MarqueeText(content: NSLocalizedString("选择模型以开始", comment: ""), uiFont: navBarSubtitleFont)
-                    .foregroundColor(TelegramColors.navBarSubtitle)
+                    .foregroundColor(secondaryText)
                     .allowsHitTesting(false)
             } else {
                 MarqueeText(content: modelSubtitle, uiFont: navBarSubtitleFont)
-                    .foregroundColor(TelegramColors.navBarSubtitle)
+                    .foregroundColor(secondaryText)
                     .allowsHitTesting(false)
             }
         }
@@ -168,7 +180,7 @@ extension ChatView {
         .overlay(alignment: .trailing) {
             Image(systemName: isModelPickerPresented ? "chevron.up" : "chevron.down")
                 .etFont(.system(size: 11, weight: .semibold))
-                .foregroundColor(TelegramColors.navBarSubtitle)
+                .foregroundColor(secondaryText)
                 .padding(.trailing, 10)
         }
     }
@@ -183,14 +195,17 @@ extension ChatView {
             if #available(iOS 26.0, *), isLiquidGlassEnabled {
                 // 玻璃必须包住完整标签，系统才能依据触点位置绘制膨胀与移动高光。
                 content
+                    .environment(\.colorScheme, resolvedTopChromeColorScheme)
                     .background(Circle().fill(navBarGlassOverlayColor))
                     .glassEffect(.clear.interactive(), in: Circle())
             } else {
                 content
+                    .environment(\.colorScheme, resolvedTopChromeColorScheme)
                     .background(navBarIconBackground)
             }
         }
         .overlay(Circle().stroke(strokeColor, lineWidth: lineWidth))
+        .shadow(color: TelegramColors.glassShadow(for: resolvedTopChromeColorScheme), radius: 6, x: 0, y: 2)
     }
 
     var navBarIconBackground: some View {

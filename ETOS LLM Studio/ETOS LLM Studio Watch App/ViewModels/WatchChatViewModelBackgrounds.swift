@@ -88,10 +88,12 @@ extension ChatViewModel {
         backgroundBlurTask?.cancel()
         guard enableBackground, !currentBackgroundImage.isEmpty else {
             currentBackgroundImageBlurredUIImage = nil
+            currentBackgroundLuminanceProfile = nil
             return
         }
         guard !currentBackgroundIsVideo else {
             currentBackgroundImageBlurredUIImage = nil
+            currentBackgroundLuminanceProfile = nil
             return
         }
         guard !backgroundDisplayTarget.isEmpty else { return }
@@ -108,6 +110,12 @@ extension ChatViewModel {
             ) {
                 guard !Task.isCancelled else { return }
                 self?.currentBackgroundImageBlurredUIImage = cached
+                let profile = await Self.analyzeBackdropLuminance(cached, target: target)
+                guard !Task.isCancelled, let self,
+                      self.enableBackground,
+                      self.currentBackgroundImage == expectedName,
+                      self.backgroundDisplayTarget == target else { return }
+                self.currentBackgroundLuminanceProfile = profile
                 return
             }
             let prepared = await DisplayImageLoader.shared.background(named: expectedName, target: target)
@@ -116,6 +124,12 @@ extension ChatViewModel {
             let cacheKey = "\(cacheName)|\(expectedRadius)" as NSString
             if let cached = self?.blurredBackgroundImageCache.object(forKey: cacheKey) {
                 self?.currentBackgroundImageBlurredUIImage = cached
+                let profile = await Self.analyzeBackdropLuminance(cached, target: target)
+                guard !Task.isCancelled, let self,
+                      self.enableBackground,
+                      self.currentBackgroundImage == expectedName,
+                      self.backgroundDisplayTarget == target else { return }
+                self.currentBackgroundLuminanceProfile = profile
                 return
             }
             let renderTask = Task.detached(priority: .userInitiated) {
@@ -139,6 +153,7 @@ extension ChatViewModel {
             } onCancel: {
                 renderTask.cancel()
             }
+            let profile = await Self.analyzeBackdropLuminance(rendered, target: target)
             guard !Task.isCancelled, let self,
                   self.enableBackground,
                   self.currentBackgroundImage == expectedName,
@@ -146,12 +161,37 @@ extension ChatViewModel {
                   self.backgroundDisplayTarget == target else { return }
             if let rendered { self.blurredBackgroundImageCache.setObject(rendered, forKey: cacheKey) }
             self.currentBackgroundImageBlurredUIImage = rendered
+            self.currentBackgroundLuminanceProfile = profile
             if let rendered, let prepared {
                 await ChatBackgroundStartupCache.shared.store(
                     rendered, named: expectedName, radius: expectedRadius,
                     target: target, sourceRevision: prepared.sourceRevision
                 )
             }
+        }
+    }
+
+    nonisolated private static func analyzeBackdropLuminance(
+        _ image: UIImage?,
+        target: DisplayImageTarget
+    ) async -> ChatBackdropLuminanceProfile? {
+        guard let cgImage = image?.cgImage else { return nil }
+        let fillsBounds = target.fillsBounds
+        let viewportAspect: Double? = target.height > 0
+            ? Double(target.width) / Double(target.height)
+            : nil
+        let task = Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return nil as ChatBackdropLuminanceProfile? }
+            return ChatBackdropLuminanceProfile.analyze(
+                cgImage: cgImage,
+                fillsBounds: fillsBounds,
+                viewportAspectRatio: viewportAspect
+            )
+        }
+        return await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
         }
     }
 

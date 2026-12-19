@@ -91,6 +91,8 @@ struct ChatDisplayImageTests {
             data: nil, width: 1_200, height: 800, bitsPerComponent: 8, bytesPerRow: 4_800,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
+        context.setFillColor(CGColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1_200, height: 800))
         let source = try #require(context.makeImage())
         try #require(UIImage(cgImage: source).pngData()).write(to: url)
         let model = ChatViewModel(chatService: ChatService())
@@ -109,6 +111,14 @@ struct ChatDisplayImageTests {
         model.updateBackgroundDisplayTarget(size: CGSize(width: 100, height: 100), scale: 2)
         await model.waitForBackgroundImage()
         #expect(model.currentBackgroundImageBlurredUIImage?.size == CGSize(width: 300, height: 200))
+        let luminanceProfile = try #require(model.currentBackgroundLuminanceProfile)
+        #expect(
+            luminanceProfile.resolvedColorScheme(
+                in: ChatBackdropLuminanceProfile.bottomComposerRange,
+                backgroundOpacity: 1.0,
+                systemColorScheme: .dark
+            ) == .light
+        )
         let displayTarget = model.backgroundDisplayTarget
         let displayImage = model.currentBackgroundImageBlurredUIImage
         let exportImage = await model.backgroundImageForExport(size: CGSize(width: 300, height: 200), scale: 2)
@@ -134,5 +144,39 @@ struct ChatDisplayImageTests {
         model.enableBackground = false
         await model.waitForBackgroundImage()
         #expect(model.currentBackgroundImageBlurredUIImage == nil)
+        #expect(model.currentBackgroundLuminanceProfile == nil)
+    }
+
+    @Test("输入框外观同步锚点在深色宿主或清玻璃覆盖下仍将 UITextView 文字强制同步为自适应明暗色")
+    func composerEditorAppearanceSyncEnforcesResolvedTextColor() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .dark
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 80))
+        container.overrideUserInterfaceStyle = .dark
+        let textView = UITextView(frame: container.bounds)
+        textView.text = "测试亮底自适应文字"
+        textView.textColor = .white
+        container.addSubview(textView)
+
+        let probe = ComposerEditorAppearanceSync.ProbeView()
+        container.addSubview(probe)
+        host.view.addSubview(container)
+
+        probe.apply(colorScheme: .light)
+        #expect(textView.overrideUserInterfaceStyle == .light)
+        #expect(textView.textColor == TelegramColors.primaryTextUIColor(for: .light))
+
+        probe.apply(colorScheme: .dark)
+        #expect(textView.overrideUserInterfaceStyle == .dark)
+        #expect(textView.textColor == TelegramColors.primaryTextUIColor(for: .dark))
     }
 }

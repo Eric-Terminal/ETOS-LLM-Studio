@@ -25,6 +25,7 @@ struct ChatView: View {
     @Environment(\.colorScheme) var colorScheme
     @Environment(\.sizeCategory) var sizeCategory
     @Environment(\.accessibilityReduceMotion) var accessibilityReduceMotion
+    @Environment(\.accessibilityReduceTransparency) var accessibilityReduceTransparency
     @Environment(\.accessibilityVoiceOverEnabled) var accessibilityVoiceOverEnabled
     @Environment(\.scenePhase) var scenePhase
     @ObservedObject var appConfig = AppConfigStore.shared
@@ -302,22 +303,53 @@ struct ChatView: View {
             }
         )
     }
+    var resolvedTopChromeColorScheme: ColorScheme {
+        guard viewModel.enableBackground,
+              !accessibilityReduceTransparency,
+              let profile = viewModel.currentBackgroundLuminanceProfile else {
+            return colorScheme
+        }
+        return profile.resolvedColorScheme(
+            in: ChatBackdropLuminanceProfile.topChromeRange,
+            backgroundOpacity: viewModel.backgroundOpacity,
+            systemColorScheme: colorScheme
+        )
+    }
+    var resolvedBottomChromeColorScheme: ColorScheme {
+        guard viewModel.enableBackground,
+              !accessibilityReduceTransparency,
+              let profile = viewModel.currentBackgroundLuminanceProfile else {
+            return colorScheme
+        }
+        let range = isKeyboardVisible
+            ? ChatBackdropLuminanceProfile.keyboardRaisedComposerRange
+            : ChatBackdropLuminanceProfile.bottomComposerRange
+        return profile.resolvedColorScheme(
+            in: range,
+            backgroundOpacity: viewModel.backgroundOpacity,
+            systemColorScheme: colorScheme
+        )
+    }
     var navBarGlassOverlayColor: Color {
-        let opacity = LiquidGlassTintSetting.normalized(appConfig.liquidGlassTintOpacity)
-        return colorScheme == .dark ? Color.black.opacity(opacity) : Color.white.opacity(opacity)
+        TelegramColors.glassOverlay(
+            for: resolvedTopChromeColorScheme,
+            tintOpacity: appConfig.liquidGlassTintOpacity
+        )
     }
     var scrollToBottomButtonIconColor: Color {
-        TelegramColors.attachButtonColor
+        TelegramColors.controlTint(for: resolvedBottomChromeColorScheme)
     }
     var scrollToBottomButtonMaterialOverlayColor: Color {
-        let opacity = LiquidGlassTintSetting.normalized(appConfig.liquidGlassTintOpacity)
-        return colorScheme == .dark ? Color.black.opacity(opacity) : Color.white.opacity(opacity)
+        TelegramColors.glassOverlay(
+            for: resolvedBottomChromeColorScheme,
+            tintOpacity: appConfig.liquidGlassTintOpacity
+        )
     }
     var scrollToBottomButtonMaterialStrokeColor: Color {
-        Color.white.opacity(colorScheme == .dark ? 0.18 : 0.28)
+        TelegramColors.glassStroke(for: resolvedBottomChromeColorScheme)
     }
     var scrollToBottomButtonMaterialShadowColor: Color {
-        Color.black.opacity(colorScheme == .dark ? 0.3 : 0.1)
+        TelegramColors.glassShadow(for: resolvedBottomChromeColorScheme)
     }
     var totalSessionPickerCount: Int {
         sessionPickerChildFolders.count + sessionPickerDirectSessions.count

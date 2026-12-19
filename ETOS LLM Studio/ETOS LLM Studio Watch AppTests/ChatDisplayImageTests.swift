@@ -19,6 +19,8 @@ struct ChatDisplayImageTests {
             data: nil, width: 1_200, height: 800, bitsPerComponent: 8, bytesPerRow: 4_800,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
+        context.setFillColor(CGColor(red: 0.96, green: 0.97, blue: 0.99, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1_200, height: 800))
         let source = try #require(context.makeImage())
         try #require(UIImage(cgImage: source).pngData()).write(to: url)
         let model = ChatViewModel(chatService: ChatService())
@@ -37,6 +39,14 @@ struct ChatDisplayImageTests {
         model.updateBackgroundDisplayTarget(size: CGSize(width: 100, height: 100), scale: 2)
         await model.waitForBackgroundImage()
         #expect(model.currentBackgroundImageBlurredUIImage?.size == CGSize(width: 300, height: 200))
+        let luminanceProfile = try #require(model.currentBackgroundLuminanceProfile)
+        #expect(
+            luminanceProfile.resolvedColorScheme(
+                in: ChatBackdropLuminanceProfile.bottomComposerRange,
+                backgroundOpacity: 1.0,
+                systemColorScheme: .dark
+            ) == .light
+        )
 
         model.backgroundContentMode = "fit"
         model.updateBackgroundDisplayTarget(size: CGSize(width: 100, height: 100), scale: 2)
@@ -56,6 +66,7 @@ struct ChatDisplayImageTests {
         model.enableBackground = false
         await model.waitForBackgroundImage()
         #expect(model.currentBackgroundImageBlurredUIImage == nil)
+        #expect(model.currentBackgroundLuminanceProfile == nil)
     }
 
     @Test("手表背景优先重放同步过来的手表比例裁切参数，忽略手机窄框裁切")

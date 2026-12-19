@@ -69,22 +69,24 @@ extension ChatView {
                 .symbolRenderingMode(.hierarchical)
 
             Text(notice.message)
-                .foregroundStyle(.primary)
+                .foregroundStyle(TelegramColors.primaryText(for: resolvedBottomChromeColorScheme))
         }
+        .environment(\.colorScheme, resolvedBottomChromeColorScheme)
         .etFont(.footnote.weight(.semibold))
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
         .background {
             if #available(iOS 26.0, *), isLiquidGlassEnabled {
                 shape
-                    .fill(Color.primary.opacity(0.04))
+                    .fill(scrollToBottomButtonMaterialOverlayColor)
                     .glassEffect(.clear, in: shape)
             } else {
                 shape.fill(.ultraThinMaterial)
             }
         }
         .overlay(shape.stroke(notice.tint.opacity(0.25), lineWidth: 0.5))
-        .shadow(color: Color.black.opacity(0.1), radius: 8, x: 0, y: 3)
+        .shadow(color: scrollToBottomButtonMaterialShadowColor, radius: 8, x: 0, y: 3)
+        .environment(\.colorScheme, resolvedBottomChromeColorScheme)
     }
 
     func memoryRetryStoppedNoticeBanner(text: String) -> some View {
@@ -322,6 +324,7 @@ extension ChatView {
         Image(systemName: systemName)
             .etFont(.system(size: 16, weight: .semibold))
             .foregroundColor(scrollToBottomButtonIconColor)
+            .environment(\.colorScheme, resolvedBottomChromeColorScheme)
             .frame(width: scrollToBottomButtonSize, height: scrollToBottomButtonSize)
             .contentShape(Circle())
     }
@@ -357,7 +360,7 @@ extension ChatView {
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
-                .foregroundColor(TelegramColors.attachButtonColor)
+                .foregroundColor(TelegramColors.controlTint(for: resolvedTopChromeColorScheme))
                 .padding(.vertical, 8)
                 .padding(.horizontal, 14)
                 .background {
@@ -365,9 +368,10 @@ extension ChatView {
                 }
                 .overlay(
                     Capsule()
-                        .stroke(scrollToBottomButtonMaterialStrokeColor, lineWidth: 0.5)
+                        .stroke(TelegramColors.glassStroke(for: resolvedTopChromeColorScheme), lineWidth: 0.5)
                 )
-                .shadow(color: scrollToBottomButtonMaterialShadowColor, radius: 6, x: 0, y: 2)
+                .shadow(color: TelegramColors.glassShadow(for: resolvedTopChromeColorScheme), radius: 6, x: 0, y: 2)
+                .environment(\.colorScheme, resolvedTopChromeColorScheme)
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -386,16 +390,16 @@ extension ChatView {
                 shape
                     .fill(Color.clear)
                     .glassEffect(.clear.interactive(), in: shape)
-                    .overlay(shape.fill(scrollToBottomButtonMaterialOverlayColor))
+                    .overlay(shape.fill(navBarGlassOverlayColor))
             } else {
                 shape
                     .fill(.ultraThinMaterial)
-                    .overlay(shape.fill(scrollToBottomButtonMaterialOverlayColor))
+                    .overlay(shape.fill(navBarGlassOverlayColor))
             }
         } else {
             shape
                 .fill(.ultraThinMaterial)
-                .overlay(shape.fill(scrollToBottomButtonMaterialOverlayColor))
+                .overlay(shape.fill(navBarGlassOverlayColor))
         }
     }
 }

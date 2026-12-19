@@ -162,7 +162,6 @@ extension TelegramMessageComposer {
             }
 
             adaptiveCenterContainer(participatesInGlassContainer: true)
-                .glassEffectID("adaptive-center", in: adaptiveGlassNamespace)
 
             if adaptiveShowsInlineActionButton {
                 adaptiveActionButton(
@@ -219,10 +218,15 @@ extension TelegramMessageComposer {
            viewModel.enableLiquidGlass,
            participatesInGlassContainer {
             adaptiveCenterForeground(shape: shape)
-                .background(shape.fill(glassOverlayColor))
-                .glassEffect(.clear, in: shape)
-                .overlay(shape.stroke(glassStrokeColor, lineWidth: 0.5))
-                .shadow(color: glassShadowColor, radius: 6, x: 0, y: 2)
+                .background {
+                    shape
+                        .fill(Color.clear)
+                        .glassEffect(.clear, in: shape)
+                        .glassEffectID("adaptive-center", in: adaptiveGlassNamespace)
+                        .overlay(shape.fill(glassOverlayColor))
+                        .overlay(shape.stroke(glassStrokeColor, lineWidth: 0.5))
+                        .shadow(color: glassShadowColor, radius: 6, x: 0, y: 2)
+                }
                 .animation(adaptiveComposerAnimation, value: adaptivePresentation)
         } else {
             adaptiveCenterForeground(shape: shape)
@@ -255,6 +259,8 @@ extension TelegramMessageComposer {
         .frame(maxWidth: .infinity, alignment: .bottom)
         .clipShape(shape)
         .contentShape(shape)
+        // 置于 `.glassEffect(.clear)` 内侧，阻断清玻璃材质将前景文本与子控件覆写为浅色白字。
+        .environment(\.colorScheme, colorScheme)
     }
 
     var adaptiveRequestControlsPanel: some View {
@@ -266,12 +272,13 @@ extension TelegramMessageComposer {
 
                     Text(NSLocalizedString("请求控制", comment: ""))
                         .etFont(.headline)
+                        .foregroundStyle(composerPrimaryTextColor)
 
                     Spacer()
 
                     Text(adaptiveModelName)
                         .etFont(.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(composerSecondaryTextColor)
                         .lineLimit(1)
                 }
 
@@ -360,6 +367,7 @@ extension TelegramMessageComposer {
         ZStack(alignment: .topLeading) {
             TextEditor(text: $text)
                 .etFont(.system(size: 16))
+                .foregroundStyle(composerPrimaryTextColor)
                 .focused(focus)
                 .onKeyPress(
                     .return,
@@ -368,7 +376,10 @@ extension TelegramMessageComposer {
                 )
                 .scrollContentBackground(.hidden)
                 .scrollDisabled(adaptivePresentation != .expandedText)
-                .background(ChatSendSourceAnchor(id: .text))
+                .background {
+                    ChatSendSourceAnchor(id: .text)
+                    ComposerEditorAppearanceSync(colorScheme: colorScheme)
+                }
                 // 折叠态补足垂直留白，让单行文字在 44pt 胶囊内保持视觉居中。
                 .padding(.vertical, adaptivePresentation == .expandedText ? 8 : 4)
                 .padding(.leading, adaptiveTextLeadingInset)
@@ -377,7 +388,7 @@ extension TelegramMessageComposer {
             if text.isEmpty {
                 Text(NSLocalizedString("Message", comment: "聊天输入框占位文本"))
                     .etFont(.system(size: 16))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(composerPlaceholderColor)
                     .lineLimit(1)
                     .padding(.top, adaptivePresentation == .expandedText ? 16 : 12)
                     .padding(.leading, adaptiveTextLeadingInset + 5)
@@ -432,7 +443,7 @@ extension TelegramMessageComposer {
                 .foregroundStyle(
                     adaptivePresentation == .requestControls
                         ? Color.accentColor
-                        : TelegramColors.attachButtonColor
+                        : composerControlIconColor
                 )
                 .frame(width: adaptiveControlSize, height: adaptiveControlSize)
                 .contentShape(Rectangle())
@@ -445,7 +456,7 @@ extension TelegramMessageComposer {
         Button(action: adaptiveStartSpeechInput) {
             Image(systemName: "mic.fill")
                 .etFont(.system(size: 15, weight: .semibold))
-                .foregroundStyle(TelegramColors.attachButtonColor)
+                .foregroundStyle(composerControlIconColor)
                 .frame(width: adaptiveControlSize, height: adaptiveControlSize)
                 .contentShape(Rectangle())
         }
@@ -495,6 +506,7 @@ extension TelegramMessageComposer {
                 Button(action: cancelInlineSpeechRecording) {
                     Image(systemName: "xmark")
                         .etFont(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(composerPrimaryTextColor)
                         .frame(width: adaptiveControlSize, height: adaptiveControlSize)
                         .contentShape(Rectangle())
                 }
@@ -505,6 +517,7 @@ extension TelegramMessageComposer {
                 if let transcript = inlineSpeechPreparedTranscript, !transcript.isEmpty {
                     Text(transcript)
                         .etFont(.footnote)
+                        .foregroundStyle(composerPrimaryTextColor)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
@@ -513,6 +526,7 @@ extension TelegramMessageComposer {
                     } label: {
                         Image(systemName: inlineSpeechRecorder.isPlayingPreview ? "pause.fill" : "play.fill")
                             .etFont(.system(size: 12, weight: .bold))
+                            .foregroundStyle(composerPrimaryTextColor)
                             .frame(width: adaptiveControlSize, height: adaptiveControlSize)
                             .contentShape(Rectangle())
                     }
@@ -584,6 +598,7 @@ extension TelegramMessageComposer {
         let label = Image(systemName: adaptiveActionIconName)
             .etFont(.system(size: min(17, max(14, size * 0.45)), weight: .semibold))
             .foregroundStyle(adaptiveActionForegroundColor)
+            .environment(\.colorScheme, colorScheme)
             .frame(width: size, height: size)
         let emphasizesAction = (isSending && !adaptiveHasContent)
             || adaptiveHasContent
@@ -659,9 +674,9 @@ extension TelegramMessageComposer {
         if adaptiveHasContent {
             return adaptiveRecognizedSlashCommand != nil || viewModel.canSendMessage
                 ? .white
-                : Color.primary.opacity(0.55)
+                : composerSecondaryTextColor
         }
-        return TelegramColors.attachButtonColor
+        return composerControlIconColor
     }
 
     @ViewBuilder

@@ -43,7 +43,11 @@ extension ContentView {
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(
+                        resolvedWatchTopColorScheme == .dark
+                            ? Color.white
+                            : Color(red: 0.08, green: 0.08, blue: 0.10)
+                    )
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background {
@@ -51,7 +55,7 @@ extension ContentView {
                     }
                     .overlay(
                         Capsule()
-                            .stroke(inputStrokeColor, lineWidth: 0.6)
+                            .stroke(historyLoadButtonStrokeColor, lineWidth: 0.6)
                     )
                     .contentShape(Capsule())
                 }
@@ -258,6 +262,7 @@ extension ContentView {
                     inputControlHeight: inputControlHeight,
                     inputFillColor: inputFillColor,
                     inputStrokeColor: inputStrokeColor,
+                    resolvedColorScheme: resolvedWatchInputColorScheme,
                     inputPlaceholderText: NSLocalizedString("输入...", comment: "Default input placeholder on watch"),
                     inputBubbleVerticalPadding: inputBubbleVerticalPadding,
                     isContextCompressionAvailable: viewModel.currentSession?.isTemporary == false
@@ -828,8 +833,48 @@ extension ContentView {
         viewModel.clearPendingMessageJumpTarget()
     }
 
+    var resolvedWatchTopColorScheme: ColorScheme {
+        guard viewModel.enableBackground,
+              let profile = viewModel.currentBackgroundLuminanceProfile else {
+            return colorScheme
+        }
+        return profile.resolvedColorScheme(
+            in: ChatBackdropLuminanceProfile.topChromeRange,
+            backgroundOpacity: viewModel.resolvedBackgroundOpacity,
+            systemColorScheme: colorScheme
+        )
+    }
+
+    var resolvedWatchInputColorScheme: ColorScheme {
+        guard viewModel.enableBackground,
+              let profile = viewModel.currentBackgroundLuminanceProfile else {
+            return colorScheme
+        }
+        return profile.resolvedColorScheme(
+            in: ChatBackdropLuminanceProfile.bottomComposerRange,
+            backgroundOpacity: viewModel.resolvedBackgroundOpacity,
+            systemColorScheme: colorScheme
+        )
+    }
+
     var inputFillColor: Color {
-        viewModel.enableBackground ? Color.black.opacity(0.3) : Color(white: 0.3)
+        guard viewModel.enableBackground else { return Color(white: 0.3) }
+        return resolvedWatchInputColorScheme == .dark
+            ? Color.black.opacity(0.32)
+            : Color.white.opacity(0.68)
+    }
+
+    var historyLoadButtonFillColor: Color {
+        guard viewModel.enableBackground else { return Color(white: 0.3) }
+        return resolvedWatchTopColorScheme == .dark
+            ? Color.black.opacity(0.32)
+            : Color.white.opacity(0.68)
+    }
+
+    var historyLoadButtonStrokeColor: Color {
+        resolvedWatchTopColorScheme == .dark
+            ? Color.white.opacity(0.35)
+            : Color.black.opacity(0.16)
     }
 
     @ViewBuilder
@@ -838,14 +883,14 @@ extension ContentView {
         if isLiquidGlassEnabled {
             if #available(watchOS 26.0, *) {
                 shape
-                    .fill(inputFillColor)
+                    .fill(historyLoadButtonFillColor)
                     .glassEffect(.clear, in: shape)
                     .clipShape(shape)
             } else {
-                shape.fill(inputFillColor)
+                shape.fill(historyLoadButtonFillColor)
             }
         } else {
-            shape.fill(inputFillColor)
+            shape.fill(historyLoadButtonFillColor)
         }
     }
 
@@ -902,7 +947,7 @@ extension ContentView {
     }
 
     var inputStrokeColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.35) : Color.black.opacity(0.12)
+        resolvedWatchInputColorScheme == .dark ? Color.white.opacity(0.35) : Color.black.opacity(0.16)
     }
 
     func updateWatchScrollState(

@@ -419,6 +419,7 @@ class ChatViewModel: ObservableObject {
     
     @Published var backgroundImages: [String] = []
     @Published var currentBackgroundImageBlurredUIImage: UIImage?
+    @Published private(set) var currentBackgroundLuminanceProfile: ChatBackdropLuminanceProfile?
     @Published var currentBackgroundCrop: NormalizedBackgroundCrop? = BackgroundImageCropConfigurationStore.crop(
         for: AppConfigStore.shared.currentBackgroundImage,
         role: .watch

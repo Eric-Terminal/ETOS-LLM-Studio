@@ -22,6 +22,45 @@ enum TelegramColors {
     static let sendButtonColor = Color(red: 0.33, green: 0.47, blue: 0.65)
     static let scrollButtonBackground = Color(uiColor: .systemBackground)
     static let scrollButtonShadow = Color.black.opacity(0.15)
+
+    static func primaryText(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? .white : Color(red: 0.07, green: 0.07, blue: 0.09)
+    }
+
+    static func primaryTextUIColor(for scheme: ColorScheme) -> UIColor {
+        scheme == .dark
+            ? .white
+            : UIColor(red: 0.07, green: 0.07, blue: 0.09, alpha: 1.0)
+    }
+
+    static func secondaryText(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.66) : Color.black.opacity(0.54)
+    }
+
+    static func placeholderText(for scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color.white.opacity(0.54) : Color.black.opacity(0.45)
+    }
+
+    static func controlTint(for scheme: ColorScheme) -> Color {
+        scheme == .dark
+            ? Color(red: 0.56, green: 0.72, blue: 0.92)
+            : Color(red: 0.25, green: 0.41, blue: 0.60)
+    }
+
+    static func glassOverlay(for scheme: ColorScheme, tintOpacity: Double) -> Color {
+        let opacity = LiquidGlassTintSetting.normalized(tintOpacity)
+        return scheme == .dark ? Color.black.opacity(opacity) : Color.white.opacity(opacity)
+    }
+
+    static func glassStroke(for scheme: ColorScheme, emphasized: Bool = false) -> Color {
+        scheme == .dark
+            ? Color.white.opacity(emphasized ? 0.35 : 0.20)
+            : Color.black.opacity(emphasized ? 0.18 : 0.10)
+    }
+
+    static func glassShadow(for scheme: ColorScheme) -> Color {
+        Color.black.opacity(scheme == .dark ? 0.30 : 0.11)
+    }
 }
 
 struct SessionPickerInfoPayload: Identifiable {

@@ -54,17 +54,21 @@ extension TelegramMessageComposer {
         .background(glassRoundedBackground(cornerRadius: 22))
         .clipShape(shape)
         .contentShape(shape)
+        .environment(\.colorScheme, colorScheme)
     }
 
     private var cardTextEditor: some View {
         // 矮窗口先让出装饰留白，保留一行正文及底部发送工具栏。
         let verticalPadding = min(22, max(0, availableHeight - 90))
         return TextField(
-            NSLocalizedString("Message", comment: "聊天输入框占位文本"),
+            "",
             text: $text,
+            prompt: Text(NSLocalizedString("Message", comment: "聊天输入框占位文本"))
+                .foregroundStyle(composerPlaceholderColor),
             axis: .vertical
         )
         .etFont(.system(size: 16))
+        .foregroundStyle(composerPrimaryTextColor)
         .focused(focus)
         .onKeyPress(
             .return,
@@ -78,7 +82,10 @@ extension TelegramMessageComposer {
         .padding(.top, verticalPadding * 14 / 22)
         .padding(.bottom, verticalPadding * 8 / 22)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(ChatSendSourceAnchor(id: .text))
+        .background {
+            ChatSendSourceAnchor(id: .text)
+            ComposerEditorAppearanceSync(colorScheme: colorScheme)
+        }
     }
 
     private var cardToolbar: some View {
@@ -130,7 +137,7 @@ extension TelegramMessageComposer {
                 .foregroundStyle(
                     adaptivePresentation == .requestControls
                         ? Color.accentColor
-                        : TelegramColors.attachButtonColor
+                        : composerControlIconColor
                 )
                 .frame(width: 40, height: 40)
                 .background(Circle().fill(Color.primary.opacity(0.08)))
@@ -144,7 +151,7 @@ extension TelegramMessageComposer {
         Button(action: adaptiveStartSpeechInput) {
             Image(systemName: "mic.fill")
                 .etFont(.system(size: 15, weight: .semibold))
-                .foregroundStyle(TelegramColors.attachButtonColor)
+                .foregroundStyle(composerControlIconColor)
                 .frame(width: 40, height: 40)
                 .background(Circle().fill(Color.primary.opacity(0.08)))
                 .contentShape(Circle())

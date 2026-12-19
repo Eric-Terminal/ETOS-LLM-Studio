@@ -26,12 +26,18 @@ struct ChatSlashCommandSuggestionPanel: View {
         Group {
             if #available(iOS 26.0, *), usesLiquidGlass {
                 panelContent
-                    .background(shape.fill(glassOverlayColor))
-                    .glassEffect(.clear.interactive(), in: shape)
-                    .overlay(shape.stroke(glassStrokeColor, lineWidth: 0.5))
-                    .shadow(color: glassShadowColor, radius: 6, x: 0, y: 2)
+                    .environment(\.colorScheme, colorScheme)
+                    .background {
+                        shape
+                            .fill(Color.clear)
+                            .glassEffect(.clear.interactive(), in: shape)
+                            .overlay(shape.fill(glassOverlayColor))
+                            .overlay(shape.stroke(glassStrokeColor, lineWidth: 0.5))
+                            .shadow(color: glassShadowColor, radius: 6, x: 0, y: 2)
+                    }
             } else {
                 panelContent
+                    .environment(\.colorScheme, colorScheme)
                     .background(
                         shape
                             .fill(.ultraThinMaterial)
@@ -61,11 +67,11 @@ struct ChatSlashCommandSuggestionPanel: View {
 
                             Text(command.invocation)
                                 .etFont(.body.monospaced().weight(.semibold))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(TelegramColors.primaryText(for: colorScheme))
 
                             Text(command.displayDescription)
                                 .etFont(.footnote)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(TelegramColors.secondaryText(for: colorScheme))
                                 .lineLimit(1)
 
                             Spacer(minLength: 0)
@@ -96,15 +102,14 @@ struct ChatSlashCommandSuggestionPanel: View {
     }
 
     private var glassOverlayColor: Color {
-        let opacity = LiquidGlassTintSetting.normalized(glassTintOpacity)
-        return colorScheme == .dark ? Color.black.opacity(opacity) : Color.white.opacity(opacity)
+        TelegramColors.glassOverlay(for: colorScheme, tintOpacity: glassTintOpacity)
     }
 
     private var glassStrokeColor: Color {
-        Color.white.opacity(colorScheme == .dark ? 0.18 : 0.28)
+        TelegramColors.glassStroke(for: colorScheme)
     }
 
     private var glassShadowColor: Color {
-        Color.black.opacity(colorScheme == .dark ? 0.3 : 0.1)
+        TelegramColors.glassShadow(for: colorScheme)
     }
 }

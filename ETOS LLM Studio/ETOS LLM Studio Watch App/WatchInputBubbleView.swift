@@ -23,6 +23,7 @@ struct WatchInputBubbleView: View {
     let inputControlHeight: CGFloat
     let inputFillColor: Color
     let inputStrokeColor: Color
+    var resolvedColorScheme: ColorScheme = .dark
     let inputPlaceholderText: String
     let inputBubbleVerticalPadding: CGFloat
     let isContextCompressionAvailable: Bool
@@ -117,6 +118,18 @@ struct WatchInputBubbleView: View {
         return inputPlaceholderText
     }
 
+    private var inputPrimaryForegroundColor: Color {
+        resolvedColorScheme == .dark
+            ? Color.white
+            : Color(red: 0.08, green: 0.08, blue: 0.10)
+    }
+
+    private var inputSecondaryForegroundColor: Color {
+        resolvedColorScheme == .dark
+            ? Color.white.opacity(0.62)
+            : Color.black.opacity(0.50)
+    }
+
     @ViewBuilder
     private var inputDisplayText: some View {
         if viewModel.userInput.isEmpty {
@@ -129,12 +142,12 @@ struct WatchInputBubbleView: View {
                     spacing: 24
                 )
                 .etFont(.body, sampleText: resourceUsageMonitor.snapshot.displayText)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(inputSecondaryForegroundColor)
                 .allowsHitTesting(false)
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text(inputPlaceholderText)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(inputSecondaryForegroundColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .allowsHitTesting(false)
@@ -143,7 +156,7 @@ struct WatchInputBubbleView: View {
             }
         } else {
             Text(viewModel.userInput)
-                .foregroundStyle(.primary)
+                .foregroundStyle(inputPrimaryForegroundColor)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .allowsHitTesting(false)
@@ -179,17 +192,34 @@ struct WatchInputBubbleView: View {
                     HStack(spacing: 10) {
                         if #available(watchOS 26.0, *) {
                             inputTextLink
-                                .glassEffect(.clear, in: Capsule())
+                                .background {
+                                    Capsule()
+                                        .fill(viewModel.enableBackground && resolvedColorScheme == .light ? inputFillColor : .clear)
+                                        .glassEffect(.clear, in: Capsule())
+                                        .overlay(
+                                            Capsule()
+                                                .stroke(inputStrokeColor, lineWidth: 0.6)
+                                        )
+                                }
 
                             Button {
                                 handleInputAction(inputActionState)
                             } label: {
                                 Image(systemName: inputActionState.systemImageName)
                                     .etFont(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(inputPrimaryForegroundColor)
                                     .frame(width: inputControlHeight, height: inputControlHeight)
                             }
                             .buttonStyle(.plain)
-                            .glassEffect(.clear, in: Circle())
+                            .background {
+                                Circle()
+                                    .fill(viewModel.enableBackground && resolvedColorScheme == .light ? inputFillColor : .clear)
+                                    .glassEffect(.clear, in: Circle())
+                                    .overlay(
+                                        Circle()
+                                            .stroke(inputStrokeColor, lineWidth: 0.8)
+                                    )
+                            }
                             .disabled(
                                 inputActionState.isDisabled
                                     || viewModel.attachmentImportInProgress
@@ -212,6 +242,7 @@ struct WatchInputBubbleView: View {
                             } label: {
                                 Image(systemName: inputActionState.systemImageName)
                                     .etFont(.system(size: 18, weight: .medium))
+                                    .foregroundStyle(inputPrimaryForegroundColor)
                             }
                             .buttonStyle(.plain)
                             .frame(width: inputControlHeight, height: inputControlHeight)
@@ -245,6 +276,7 @@ struct WatchInputBubbleView: View {
                         } label: {
                             Image(systemName: inputActionState.systemImageName)
                                 .etFont(.system(size: 18, weight: .medium))
+                                .foregroundStyle(inputPrimaryForegroundColor)
                         }
                         .buttonStyle(.plain)
                         .frame(width: inputControlHeight, height: inputControlHeight)
@@ -766,6 +798,7 @@ struct WatchInputBubbleView: View {
             onStop: stopInlineSpeechRecording,
             onConfirm: confirmInlineSpeechRecording
         )
+        .environment(\.colorScheme, resolvedColorScheme)
         .transition(accessibilityReduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
     }
 
