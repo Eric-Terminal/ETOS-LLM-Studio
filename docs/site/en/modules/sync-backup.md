@@ -1,6 +1,6 @@
 ---
 title: Sync & Backup
-description: Two-way iPhone ↔ Apple Watch sync; snapshots, ETOS bundles, S3 / R2 upload, and third-party import for every migration and recovery scenario.
+description: Back up or migrate data on iPhone, Apple Watch and Mac with snapshots, ETOS bundles, S3/R2, WebDAV and third-party imports.
 ---
 
 # Sync & Backup
@@ -20,6 +20,7 @@ This page covers how to **prevent that**: two-way sync, multiple backup paths, c
 | **iCloud Sync** | Multi-iPhone roaming, second-iPhone takeover |
 | **Snapshot Backup** | DB corruption rollback; device migration |
 | **S3 / R2 Upload** | Long-term object storage of backups |
+| **WebDAV Backup** | Save and manage snapshots on Jianguoyun, Nextcloud or a NAS |
 | **Third-party Import** | Migrate from other LLM clients |
 
 ## Read This First
@@ -191,6 +192,17 @@ Best for:
 - Multi-device shared backup repo
 - Using cheap R2 / B2 / Wasabi instead of iCloud Drive
 
+### Back up to Jianguoyun, Nextcloud or a NAS with WebDAV
+
+1. In **Snapshot Backup**, turn on **Enable WebDAV Saving** and open **WebDAV Saving Settings**. You can enable both WebDAV and S3/R2.
+2. Enter the full WebDAV server URL. Jianguoyun uses `https://dav.jianguoyun.com/dav/`. For Nextcloud, replace the domain and username in `https://cloud.example.com/remote.php/dav/files/user/`. For a NAS, use the port and path provided by the WebDAV service. Prefer HTTPS. Keep credentials, query parameters and fragments out of the URL.
+3. The default folder is `ETOS-Backups`. You can specify a nested folder such as `Backups/ETOS` or leave the field blank to use the URL’s directory directly. Keep a subfolder for services that restrict writes to the root.
+4. Enter your username and password separately. Some services, including Jianguoyun, require an app password generated in your account security settings. Leave both fields blank for anonymous access. **Test Connection** checks the server and creates missing folders. For HTTP 401, check your username and app password. For 403, check folder permissions.
+5. Return to **Snapshot Backup**, select a snapshot type and set a snapshot password. On iPhone or Apple Watch, choose **Save Snapshot → Upload to WebDAV**. On Mac, click **Upload to WebDAV** directly. You can leave the page and return to check progress.
+6. Open **Browse Archive History** in WebDAV settings and choose an `.elsbackup` file to check its path, size and modification date. Download it and confirm the restore. Encrypted files require the snapshot password you chose during export. Restoring replaces the data covered by the snapshot. **Delete Remote Snapshot** requires a second confirmation before removing the server copy.
+
+Connection settings are stored in the configuration database and sync with app settings. Snapshots can contain service credentials. Encrypt them with a separate snapshot password. The guide can propose changes for your approval but cannot read saved passwords. Only you can test connections, upload, download, restore or delete snapshots.
+
 ### Database vs Full Snapshot — Which to Pick
 
 | Situation | Pick |
@@ -223,13 +235,13 @@ Watch data depends on the iPhone for sync. **To move the Watch to a new iPhone**
 
 Launch backups live in the app sandbox. They **do not** auto-sync to iCloud or cloud.
 
-For long-term retention you must **periodically take full snapshots** to iCloud Drive or S3.
+For long-term retention, periodically save full snapshots to iCloud Drive, S3/R2 or WebDAV.
 
 ### App exits while preparing a backup
 
 Before upload progress appears, the app exports databases, removes rebuildable search indexes, compacts and compresses the copy, and applies password encryption if selected. The compressed backup size does not represent the memory needed during preparation.
 
-If the issue persists after updating, reopen **App Logs on the affected device**, choose the date, and open the file containing `snapshot` in its name. Check the last entries in the `Snapshot` category; API request logging does not need to be enabled. Checkpoints are persisted before each step and include elapsed time, current memory usage, file size, and free disk space. They exclude conversations, backup passwords, and S3/R2 credentials.
+If the issue persists after updating, reopen **App Logs on the affected device**, choose the date, and open the file containing `snapshot` in its name. Check the last entries in the `Snapshot` category. You can leave API request logging off. Checkpoints are persisted before each step and include elapsed time, current memory usage, file size, and free disk space. They exclude conversations, backup passwords and S3/R2 or WebDAV credentials.
 
 `database.vacuum.begin` identifies database compaction; `archive` identifies compression; `encryption` identifies password encryption; `upload.sign.begin` identifies upload signing; and `upload.request.begin` precedes the network request. A missing completion entry does not distinguish memory termination, a system interruption, or manually closing the app. Look for `JetsamEvent` reports as well: [memory termination reports differ from ordinary crash reports](https://developer.apple.com/documentation/xcode/identifying-high-memory-use-with-jetsam-event-reports), so a missing app IPS report on the phone does not establish that backup preparation succeeded.
 
