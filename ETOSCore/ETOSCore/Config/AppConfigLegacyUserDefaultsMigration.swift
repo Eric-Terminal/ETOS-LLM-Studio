@@ -46,7 +46,7 @@ enum AppConfigLegacyUserDefaultsMigration {
     private static func hasMigrationCandidate(in defaults: UserDefaults) -> Bool {
         let keys = defaults.dictionaryRepresentation().keys
         for key in keys {
-            if AppConfigKey(rawValue: key) != nil
+            if AppConfigKey(rawValue: key)?.acceptsLegacyDefaults == true
                 || rawSettingKeys.contains(key)
                 || aliasedRawSettingKeys.contains(key)
                 || key == GlobalSystemPromptStore.entriesStorageKey
@@ -126,7 +126,7 @@ enum AppConfigLegacyUserDefaultsMigration {
         existingKeys: inout Set<String>
     ) {
         let syncGlobalPromptLegacy = defaults.object(forKey: AppConfigKey.syncGlobalPrompt.rawValue)
-        for key in AppConfigKey.allCases {
+        for key in AppConfigKey.allCases where key.acceptsLegacyDefaults {
             migrateAppConfigKey(key, from: defaults, existingKeys: &existingKeys)
         }
 

@@ -49,6 +49,7 @@ extension AppConfigStore {
         case .cloudSyncEnabled: cloudSyncEnabled = value
         case .cloudSyncAutoSyncEnabled: cloudSyncAutoSyncEnabled = value
         case .syncBackupS3Enabled: syncBackupS3Enabled = value
+        case .syncBackupWebDAVEnabled: syncBackupWebDAVEnabled = value
         case .syncBackupCreateOnLaunch: syncBackupCreateOnLaunch = value
         case .appToolsChatToolsEnabled,
              .mcpChatToolsEnabled,
@@ -218,6 +219,10 @@ extension AppConfigStore {
         case .syncBackupS3AccessKeyID: syncBackupS3AccessKeyID = value
         case .syncBackupS3SecretAccessKey: syncBackupS3SecretAccessKey = value
         case .syncBackupS3SessionToken: syncBackupS3SessionToken = value
+        case .syncBackupWebDAVEndpoint: syncBackupWebDAVEndpoint = value
+        case .syncBackupWebDAVPath: syncBackupWebDAVPath = value
+        case .syncBackupWebDAVUsername: syncBackupWebDAVUsername = value
+        case .syncBackupWebDAVPassword: syncBackupWebDAVPassword = value
         case .modelOrderRunnableModels,
              .providerOrderIDs,
              .selectedRunnableModelID,
@@ -491,6 +496,11 @@ extension AppConfigStore {
         return 0
     }
 
+    static func textValue(_ key: AppConfigKey, initialValues: [AppConfigKey: AppConfigValue]) -> String {
+        guard case .text(let value) = initialValues[key] ?? key.defaultValue else { return "" }
+        return normalizedTextValue(value, for: key)
+    }
+
     static func textValue(_ key: AppConfigKey, userDefaults: UserDefaults) -> String {
         if case .text(let value) = cachedValue(for: key) ?? userDefaultsValue(for: key, userDefaults: userDefaults) ?? key.defaultValue {
             return normalizedTextValue(value, for: key)
@@ -499,7 +509,7 @@ extension AppConfigStore {
     }
 
     static func userDefaultsValue(for key: AppConfigKey, userDefaults: UserDefaults) -> AppConfigValue? {
-        guard let object = userDefaults.object(forKey: key.rawValue) else {
+        guard key.acceptsLegacyDefaults, let object = userDefaults.object(forKey: key.rawValue) else {
             return nil
         }
 

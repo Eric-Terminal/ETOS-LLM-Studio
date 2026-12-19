@@ -188,6 +188,11 @@ public final class AppConfigStore: ObservableObject {
     @Published public var syncBackupS3AccessKeyID: String { didSet { write(.syncBackupS3AccessKeyID, syncBackupS3AccessKeyID) } }
     @Published public var syncBackupS3SecretAccessKey: String { didSet { write(.syncBackupS3SecretAccessKey, syncBackupS3SecretAccessKey) } }
     @Published public var syncBackupS3SessionToken: String { didSet { write(.syncBackupS3SessionToken, syncBackupS3SessionToken) } }
+    @Published public var syncBackupWebDAVEnabled: Bool { didSet { write(.syncBackupWebDAVEnabled, syncBackupWebDAVEnabled) } }
+    @Published public var syncBackupWebDAVEndpoint: String { didSet { write(.syncBackupWebDAVEndpoint, syncBackupWebDAVEndpoint) } }
+    @Published public var syncBackupWebDAVPath: String { didSet { write(.syncBackupWebDAVPath, syncBackupWebDAVPath) } }
+    @Published public var syncBackupWebDAVUsername: String { didSet { write(.syncBackupWebDAVUsername, syncBackupWebDAVUsername) } }
+    @Published public var syncBackupWebDAVPassword: String { didSet { write(.syncBackupWebDAVPassword, syncBackupWebDAVPassword) } }
     @Published public var syncBackupCreateOnLaunch: Bool { didSet { write(.syncBackupCreateOnLaunch, syncBackupCreateOnLaunch) } }
     @Published public var appLockEnabled: Bool { didSet { write(.appLockEnabled, appLockEnabled) } }
     @Published public var appLockTimeoutSeconds: Int { didSet { write(.appLockTimeoutSeconds, appLockTimeoutSeconds) } }
@@ -683,6 +688,11 @@ public final class AppConfigStore: ObservableObject {
         syncBackupS3AccessKeyID = Self.textValue(.syncBackupS3AccessKeyID, userDefaults: userDefaults)
         syncBackupS3SecretAccessKey = Self.textValue(.syncBackupS3SecretAccessKey, userDefaults: userDefaults)
         syncBackupS3SessionToken = Self.textValue(.syncBackupS3SessionToken, userDefaults: userDefaults)
+        syncBackupWebDAVEnabled = Self.boolValue(.syncBackupWebDAVEnabled, initialValues: initialValues)
+        syncBackupWebDAVEndpoint = Self.textValue(.syncBackupWebDAVEndpoint, initialValues: initialValues)
+        syncBackupWebDAVPath = Self.textValue(.syncBackupWebDAVPath, initialValues: initialValues)
+        syncBackupWebDAVUsername = Self.textValue(.syncBackupWebDAVUsername, initialValues: initialValues)
+        syncBackupWebDAVPassword = Self.textValue(.syncBackupWebDAVPassword, initialValues: initialValues)
         syncBackupCreateOnLaunch = Self.boolValue(.syncBackupCreateOnLaunch, userDefaults: userDefaults)
         appLockEnabled = Self.boolValue(.appLockEnabled, userDefaults: userDefaults)
         appLockTimeoutSeconds = Self.integerValue(.appLockTimeoutSeconds, userDefaults: userDefaults)

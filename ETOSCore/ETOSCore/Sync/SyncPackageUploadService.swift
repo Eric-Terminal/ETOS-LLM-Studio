@@ -419,22 +419,26 @@ private extension SyncPackageUploadService {
     static let s3Algorithm = "AWS4-HMAC-SHA256"
     static let s3Service = "s3"
     static let s3RequestTerminator = "aws4_request"
+}
 
+extension SyncPackageUploadService {
     static func uploadFile(
         request: URLRequest,
         fileURL: URL,
-        progress: ProgressHandler?
+        progress: ProgressHandler?,
+        followsRedirects: Bool = true
     ) async throws -> (Data, URLResponse) {
         let totalBytes = fileSizeInBytes(at: fileURL)
-        let delegate = UploadProgressDelegate(totalBytes: totalBytes, progress: progress)
+        let delegate = UploadProgressDelegate(totalBytes: totalBytes, progress: progress, followsRedirects: followsRedirects)
         return try await delegate.upload(request: request, fileURL: fileURL)
     }
 
     static func downloadFile(
         request: URLRequest,
-        progress: DownloadProgressHandler?
+        progress: DownloadProgressHandler?,
+        followsRedirects: Bool = true
     ) async throws -> (URL, URLResponse) {
-        let delegate = DownloadProgressDelegate(progress: progress)
+        let delegate = DownloadProgressDelegate(progress: progress, followsRedirects: followsRedirects)
         return try await delegate.download(request: request)
     }
 
@@ -466,7 +470,9 @@ private extension SyncPackageUploadService {
             : receivedBytes
         progress(SyncPackageDownloadProgress(bytesReceived: receivedBytes, totalBytes: expectedBytes, isConfirmedComplete: true))
     }
+}
 
+private extension SyncPackageUploadService {
     static func makeUploadRequest(
         suggestedFileName: String,
         endpoint: URL,
@@ -930,7 +936,7 @@ private extension SyncPackageUploadService {
     }
 }
 
-private final class UploadProgressDelegate: NetworkSecuritySessionDelegate, URLSessionDataDelegate, @unchecked Sendable {
+private final class UploadProgressDelegate: SnapshotTransferDelegate, URLSessionDataDelegate, @unchecked Sendable {
     private let totalBytes: Int64
     private let progress: SyncPackageUploadService.ProgressHandler?
     private let lock = NSLock()
@@ -938,9 +944,10 @@ private final class UploadProgressDelegate: NetworkSecuritySessionDelegate, URLS
     private var responseData = Data()
     private var continuation: CheckedContinuation<(Data, URLResponse), Error>?
 
-    init(totalBytes: Int64, progress: SyncPackageUploadService.ProgressHandler?) {
+    init(totalBytes: Int64, progress: SyncPackageUploadService.ProgressHandler?, followsRedirects: Bool) {
         self.totalBytes = totalBytes
         self.progress = progress
+        super.init(followsRedirects: followsRedirects)
     }
 
     func upload(request: URLRequest, fileURL: URL) async throws -> (Data, URLResponse) {
@@ -1020,15 +1027,16 @@ private final class UploadProgressDelegate: NetworkSecuritySessionDelegate, URLS
     }
 }
 
-private final class DownloadProgressDelegate: NetworkSecuritySessionDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
+private final class DownloadProgressDelegate: SnapshotTransferDelegate, URLSessionDownloadDelegate, @unchecked Sendable {
     private let progress: SyncPackageUploadService.DownloadProgressHandler?
     private let lock = NSLock()
     private var session: URLSession?
     private var downloadedURL: URL?
     private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
 
-    init(progress: SyncPackageUploadService.DownloadProgressHandler?) {
+    init(progress: SyncPackageUploadService.DownloadProgressHandler?, followsRedirects: Bool) {
         self.progress = progress
+        super.init(followsRedirects: followsRedirects)
     }
 
     func download(request: URLRequest) async throws -> (URL, URLResponse) {

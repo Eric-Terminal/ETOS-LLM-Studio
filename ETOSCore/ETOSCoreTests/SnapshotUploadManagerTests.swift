@@ -57,6 +57,46 @@ struct SnapshotUploadManagerTests {
         #expect(notifications.events.first?.1 == true)
     }
 
+    @Test("WebDAV 上传跨页面保留目标、进度和结果，期间无法开始 S3 上传")
+    func webDAVUploadOutlivesPage() async throws {
+        let probe = UploadProbe()
+        let notifications = Notifications()
+        let manager = SnapshotUploadManager(
+            operation: { request, progress in
+                dispatchPrecondition(condition: .notOnQueue(.main))
+                return try await probe.run(request, progress: progress)
+            },
+            notify: { id, succeeded in notifications.events.append((id, succeeded)) }
+        )
+        let webdav = WebDAVUploadConfiguration(
+            endpoint: URL(string: "https://example.com/dav/")!, remotePath: "Backups/ETOS",
+            username: "test", password: "app-password"
+        )
+        let observation = manager.$state.sink { _ in }
+        #expect(manager.start(kind: .database, password: "snapshot-password", useStrongDerivation: true, destination: .webdav(webdav)))
+        observation.cancel()
+        await probe.waitUntilStarted()
+        #expect(manager.activeDestinationKind == .webdav)
+        #expect(!manager.start(kind: .full, password: nil, useStrongDerivation: false, configuration: configuration))
+        let request = try #require(await probe.request)
+        #expect(request.destination == .webdav(webdav))
+        #expect(request.password == "snapshot-password")
+        #expect(request.useStrongDerivation)
+        let progress = SyncPackageUploadProgress(bytesSent: 24, totalBytes: 100)
+        await probe.report(progress)
+        _ = await manager.$state.values.first { $0 == .uploading(progress) }
+        #expect(manager.progress == progress)
+        await probe.complete(.success(SyncPackageUploadResult(statusCode: 204, responseBodyPreview: nil)))
+        await manager.waitForCompletion()
+        #expect(manager.activeDestinationKind == .webdav)
+        #expect(manager.state == .succeeded(204, nil))
+        #expect(notifications.events.count == 1)
+        #expect(notifications.events.first?.1 == true)
+        manager.clearResult()
+        #expect(manager.activeDestinationKind == nil)
+        #expect(manager.state == .idle)
+    }
+
     @Test("上传失败保留错误并通知，重试成功后清除旧错误")
     func failureAllowsRetry() async throws {
         let probe = UploadProbe()
@@ -92,6 +132,8 @@ struct SnapshotUploadManagerTests {
         let service = GuideKnowledgeService()
         let documents = await service.search("云备份", limit: 1)
         #expect(documents.first?.id == "snapshot-backup")
+        let webdavDocuments = await service.search("WebDAV", limit: 1)
+        #expect(webdavDocuments.first?.id == "snapshot-backup")
         let settings = SnapshotBackupGuideSupport.draftSettings(
             kind: .constant(.database), encrypted: .constant(true), strongDerivation: .constant(false),
             password: .constant("private-password"), confirmation: .constant("private-password")
@@ -102,12 +144,20 @@ struct SnapshotUploadManagerTests {
             #expect(snapshot.fields[key]?.value == .string(GuideSnapshotField.hiddenValue))
         }
         #expect(snapshot.fields["upload_state"]?.access == .readOnly)
+        #expect(snapshot.fields["webdav_enabled"]?.access == .readWrite)
         #expect(snapshot.fields["requires_manual_action"]?.value == .bool(true))
         let storage = GuideDeclarativeSettingsSupport.snapshot(settings: SnapshotBackupGuideSupport.storageSettings)
         for key in ["access_key_id", "secret_access_key", "session_token"] {
             #expect(storage.fields[key]?.access == .writeOnly)
             #expect(storage.fields[key]?.value == .string(GuideSnapshotField.hiddenValue))
         }
+        let webdav = GuideDeclarativeSettingsSupport.snapshot(settings: SnapshotBackupGuideSupport.webdavStorageSettings)
+        for key in ["webdav_endpoint", "webdav_path", "webdav_username"] {
+            #expect(webdav.fields[key]?.access == .readWrite)
+        }
+        #expect(webdav.fields["webdav_password"]?.access == .writeOnly)
+        #expect(webdav.fields["webdav_password"]?.value == .string(GuideSnapshotField.hiddenValue))
+        #expect(webdav.fields["requires_manual_action"]?.value == .bool(true))
     }
 }
 

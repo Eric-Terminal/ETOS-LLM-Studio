@@ -5,6 +5,7 @@ import SwiftUI
 public struct SnapshotImportRestoreView: View {
     private let fileURL: URL
     private let onDismiss: () -> Void
+    private let passwordBinding: (Binding<String>) -> Binding<String>
     private let restoreOperation: (@MainActor (URL, String?) async throws -> Void)?
     @State private var inspection: SnapshotRestoreService.InspectionResult?
     @State private var isInspecting = true
@@ -16,11 +17,13 @@ public struct SnapshotImportRestoreView: View {
     public init(
         fileURL: URL,
         restoreOperation: (@MainActor (URL, String?) async throws -> Void)? = nil,
+        passwordBinding: @escaping (Binding<String>) -> Binding<String> = { $0 },
         onDismiss: @escaping () -> Void
     ) {
         self.fileURL = fileURL
         self.onDismiss = onDismiss
         self.restoreOperation = restoreOperation
+        self.passwordBinding = passwordBinding
     }
 
     public var body: some View {
@@ -44,7 +47,7 @@ public struct SnapshotImportRestoreView: View {
 
             if inspection?.requiresPassword == true {
                 Section {
-                    SecureField(NSLocalizedString("密码", comment: ""), text: $password)
+                    SecureField(NSLocalizedString("密码", comment: ""), text: passwordBinding($password))
                         .textContentType(.password)
                         .disabled(isRestoring)
                 } footer: {

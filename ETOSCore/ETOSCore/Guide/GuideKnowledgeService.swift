@@ -420,19 +420,26 @@ public enum GuideDocumentCatalog {
         ),
         GuideDocument(
             id: "snapshot-backup",
-            title: "快照备份与云端上传",
-            keywords: ["快照", "备份", "云备份", "S3", "R2", "上传", "通知", "导出备份", "恢复数据", "elsbackup"],
+            title: "快照备份与云端上传（S3、R2、WebDAV、NAS、Nextcloud、坚果云）",
+            keywords: ["快照", "备份", "云备份", "S3", "R2", "WebDAV", "NAS", "Nextcloud", "坚果云", "上传", "通知", "导出备份", "恢复数据", "elsbackup"],
             content: """
-            在「设置 → 同步与备份 → 快照备份」（Mac 位于「数据管理」相关备份页），可以把软件配置、聊天记录打包成 `.elsbackup` 快照文件导出到本地，或加密上传到你自己的 S3 / Cloudflare R2 云存储桶。你可以选择「仅数据库快照」或连带图片、语音等附件的「完整快照」（备份范围不含本地 Linux 系统目录或电脑上的其他任意文件夹），并设置普通密码加密或更抗破解的高强度加密——想把 API Key 等敏感配置一起安全备份出来，请务必开启加密并记好密码。
+            在「设置 → 同步与备份 → 快照备份」（Mac 位于「数据管理」相关备份页），可以把软件配置、聊天记录打包成 `.elsbackup` 快照文件导出到本地，或上传到自己的 S3、Cloudflare R2 或 WebDAV 存储。数据库快照包含配置，完整快照还包含图片、语音等附件。快照不包含本地 Linux 系统目录或电脑上的其他文件夹。配置中可能含 API Key 和备份服务凭据，建议开启快照加密并妥善保管密码。
 
             区分「本页导出草稿」与「云存储配置」：
-            页面上的快照类型、加密方式和备份密码改的只是**当前这次导出的草稿**，设好后仍需你亲自点「保存快照」选择导出位置（Mac 通过系统保存窗口导出，可在访达中直接定位），或点上传发往云端；而「启用 S3/R2 保存」开关及对象存储详情页里的连接参数，经确认后会直接保存供后续每次上传复用。
+            快照类型、加密方式和快照密码只影响当前导出草稿。S3/R2 和 WebDAV 的开关和连接配置会直接保存并随应用配置同步。两个目标可以同时启用，每次由你选择上传位置。
+
+            使用 WebDAV 备份到坚果云、Nextcloud 或 NAS
+            1. 开启「启用 WebDAV 保存」，进入「WebDAV 保存设置」。填写服务商给出的完整 HTTPS 地址，例如 `https://dav.jianguoyun.com/dav/` 或 `https://cloud.example.com/remote.php/dav/files/user/`。用户名和应用专用密码分栏填写，匿名服务可同时留空。
+            2. 备份目录默认是 `ETOS-Backups`。可填 `Backups/ETOS` 或留空直接使用地址对应的目录。坚果云等限制根目录写入的服务请保留子目录。点「测试连接」会检查服务器并逐级创建缺失的目录。401 时检查账号和应用专用密码，403 时检查目录权限。
+            3. 在「保存快照」中选「上传到 WebDAV」，Mac 可直接点上传按钮。到保存设置中点「浏览历史归档」，选择文件后可下载并确认恢复，或确认删除服务器上的文件。加密快照恢复时需输入导出时的快照密码。
 
             云端上传与恢复注意事项：
             1. 后台上传：点上传后可以在软件内切去别的页面继续聊天，随时回备份页看进度，传完或失败也会发系统本地通知提醒（需开启通知权限，未开通知也可回备份页看结果）；上传期间不能重复发起新备份，也请尽量不要直接划掉关闭软件或让设备长时间挂起休眠。每次上传使用的是点击那一刻的配置和密码，中途再去修改只会影响下一次上传。
             2. 恢复备份：从 `.elsbackup` 恢复数据会完整替换当前软件里的数据（恢复前会自动停下正在进行的聊天请求与工具连接），必须由你本人在原生界面选文件、输密码并手动确认。
 
-            隐私与助手边界：你已填写的备份密码以及 S3/R2 的 `Access Key ID`、`Secret Access Key`、`Session Token` 对使用助手一律只写不可读；历史归档列表和详情页也仅供只读查看。助手可以经你确认后调整备份选项草稿或填入新的连接参数，但不能替你执行导出、上传、下载或覆盖恢复。
+            已填写的快照密码、WebDAV 密码及 S3/R2 的 `Access Key ID`、`Secret Access Key`、`Session Token` 对使用助手一律只写不可读。助手可提出配置修改，须由你在原生界面确认。归档列表与详情页只读。测试连接、导出、上传、下载、覆盖恢复和删除均需本人手动操作。
+
+            Enable WebDAV Saving and enter the full HTTPS WebDAV URL, a folder such as `ETOS-Backups`, and your username and app password. Leave both credentials blank for anonymous access. Test Connection creates missing folders. Choose Upload to WebDAV to save a snapshot. Browse Archive History to download, restore or delete a snapshot. Connection settings persist and sync with app settings. Snapshot passwords apply to the current export only. The guide cannot read passwords or perform any of these operations.
             """
         ),
         GuideDocument(

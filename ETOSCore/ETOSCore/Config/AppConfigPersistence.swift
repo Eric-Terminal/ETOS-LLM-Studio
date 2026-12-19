@@ -50,7 +50,7 @@ extension AppConfigStore {
             return normalized
         }
 
-        guard userDefaults !== UserDefaults.standard else {
+        guard key.acceptsLegacyDefaults, userDefaults !== UserDefaults.standard else {
             return defaultValue ?? defaultText(for: key)
         }
 
@@ -83,7 +83,7 @@ extension AppConfigStore {
             return value
         }
 
-        guard userDefaults !== UserDefaults.standard else {
+        guard key.acceptsLegacyDefaults, userDefaults !== UserDefaults.standard else {
             return defaultValue ?? defaultBool(for: key)
         }
 
@@ -380,6 +380,11 @@ extension AppConfigStore {
         case .syncBackupS3AccessKeyID: return .text(syncBackupS3AccessKeyID)
         case .syncBackupS3SecretAccessKey: return .text(syncBackupS3SecretAccessKey)
         case .syncBackupS3SessionToken: return .text(syncBackupS3SessionToken)
+        case .syncBackupWebDAVEnabled: return .bool(syncBackupWebDAVEnabled)
+        case .syncBackupWebDAVEndpoint: return .text(syncBackupWebDAVEndpoint)
+        case .syncBackupWebDAVPath: return .text(syncBackupWebDAVPath)
+        case .syncBackupWebDAVUsername: return .text(syncBackupWebDAVUsername)
+        case .syncBackupWebDAVPassword: return .text(syncBackupWebDAVPassword)
         case .syncBackupCreateOnLaunch: return .bool(syncBackupCreateOnLaunch)
         case .modelOrderRunnableModels,
              .providerOrderIDs,

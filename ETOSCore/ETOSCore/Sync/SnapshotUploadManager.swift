@@ -6,6 +6,31 @@ import Combine
 public final class SnapshotUploadManager: ObservableObject {
     public static let shared = SnapshotUploadManager()
 
+    public enum DestinationKind: String, Sendable {
+        case s3, webdav
+
+        public var displayName: String {
+            switch self {
+            case .s3:
+                return NSLocalizedString("S3/R2", comment: "")
+            case .webdav:
+                return NSLocalizedString("WebDAV", comment: "")
+            }
+        }
+    }
+
+    public enum Destination: Equatable, Sendable {
+        case s3(S3CompatibleUploadConfiguration)
+        case webdav(WebDAVUploadConfiguration)
+
+        public var kind: DestinationKind {
+            switch self {
+            case .s3: return .s3
+            case .webdav: return .webdav
+            }
+        }
+    }
+
     public enum State: Equatable, Sendable {
         case idle
         case preparing
@@ -18,13 +43,20 @@ public final class SnapshotUploadManager: ObservableObject {
         let kind: SnapshotBuilder.BackupKind
         let password: String?
         let useStrongDerivation: Bool
-        let configuration: S3CompatibleUploadConfiguration
+        let destination: Destination
+
+        var configuration: S3CompatibleUploadConfiguration? {
+            guard case .s3(let configuration) = destination else { return nil }
+            return configuration
+        }
     }
 
     typealias Operation = @Sendable (Request, @escaping SyncPackageUploadService.ProgressHandler) async throws -> SyncPackageUploadResult
     typealias Notifier = @MainActor @Sendable (UUID, Bool) async -> Void
 
     @Published public private(set) var state: State = .idle
+    // 结果页只需要知道目标类型，上传结束后不继续持有连接凭据。
+    @Published public private(set) var activeDestinationKind: DestinationKind?
     private var activeID: UUID?
     private var task: Task<Void, Never>?
     private let operation: Operation
@@ -61,8 +93,29 @@ public final class SnapshotUploadManager: ObservableObject {
     public var statusMessage: String? {
         switch state {
         case .preparing:
+            if let destination = activeDestinationKind {
+                return String(
+                    format: NSLocalizedString("正在准备上传快照到 %@…", comment: "云备份准备状态"),
+                    destination.displayName
+                )
+            }
             return NSLocalizedString("正在准备上传快照…", comment: "云备份准备状态")
         case .succeeded(let statusCode, let preview):
+            if let destination = activeDestinationKind {
+                if let preview, !preview.isEmpty {
+                    return String(
+                        format: NSLocalizedString("快照已上传到 %@（HTTP %d）：%@", comment: ""),
+                        destination.displayName,
+                        statusCode,
+                        preview
+                    )
+                }
+                return String(
+                    format: NSLocalizedString("快照已上传到 %@（HTTP %d）。", comment: ""),
+                    destination.displayName,
+                    statusCode
+                )
+            }
             if let preview, !preview.isEmpty {
                 return String(format: NSLocalizedString("快照已上传（HTTP %d）：%@", comment: ""), statusCode, preview)
             }
@@ -84,11 +137,32 @@ public final class SnapshotUploadManager: ObservableObject {
         useStrongDerivation: Bool,
         configuration: S3CompatibleUploadConfiguration
     ) -> Bool {
+        start(kind: kind, password: password, useStrongDerivation: useStrongDerivation, destination: .s3(configuration))
+    }
+
+    @discardableResult
+    public func start(
+        kind: SnapshotBuilder.BackupKind,
+        password: String?,
+        useStrongDerivation: Bool,
+        configuration: WebDAVUploadConfiguration
+    ) -> Bool {
+        start(kind: kind, password: password, useStrongDerivation: useStrongDerivation, destination: .webdav(configuration))
+    }
+
+    @discardableResult
+    public func start(
+        kind: SnapshotBuilder.BackupKind,
+        password: String?,
+        useStrongDerivation: Bool,
+        destination: Destination
+    ) -> Bool {
         guard !isUploading else { return false }
         let id = UUID()
-        let request = Request(kind: kind, password: password, useStrongDerivation: useStrongDerivation, configuration: configuration)
+        let request = Request(kind: kind, password: password, useStrongDerivation: useStrongDerivation, destination: destination)
         let operation = operation
         activeID = id
+        activeDestinationKind = destination.kind
         state = .preparing
         // 在点击时捕获配置和密码；之后页面重建或编辑配置都不会改变本次上传。
         task = Task.detached(priority: .userInitiated) { [weak self] in
@@ -112,6 +186,7 @@ public final class SnapshotUploadManager: ObservableObject {
     /// 只清除已结束的结果，本地导出或恢复开始时不会影响仍在执行的上传。
     public func clearResult() {
         guard !isUploading else { return }
+        activeDestinationKind = nil
         state = .idle
     }
 
@@ -134,7 +209,7 @@ public final class SnapshotUploadManager: ObservableObject {
     ) async throws -> SyncPackageUploadResult {
         let diagnostics = SnapshotDiagnostics()
         diagnostics.record("operation.begin", details: [
-            "kind": request.kind.rawValue, "destination": "s3", "encrypted": String(request.password != nil)
+            "kind": request.kind.rawValue, "destination": request.destination.kind.rawValue, "encrypted": String(request.password != nil)
         ])
         do {
             diagnostics.record("writes.flush.begin")
@@ -153,9 +228,17 @@ public final class SnapshotUploadManager: ObservableObject {
                 try encrypted.write(to: fileURL, options: .atomic)
                 diagnostics.record("encryption.completed", fileURL: fileURL)
             }
-            let result = try await SyncPackageUploadService.uploadSnapshot(
-                fileURL: fileURL, s3: request.configuration, progress: progress, diagnostics: diagnostics
-            )
+            let result: SyncPackageUploadResult
+            switch request.destination {
+            case .s3(let configuration):
+                result = try await SyncPackageUploadService.uploadSnapshot(
+                    fileURL: fileURL, s3: configuration, progress: progress, diagnostics: diagnostics
+                )
+            case .webdav(let configuration):
+                result = try await WebDAVSnapshotService.uploadSnapshot(
+                    fileURL: fileURL, webdav: configuration, progress: progress, diagnostics: diagnostics
+                )
+            }
             diagnostics.record("operation.completed")
             return result
         } catch {

@@ -252,6 +252,11 @@ public enum AppConfigKey: String, CaseIterable, Sendable {
     case syncBackupS3AccessKeyID = "sync.backup.s3.accessKeyID"
     case syncBackupS3SecretAccessKey = "sync.backup.s3.secretAccessKey"
     case syncBackupS3SessionToken = "sync.backup.s3.sessionToken"
+    case syncBackupWebDAVEnabled = "sync.backup.webdav.enabled"
+    case syncBackupWebDAVEndpoint = "sync.backup.webdav.endpoint"
+    case syncBackupWebDAVPath = "sync.backup.webdav.path"
+    case syncBackupWebDAVUsername = "sync.backup.webdav.username"
+    case syncBackupWebDAVPassword = "sync.backup.webdav.password"
     case syncBackupCreateOnLaunch = "sync.backup.createOnLaunch"
     case modelOrderRunnableModels = "modelOrder.runnableModels"
     case providerOrderIDs = "providerOrder.ids"
@@ -475,12 +480,16 @@ public enum AppConfigKey: String, CaseIterable, Sendable {
              .cloudSyncEnabled,
              .cloudSyncAutoSyncEnabled,
              .syncBackupS3Enabled,
+             .syncBackupWebDAVEnabled,
              .syncBackupCreateOnLaunch,
              .appLockEnabled,
              .appLockBiometricEnabled,
              .databaseEncryptionEnabled:
             return .bool(false)
         case .syncBackupUploadEndpoint,
+             .syncBackupWebDAVEndpoint,
+             .syncBackupWebDAVUsername,
+             .syncBackupWebDAVPassword,
              .syncBackupS3Bucket,
              .syncBackupS3KeyPrefix,
              .syncBackupS3AccessKeyID,
@@ -489,6 +498,8 @@ public enum AppConfigKey: String, CaseIterable, Sendable {
             return .text("")
         case .syncBackupS3Region:
             return .text("auto")
+        case .syncBackupWebDAVPath:
+            return .text("ETOS-Backups")
         case .modelOrderRunnableModels,
              .providerOrderIDs:
             return .text("[]")
@@ -859,6 +870,17 @@ public enum AppConfigKey: String, CaseIterable, Sendable {
 
     public var typeHint: String {
         defaultValue.typeHint
+    }
+
+    // WebDAV 从首次发布起只写配置库，启动和迁移均不得导入同名的旧偏好值。
+    var acceptsLegacyDefaults: Bool {
+        switch self {
+        case .syncBackupWebDAVEnabled, .syncBackupWebDAVEndpoint, .syncBackupWebDAVPath,
+             .syncBackupWebDAVUsername, .syncBackupWebDAVPassword:
+            return false
+        default:
+            return true
+        }
     }
 
     public var participatesInSync: Bool {

@@ -95,9 +95,13 @@ extension URLSession {
     }
 
     public func securedData(for request: URLRequest) async throws -> (Data, URLResponse) {
+        try await securedData(for: request, delegate: .shared)
+    }
+
+    func securedData(for request: URLRequest, delegate: NetworkSecuritySessionDelegate) async throws -> (Data, URLResponse) {
         NetworkSessionConfiguration.track(self)
         try await NetworkConnectionSecurity.shared.authorizeHTTP(request.url)
-        return try await data(for: request, delegate: NetworkSecuritySessionDelegate.shared)
+        return try await data(for: request, delegate: delegate)
     }
 
     public func securedData(from url: URL) async throws -> (Data, URLResponse) {
