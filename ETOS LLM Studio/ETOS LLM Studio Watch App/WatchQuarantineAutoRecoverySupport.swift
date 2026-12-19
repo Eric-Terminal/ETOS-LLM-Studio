@@ -145,8 +145,8 @@ struct WatchQuarantineAutoRecoveryModifier: ViewModifier {
     let isAppLocked: Bool
     @Binding var launchRecoveryNoticeMessage: String?
     let consumeQueuedNotices: @MainActor () -> [String]
-    let onReloadAfterRestore: @MainActor () -> Void
-    let onPerformAutoSync: @MainActor () -> Void
+    let onReloadAfterRestore: @MainActor @Sendable () -> Void
+    let onPerformAutoSync: @MainActor @Sendable () -> Void
     let canRunDeferredLaunchTasks: Bool
     let onRunDeferredLaunchTasks: @MainActor () async -> Void
 

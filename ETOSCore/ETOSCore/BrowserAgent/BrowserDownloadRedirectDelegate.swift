@@ -16,6 +16,7 @@ final class BrowserDownloadRedirectDelegate: NetworkSecuritySessionDelegate, @un
 
     init(allowedHosts: Set<String>) {
         self.allowedHosts = Set(allowedHosts.map { $0.lowercased() })
+        super.init()
     }
 
     var blockedHost: String? {
