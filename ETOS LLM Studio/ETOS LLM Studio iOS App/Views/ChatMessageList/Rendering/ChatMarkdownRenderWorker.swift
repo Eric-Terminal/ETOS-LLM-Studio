@@ -84,6 +84,9 @@ private nonisolated struct ChatTextTypesetter: Sendable {
         ))
         value.headIndent = indent
         value.lineBreakMode = .byWordWrapping
+        // 关闭系统默认的防孤字提前推挤策略（.pushOut），让正文严格排满当前行可用宽度后再换行。
+        value.lineBreakStrategy = []
+        value.allowsDefaultTighteningForTruncation = false
         return value.copy() as? NSParagraphStyle ?? value
     }
 

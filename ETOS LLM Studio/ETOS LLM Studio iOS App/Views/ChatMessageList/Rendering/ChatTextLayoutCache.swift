@@ -203,7 +203,10 @@ nonisolated final class ChatTextKitStack {
         manager.enumerateLineFragments(forGlyphRange: glyphs) { _, usedRect, _, _, _ in
             if usedRect.maxX > maxLineWidth { maxLineWidth = usedRect.maxX }
         }
-        return max(maxLineWidth, manager.usedRect(for: container).width)
+        let glyphBoundsMaxX = glyphs.length > 0
+            ? manager.boundingRect(forGlyphRange: glyphs, in: container).maxX
+            : 0
+        return max(maxLineWidth, manager.usedRect(for: container).width, glyphBoundsMaxX)
     }
 
     func regions(origin: CGPoint) -> [ChatTextRegion] {

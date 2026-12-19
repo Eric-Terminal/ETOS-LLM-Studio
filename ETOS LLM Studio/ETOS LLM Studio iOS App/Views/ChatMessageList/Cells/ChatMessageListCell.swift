@@ -343,7 +343,7 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         } else {
             box = UIView()
         }
-        box.clipsToBounds = true
+        box.clipsToBounds = previewHeight != nil
         let height = box.heightAnchor.constraint(equalToConstant: max(1, surface?.snapshot?.height ?? 1))
         height.isActive = true
         textBox = box
@@ -381,7 +381,9 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
             }
             let shown = min(layout.height, previewHeight ?? layout.height)
             self.textHeight?.constant = shown
-            let surfaceWidth = live ? request.width : layout.naturalWidth
+            let surfaceWidth = live
+                ? request.width
+                : max(layout.naturalWidth, min(request.width, layout.naturalWidth + 2))
             surface.frame = CGRect(x: 0, y: 0, width: surfaceWidth, height: layout.height)
             if let scroll = box as? UIScrollView {
                 scroll.contentSize = surface.frame.size

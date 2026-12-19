@@ -591,4 +591,65 @@ struct ChatMessageListRenderingTests {
         #expect(settledBubbleAttrs.frame.width == settledCellAttrs.frame.width)
         #expect(settledBubbleAttrs.frame.minX == settledCellAttrs.frame.minX)
     }
+
+    @Test("极短两字消息在各字号倍率下均保持单行水平气泡不竖排，且关闭防孤字提前推挤折行")
+    func twoCharacterBubbleRemainsSingleHorizontalLineAcrossScales() async throws {
+        let shortText = "这个"
+        let userMessage = ChatMessage(role: .user, content: shortText)
+        let worker = ChatMarkdownRenderWorker()
+
+        for scale in [0.75, 1.0, 1.35] {
+            var options = ChatPresentationOptions()
+            options.environment.showsUserAvatar = true
+            options.environment.avatars.position = .above
+            options.environment.fontScale = scale
+            let snapshot = ChatPresentationBuilder(
+                source: ChatMessageListSnapshot(messages: [userMessage], sessionID: UUID()),
+                options: options
+            ).build()
+
+            let listLayout = ChatMessageListLayout(decorationViewClass: ChatBubbleGroupDecorationView.self)
+            let collectionView = UICollectionView(
+                frame: CGRect(x: 0, y: 0, width: 390, height: 844),
+                collectionViewLayout: listLayout
+            )
+            let dataSource = ListDataSource(layout: listLayout, view: collectionView)
+            defer { withExtendedLifetime((dataSource, collectionView)) {} }
+            listLayout.apply(snapshot)
+            collectionView.layoutIfNeeded()
+
+            let firstIndex = try #require(snapshot.bubbleGroupSpans[userMessage.id]?.lowerBound)
+            let path = IndexPath(item: firstIndex, section: 0)
+            let initialCellAttrs = try #require(listLayout.layoutAttributesForItem(at: path) as? ChatMessageCellAttributes)
+            let key = try #require(initialCellAttrs.heightKey)
+
+            var format = ChatTextFormat()
+            format.outgoing = true
+            format.fontScale = scale
+            let textLayout = try await worker.prepare(ChatTextLayoutRequest(
+                key: key,
+                text: shortText,
+                syntax: .paragraph,
+                width: initialCellAttrs.layoutContentWidth,
+                format: format
+            ))
+            let part = try #require(textLayout.parts.first)
+            let paragraphStyle = try #require(
+                part.string.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+            )
+            #expect(paragraphStyle.lineBreakStrategy.isEmpty)
+
+            let stack = part.drawingStack()
+            var lineCount = 0
+            stack.manager.enumerateLineFragments(forGlyphRange: stack.manager.glyphRange(for: stack.container)) { _, _, _, _, _ in
+                lineCount += 1
+            }
+            #expect(lineCount == 1, "两字短消息在倍率 \(scale) 下必须保持单行水平排布")
+
+            listLayout.updateHeights([textLayout.heightUpdate()])
+            let settledCellAttrs = try #require(listLayout.layoutAttributesForItem(at: path) as? ChatMessageCellAttributes)
+            #expect(settledCellAttrs.frame.width >= textLayout.naturalWidth + 24)
+            #expect(settledCellAttrs.frame.width < 140)
+        }
+    }
 }
