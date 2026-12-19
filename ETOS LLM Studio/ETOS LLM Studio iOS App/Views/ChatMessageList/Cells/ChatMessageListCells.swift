@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 import SwiftUI
 import ETOSCore
@@ -177,27 +178,65 @@ enum ChatCellStyle {
     static func font(
         _ style: UIFont.TextStyle,
         weight: UIFont.Weight = .regular,
+        scale: Double = 1,
         monospaced: Bool = false,
         monospacedDigits: Bool = false,
         traits: UITraitCollection? = nil
     ) -> UIFont {
-        // 先以标准 .large 字号取基准点值，再经 UIFontMetrics 缩放一次，避免动态字体双重放大。
+        // 先以标准 .large 字号取基准点值并乘上用户字号倍率，再经 UIFontMetrics 缩放一次，避免动态字体双重放大。
         let baseTraits = UITraitCollection(preferredContentSizeCategory: .large)
-        let baseSize = UIFont.preferredFont(forTextStyle: style, compatibleWith: baseTraits).pointSize
+        let rawBaseSize = UIFont.preferredFont(forTextStyle: style, compatibleWith: baseTraits).pointSize
+        let pointSize = max(1, rawBaseSize * CGFloat(FontLibrary.normalizedFontScale(scale)))
+        let isStrong = weight == .semibold || weight == .bold || weight == .heavy || weight == .black
+        let role: FontSemanticRole = monospaced ? .code : (isStrong ? .strong : .body)
+
+        var customBase: UIFont?
+        if FontLibrary.isCustomFontEnabled,
+           let postScript = FontLibrary.resolvedPostScriptName(for: role),
+           var custom = UIFont(name: postScript, size: pointSize) {
+            let fallbacks = FontLibrary.fallbackPostScriptNames(for: role).dropFirst().map {
+                UIFontDescriptor(name: $0, size: pointSize)
+            }
+            if !fallbacks.isEmpty {
+                custom = UIFont(descriptor: custom.fontDescriptor.addingAttributes([.cascadeList: fallbacks]), size: pointSize)
+            }
+            var descriptor = custom.fontDescriptor
+            if isStrong, let boldDesc = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitBold)) {
+                descriptor = boldDesc
+            }
+            if monospacedDigits {
+                let settings: [[UIFontDescriptor.FeatureKey: Int]] = [[
+                    .type: Int(kNumberSpacingType),
+                    .selector: Int(kMonospacedNumbersSelector)
+                ]]
+                descriptor = descriptor.addingAttributes([.featureSettings: settings])
+            }
+            customBase = UIFont(descriptor: descriptor, size: pointSize)
+        }
+
         let baseFont: UIFont
-        if monospaced {
-            baseFont = .monospacedSystemFont(ofSize: baseSize, weight: weight)
+        if let customBase {
+            baseFont = customBase
+        } else if monospaced {
+            baseFont = .monospacedSystemFont(ofSize: pointSize, weight: weight)
         } else if monospacedDigits {
-            baseFont = .monospacedDigitSystemFont(ofSize: baseSize, weight: weight)
+            baseFont = .monospacedDigitSystemFont(ofSize: pointSize, weight: weight)
         } else {
-            baseFont = .systemFont(ofSize: baseSize, weight: weight)
+            baseFont = .systemFont(ofSize: pointSize, weight: weight)
         }
         return UIFontMetrics(forTextStyle: style).scaledFont(for: baseFont, compatibleWith: traits)
     }
 
-    static func label(_ text: String?, style: UIFont.TextStyle = .subheadline, lines: Int = 0) -> UILabel {
+    static func label(
+        _ text: String?,
+        style: UIFont.TextStyle = .subheadline,
+        weight: UIFont.Weight = .regular,
+        scale: Double = 1,
+        traits: UITraitCollection? = nil,
+        lines: Int = 0
+    ) -> UILabel {
         let label = UILabel()
-        label.font = .preferredFont(forTextStyle: style)
+        label.font = font(style, weight: weight, scale: scale, traits: traits)
         label.adjustsFontForContentSizeCategory = true
         label.text = text
         label.numberOfLines = lines

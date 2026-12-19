@@ -322,7 +322,8 @@ nonisolated struct ChatListChange: Sendable {
             if old.revision != item.revision || old.segment != item.segment || old.spacingAfter != item.spacingAfter {
                 changed.insert(item.id)
             } else if let id = item.messageID, let a = previous.rows[id], let b = next.rows[id],
-                      a.forcesWidth != b.forcesWidth || (!b.forcesWidth && a.preferredWidth != b.preferredWidth) ||
+                      a.forcesWidth != b.forcesWidth || a.explicitWidth != b.explicitWidth ||
+                      (!b.forcesWidth && a.preferredWidth != b.preferredWidth) ||
                       a.header != b.header || a.timelineFromPrevious != b.timelineFromPrevious ||
                       a.timelineToNext != b.timelineToNext || a.mergedAbove != b.mergedAbove ||
                       a.mergedBelow != b.mergedBelow || a.fill != b.fill {

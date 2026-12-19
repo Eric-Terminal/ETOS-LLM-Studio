@@ -165,6 +165,7 @@ nonisolated struct ChatMessageRow: Sendable {
     let timelineToNext: Bool
     let fill: ChatBubbleFill
     let forcesWidth: Bool
+    let explicitWidth: Bool
     let preferredWidth: CGFloat
     let font: ETTextFontSnapshot?
 }

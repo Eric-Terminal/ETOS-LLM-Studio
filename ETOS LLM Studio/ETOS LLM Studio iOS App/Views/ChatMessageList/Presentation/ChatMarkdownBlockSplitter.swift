@@ -228,9 +228,8 @@ nonisolated enum ChatMarkdownBlockSplitter {
             }
             while !rest.isEmpty {
                 let slice = rest.prefix(maximumCharacters)
-                let bytes = slice.utf8.count
                 let count = slice.count
-                longest = max(longest, min(count * 2, (bytes + count) / 2))
+                longest = max(longest, visualHalfEmUnits(for: slice))
                 characters += count
                 lineCount += 1
                 text.append(contentsOf: slice)
@@ -240,5 +239,40 @@ nonisolated enum ChatMarkdownBlockSplitter {
         }
         // 刚收到开启围栏时也要保留代码标题的身份。
         flush(final: true)
+    }
+
+    /// 估算单行视觉宽度（以 0.5em 为一个单位），跳过行尾换行符并修正中英文、宽字符与非 ASCII 字符比例。
+    private static func visualHalfEmUnits(for line: Substring) -> Int {
+        var centiEm = 0
+        for scalar in line.unicodeScalars {
+            let v = scalar.value
+            if v == 0x0A || v == 0x0D { continue }
+            if v == 0x09 {
+                centiEm += 140
+            } else if v == 0x20 {
+                centiEm += 35
+            } else if v < 0x80 {
+                switch v {
+                case 0x21, 0x27, 0x2C, 0x2E, 0x31, 0x3A, 0x3B, 0x49, 0x60, 0x69, 0x6C, 0x7C:
+                    // ! ' , . 1 : ; I ` i l |
+                    centiEm += 40
+                case 0x25, 0x26, 0x40, 0x4D, 0x57, 0x6D, 0x77:
+                    // % & @ M W m w
+                    centiEm += 88
+                case 0x41...0x5A:
+                    // A-Z
+                    centiEm += 74
+                default:
+                    centiEm += 64
+                }
+            } else if v < 0x0800 {
+                // 拉丁扩展、希腊、西里尔、阿拉伯等双字节 UTF-8 字符。
+                centiEm += 68
+            } else {
+                // 中日韩表意文字、全角标点与 Emoji，预留 6% 自定义字体字宽余量。
+                centiEm += 106
+            }
+        }
+        return (centiEm + 49) / 50
     }
 }

@@ -19,6 +19,8 @@ nonisolated struct ChatHeightUpdate: Sendable {
     /// 与高度缓存一致，测量值不包含气泡首尾留白。
     let height: CGFloat
     let source: ChatMessageHeightCache.Source
+    /// TextKit 或单元格在单行最大上限宽度下测出的实际内容宽度，供自适应气泡精确收缩贴合。
+    var contentWidth: CGFloat? = nil
 }
 
 /// 单 section。宿主安装数据源时先注册本列表对应的气泡装饰类，然后原子提交快照。
@@ -31,6 +33,7 @@ final class ChatMessageListLayout: UICollectionViewLayout {
     private(set) var snapshot: ChatPresentationSnapshot?
     private(set) var heights = ChatMessageHeightIndex()
     private var cache = ChatMessageHeightCache()
+    private var widthCache: [ChatListItem.ID: (key: ChatMessageHeightCache.Key, contentWidth: CGFloat, source: ChatMessageHeightCache.Source)] = [:]
     private var deferred: [ChatListItem.ID: ChatHeightUpdate] = [:]
     private var indexedWidth: CGFloat = 0
     private var pendingWidth: CGFloat?
@@ -61,6 +64,7 @@ final class ChatMessageListLayout: UICollectionViewLayout {
         pendingPostBatchDecorationPaths.removeAll()
         if let snapshot, snapshot.sessionID != next.sessionID {
             cache.removeAll()
+            widthCache.removeAll()
             deferred.removeAll()
             viewportController.pinToBottom()
         }
@@ -157,9 +161,9 @@ final class ChatMessageListLayout: UICollectionViewLayout {
             if shouldKeepLiveHeight(from: oldItem, to: item) {
                 // 等待下一次 TextKit 回写期间仍展示上一帧正文。不要在每个 token 到来时
                 // 先把已测高度换成粗估值，随后又按真实值反向补偿滚动位置。
-                let geometry = ChatItemGeometry(item: item, snapshot: next, detailWidth: width)
+                let geometry = itemGeometry(for: item, in: next, detailWidth: width)
                 let value = max(1, heights.height(at: i) - geometry.verticalPadding)
-                let key = ChatMessageHeightCache.Key(item.revision, width: geometry.contentWidth, scale: scale)
+                let key = ChatMessageHeightCache.Key(item.revision, width: geometry.layoutContentWidth, scale: scale)
                 cache.store(value, for: key, source: .estimated)
                 height = (cache[key]?.height ?? value) + geometry.verticalPadding
             } else {
@@ -262,14 +266,47 @@ final class ChatMessageListLayout: UICollectionViewLayout {
         invalidateLayout(with: context)
     }
 
+    private func itemGeometry(
+        for item: ChatListItem, in snapshot: ChatPresentationSnapshot, detailWidth: CGFloat
+    ) -> ChatItemGeometry {
+        var measuredBubbleWidth: CGFloat?
+        if let group = item.bubbleGroupID,
+           let row = snapshot.rows[group],
+           !row.forcesWidth, !row.explicitWidth, row.preferredWidth.isFinite,
+           let span = snapshot.bubbleGroupSpans[group] {
+            let probe = ChatItemGeometry(item: snapshot.items[span.lowerBound], snapshot: snapshot, detailWidth: detailWidth)
+            let keyWidth = probe.layoutContentWidth
+            let inset = probe.horizontalInset * 2
+            var maxMeasured: CGFloat = 0
+            var allMeasured = true
+            for index in span {
+                let member = snapshot.items[index]
+                let memberKey = ChatMessageHeightCache.Key(member.revision, width: keyWidth, scale: scale)
+                if let hit = widthCache[member.id], hit.key == memberKey {
+                    maxMeasured = max(maxMeasured, hit.contentWidth + inset)
+                } else {
+                    allMeasured = false
+                }
+            }
+            if allMeasured && maxMeasured > 0 {
+                measuredBubbleWidth = maxMeasured
+            } else if maxMeasured > 0 {
+                measuredBubbleWidth = max(maxMeasured, row.preferredWidth)
+            }
+        }
+        return ChatItemGeometry(
+            item: item, snapshot: snapshot, detailWidth: detailWidth, measuredBubbleWidth: measuredBubbleWidth
+        )
+    }
+
     private func cachedHeight(
         _ item: ChatListItem, in snapshot: ChatPresentationSnapshot, width: CGFloat
     ) -> CGFloat {
-        let geometry = ChatItemGeometry(item: item, snapshot: snapshot, detailWidth: width)
-        let key = ChatMessageHeightCache.Key(item.revision, width: geometry.contentWidth, scale: scale)
+        let geometry = itemGeometry(for: item, in: snapshot, detailWidth: width)
+        let key = ChatMessageHeightCache.Key(item.revision, width: geometry.layoutContentWidth, scale: scale)
         if let hit = cache[key] { return hit.height + geometry.verticalPadding }
         let estimate = ChatMessageHeightEstimator.estimate(
-            item.kind, width: geometry.contentWidth, environment: snapshot.environment
+            item.kind, width: geometry.layoutContentWidth, environment: snapshot.environment
         )
         let height = max(1, ceil(estimate * scale) / scale)
         cache.store(height, for: key, source: .estimated)
@@ -283,10 +320,11 @@ final class ChatMessageListLayout: UICollectionViewLayout {
 
     private func cell(at index: Int, y: CGFloat, in snapshot: ChatPresentationSnapshot) -> ChatMessageCellAttributes {
         let item = snapshot.items[index]
-        let geometry = ChatItemGeometry(item: item, snapshot: snapshot, detailWidth: width)
+        let geometry = itemGeometry(for: item, in: snapshot, detailWidth: width)
         let attributes = ChatMessageCellAttributes(forCellWith: IndexPath(item: index, section: 0))
         attributes.frame = CGRect(x: geometry.x, y: y, width: geometry.width, height: heights.height(at: index))
-        attributes.heightKey = ChatMessageHeightCache.Key(item.revision, width: geometry.contentWidth, scale: scale)
+        attributes.heightKey = ChatMessageHeightCache.Key(item.revision, width: geometry.layoutContentWidth, scale: scale)
+        attributes.layoutContentWidth = geometry.layoutContentWidth
         attributes.contentInsets = UIEdgeInsets(
             top: geometry.top, left: geometry.horizontalInset, bottom: geometry.bottom, right: geometry.horizontalInset
         )
@@ -366,8 +404,8 @@ final class ChatMessageListLayout: UICollectionViewLayout {
         includeHidden: Bool = false
     ) -> ChatBubbleGroupDecorationAttributes? {
         guard let snapshot, let row = snapshot.rows[group], row.fill != .none else { return nil }
-        let geometry = ChatItemGeometry(
-            item: snapshot.items[span.lowerBound], snapshot: snapshot, detailWidth: width
+        let geometry = itemGeometry(
+            for: snapshot.items[span.lowerBound], in: snapshot, detailWidth: width
         )
         let top = knownY?.lowerBound ?? heights.minY(at: span.lowerBound)
         let bottom = knownY?.upperBound ?? heights.frameYRange(at: span.upperBound - 1).upperBound
@@ -424,7 +462,7 @@ final class ChatMessageListLayout: UICollectionViewLayout {
         var changes = Set<IndexPath>()
         for path in candidates {
             guard let id = snapshot.items[path.item].bubbleGroupID, let span = snapshot.bubbleGroupSpans[id] else { continue }
-            let geometry = ChatItemGeometry(item: snapshot.items[span.lowerBound], snapshot: snapshot, detailWidth: width)
+            let geometry = itemGeometry(for: snapshot.items[span.lowerBound], in: snapshot, detailWidth: width)
             let y = heights.minY(at: span.lowerBound)
             let end = heights.frameYRange(at: span.upperBound - 1).upperBound
             let full = CGRect(x: geometry.x, y: y, width: geometry.width, height: end - y)
@@ -514,30 +552,52 @@ final class ChatMessageListLayout: UICollectionViewLayout {
         guard let snapshot else { return false }
         let oldContentHeight = heights.contentHeight
         var firstShiftedIndex: Int?
+        var widthChangedIndices: [Int] = []
+        var widthChangedGroups = Set<UUID>()
         for update in updates {
             let key = update.key
             let id = key.revision.itemID
             guard snapshot.accepts(key.revision), let i = snapshot.indexByItemID[id] else { continue }
-            let geometry = ChatItemGeometry(item: snapshot.items[i], snapshot: snapshot, detailWidth: width)
-            guard key == ChatMessageHeightCache.Key(key.revision, width: geometry.contentWidth, scale: scale),
+            let beforeGeometry = itemGeometry(for: snapshot.items[i], in: snapshot, detailWidth: width)
+            guard key == ChatMessageHeightCache.Key(key.revision, width: beforeGeometry.layoutContentWidth, scale: scale),
                   update.height.isFinite, update.height > 0 else { continue }
+            if let contentWidth = update.contentWidth, contentWidth.isFinite, contentWidth > 0 {
+                if let existing = widthCache[id], existing.key == key, existing.source.rawValue > update.source.rawValue {
+                    // 保留更高优先级的单元格级实测宽度。
+                } else {
+                    widthCache[id] = (key, ceil(contentWidth * scale) / scale, update.source)
+                    let afterGeometry = itemGeometry(for: snapshot.items[i], in: snapshot, detailWidth: width)
+                    if abs(afterGeometry.width - beforeGeometry.width) >= 0.5 / scale,
+                       let group = snapshot.items[i].bubbleGroupID {
+                        widthChangedGroups.insert(group)
+                    }
+                }
+            }
             if let queued = deferred[id], queued.key == key, queued.source.rawValue > update.source.rawValue { continue }
             if interacting && viewportController.deferNonCriticalSelfSizing
-                && update.height + geometry.verticalPadding < heights.height(at: i) {
+                && update.height + beforeGeometry.verticalPadding < heights.height(at: i) {
                 deferred[id] = update
                 continue
             }
             deferred.removeValue(forKey: id)
             guard cache.store(update.height, for: key, source: update.source) else { continue }
-            let delta = heights.updateHeight(at: i, to: update.height + geometry.verticalPadding)
+            let delta = heights.updateHeight(at: i, to: update.height + beforeGeometry.verticalPadding)
             guard delta != 0 else { continue }
             firstShiftedIndex = min(firstShiftedIndex ?? i, i)
         }
-        guard let firstShiftedIndex else { return false }
+        for group in widthChangedGroups {
+            if let span = snapshot.bubbleGroupSpans[group] {
+                widthChangedIndices.append(contentsOf: span)
+            }
+        }
+        guard firstShiftedIndex != nil || !widthChangedIndices.isEmpty else { return false }
         invalidateGeometry(
-            in: snapshot, context: context, oldContentHeight: oldContentHeight, firstShiftedIndex: firstShiftedIndex
+            in: snapshot, context: context, oldContentHeight: oldContentHeight,
+            firstShiftedIndex: firstShiftedIndex, changedIndices: widthChangedIndices
         )
-        compensate(context, reason: .selfSizing)
+        if firstShiftedIndex != nil {
+            compensate(context, reason: .selfSizing)
+        }
         return true
     }
 

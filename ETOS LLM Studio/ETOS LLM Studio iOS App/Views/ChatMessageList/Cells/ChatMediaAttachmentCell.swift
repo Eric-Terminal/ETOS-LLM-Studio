@@ -24,7 +24,7 @@ final class ChatMediaAttachmentCell: ChatMessageListCell {
             config.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12)
             config.titleLineBreakMode = .byTruncatingMiddle
             config.baseForegroundColor = isOutgoingBubble ? ink : .label
-            let fileFont = ChatCellStyle.font(.footnote, weight: .medium, traits: traitCollection)
+            let fileFont = ChatCellStyle.font(.footnote, weight: .medium, scale: fontScale, traits: traitCollection)
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
                 var result = attributes
                 result.font = fileFont
@@ -182,7 +182,7 @@ final class ChatMediaAttachmentCell: ChatMessageListCell {
         }, for: .valueChanged)
 
         let label = ChatCellStyle.label(name, style: .caption2, lines: 1)
-        label.font = ChatCellStyle.font(.caption2, weight: .regular, monospacedDigits: true, traits: traitCollection)
+        label.font = ChatCellStyle.font(.caption2, weight: .regular, scale: fontScale, monospacedDigits: true, traits: traitCollection)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = ink.withAlphaComponent(0.78)
 

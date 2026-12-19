@@ -9,6 +9,8 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
     private(set) var item: ChatListItem?
     private(set) var key: ChatMessageHeightCache.Key?
     private(set) var contentWidth: CGFloat = 1
+    private(set) var layoutContentWidth: CGFloat = 1
+    private var measuredTextWidth: CGFloat?
     private var padding = UIEdgeInsets.zero
     private var avatar: UIView?
     private var avatarFrame: CGRect?
@@ -25,6 +27,7 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
     var selectedTurn: ChatProcessSourceTurn?
     var snapshot: ChatPresentationSnapshot? { owner?.layout.snapshot }
     var row: ChatMessageRow? { item?.messageID.flatMap { snapshot?.rows[$0] } }
+    var fontScale: Double { owner?.settings.fontScale ?? 1 }
     var ink: UIColor {
         let format = textFormat
         if format.textSlot.isEnabled {
@@ -83,6 +86,7 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         key = attributes.heightKey
         padding = attributes.contentInsets
         contentWidth = max(1, attributes.size.width - padding.left - padding.right)
+        layoutContentWidth = attributes.layoutContentWidth > 0 ? attributes.layoutContentWidth : contentWidth
         updateAvatarFrame(attributes)
         decorate()
         configure(item)
@@ -96,6 +100,15 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
     func becameVisible() {}
     func leftWindow() {}
     func unbind() {}
+    func additionalMinimumContentWidth() -> CGFloat { 0 }
+
+    private func resolvedMeasuredContentWidth() -> CGFloat? {
+        let extraMin = additionalMinimumContentWidth()
+        guard let textWidth = measuredTextWidth else {
+            return extraMin > 0 ? extraMin : nil
+        }
+        return max(textWidth, extraMin)
+    }
 
     func retainTask(_ task: Task<Void, Never>) { tasks.append(task) }
 
@@ -229,9 +242,14 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         super.apply(layoutAttributes)
         guard let attributes = layoutAttributes as? ChatMessageCellAttributes else { return }
         updateAvatarFrame(attributes)
-        if let item, let owner, attributes.heightKey?.revision == item.revision,
-           key != attributes.heightKey || padding != attributes.contentInsets {
-            bind(item, using: owner, attributes: attributes)
+        if let item, let owner, attributes.heightKey?.revision == item.revision {
+            if key != attributes.heightKey || padding != attributes.contentInsets {
+                bind(item, using: owner, attributes: attributes)
+            } else {
+                contentWidth = max(1, attributes.size.width - padding.left - padding.right)
+                layoutContentWidth = attributes.layoutContentWidth > 0 ? attributes.layoutContentWidth : contentWidth
+                setNeedsLayout()
+            }
         }
     }
 
@@ -286,7 +304,14 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
             guard let self, !Task.isCancelled else { return }
             self.measureTask = nil
             guard self.active, self.isCurrent(key), let height = self.measuredHeight() else { return }
-            self.owner?.layout.updateHeights([ChatHeightUpdate(key: key, height: height, source: .measured)])
+            self.owner?.layout.updateHeights([
+                ChatHeightUpdate(
+                    key: key,
+                    height: height,
+                    source: .measured,
+                    contentWidth: self.resolvedMeasuredContentWidth()
+                )
+            ])
         }
     }
 
@@ -325,13 +350,17 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         textHeight = height
         if let surface { box.addSubview(surface) }
         (parent ?? stack).addArrangedSubview(box)
+        let baseWidth = previewHeight == nil ? layoutContentWidth : contentWidth
         let request = ChatTextLayoutRequest(
-            key: key, text: fragment.text, syntax: fragment.syntax, width: max(1, contentWidth - horizontalInset),
+            key: key, text: fragment.text, syntax: fragment.syntax, width: max(1, baseWidth - horizontalInset),
             format: textFormat, isLive: fragment.isLive, reasoning: reasoning
         )
-        pendingText = owner.pipeline.submit(request, extraHeight: extraHeight, visible: window != nil && !endedDisplay) { [weak self] layout in
+        pendingText = owner.pipeline.submit(
+            request, extraHeight: extraHeight, extraWidth: horizontalInset, visible: window != nil && !endedDisplay
+        ) { [weak self] layout in
             guard let self, self.isCurrent(key), let box = self.textBox else { return }
             self.pendingText = nil
+            self.measuredTextWidth = layout.naturalWidth + horizontalInset
             let live = fragment.isLive && fragment.syntax != .table
             if live != (self.surface is ChatLiveStreamingTextView) || self.surface == nil {
                 self.discardText()
@@ -352,7 +381,8 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
             }
             let shown = min(layout.height, previewHeight ?? layout.height)
             self.textHeight?.constant = shown
-            surface.frame = CGRect(x: 0, y: 0, width: request.width, height: layout.height)
+            let surfaceWidth = live ? request.width : layout.naturalWidth
+            surface.frame = CGRect(x: 0, y: 0, width: surfaceWidth, height: layout.height)
             if let scroll = box as? UIScrollView {
                 scroll.contentSize = surface.frame.size
                 scroll.isScrollEnabled = layout.height > shown
@@ -380,7 +410,10 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
         tasks.forEach { $0.cancel() }
         tasks.removeAll()
         unbind()
-        if !keepingText { discardText() }
+        if !keepingText {
+            discardText()
+            measuredTextWidth = nil
+        }
         textBox = nil
         textHeight = nil
         avatar?.removeFromSuperview()

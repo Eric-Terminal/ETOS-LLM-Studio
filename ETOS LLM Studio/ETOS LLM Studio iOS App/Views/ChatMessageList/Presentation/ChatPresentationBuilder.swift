@@ -127,12 +127,14 @@ nonisolated struct ChatPresentationBuilder: Sendable {
             let connect = !options.mergesProcesses && merged == nil && hasTimeline(message)
             let fill: ChatBubbleFill = bare ? .none : environment.enableLiquidGlass ? .liquidGlass
                 : (outgoing || message.role == .error ? .gradient : .solid)
+            let explicitPreferred = options.preferredBubbleWidths[id]
             rows[id] = ChatMessageRow(
                 message: original, preparedBody: prepared, header: header, actions: actions, interaction: interaction,
                 outgoing: outgoing, avatarVisible: avatarVisible, mergedAbove: above, mergedBelow: below,
                 timelineFromPrevious: connect && above && previous.map(hasTimeline) == true,
                 timelineToNext: connect && below && next.map(hasTimeline) == true,
-                fill: fill, forcesWidth: force, preferredWidth: options.preferredBubbleWidths[id] ?? estimatedWidth(body),
+                fill: fill, forcesWidth: force, explicitWidth: explicitPreferred != nil,
+                preferredWidth: explicitPreferred ?? estimatedWidth(body),
                 font: input?.font ?? preview?.fontSnapshot
             )
 
@@ -499,12 +501,37 @@ nonisolated struct ChatPresentationBuilder: Sendable {
         for piece in body {
             switch piece.kind {
             case .userMessage(let fragment, _, let full):
-                width = max(width, CGFloat(fragment.longestLineUnits) * environment.characterWidth + 24, full ? 130 : 0)
+                if let blockWidth = estimatedFragmentBubbleWidth(fragment) {
+                    width = max(width, blockWidth, full ? 140 : 0)
+                } else {
+                    return .greatestFiniteMagnitude
+                }
             case .markdownBlock(let fragment):
-                width = max(width, CGFloat(fragment.longestLineUnits) * environment.characterWidth + 24)
+                if let blockWidth = estimatedFragmentBubbleWidth(fragment) {
+                    width = max(width, blockWidth)
+                } else {
+                    return .greatestFiniteMagnitude
+                }
             default: return .greatestFiniteMagnitude
             }
         }
         return width
+    }
+
+    private func estimatedFragmentBubbleWidth(_ fragment: ChatTextFragment) -> CGFloat? {
+        if fragment.syntax == .table || fragment.syntax == .mermaid { return nil }
+        var textWidth = CGFloat(fragment.longestLineUnits) * environment.characterWidth
+        switch fragment.syntax {
+        case .heading:
+            textWidth *= 1.45
+        case .quote:
+            textWidth += 14
+        case .list:
+            textWidth += 22
+        default:
+            break
+        }
+        // 左右各 12pt 气泡内边距 + 6pt 预测量安全缓冲；TextKit 完成排版后会回写精确字形宽度。
+        return textWidth + 30
     }
 }

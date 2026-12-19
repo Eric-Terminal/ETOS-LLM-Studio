@@ -7,6 +7,7 @@ final class ChatTextLayoutPipeline {
         let token: UUID
         let request: ChatTextLayoutRequest
         let extraHeight: CGFloat?
+        let extraWidth: CGFloat
         var visible: Bool
         let deliver: @MainActor (ChatTextLayout) -> Void
     }
@@ -26,13 +27,16 @@ final class ChatTextLayoutPipeline {
 
     @discardableResult
     func submit(
-        _ request: ChatTextLayoutRequest, extraHeight: CGFloat? = 0, visible: Bool = true,
+        _ request: ChatTextLayoutRequest, extraHeight: CGFloat? = 0, extraWidth: CGFloat = 0, visible: Bool = true,
         deliver: @escaping @MainActor (ChatTextLayout) -> Void
     ) -> UUID {
         let id = request.key.revision.itemID
         let token = UUID()
         if pending[id] == nil { order.append(id) }
-        pending[id] = Job(token: token, request: request, extraHeight: extraHeight, visible: visible, deliver: deliver)
+        pending[id] = Job(
+            token: token, request: request, extraHeight: extraHeight, extraWidth: extraWidth,
+            visible: visible, deliver: deliver
+        )
         schedule()
         return token
     }
@@ -102,7 +106,7 @@ final class ChatTextLayoutPipeline {
               let attributes = layout.layoutAttributesForItem(at: IndexPath(item: i, section: 0)) as? ChatMessageCellAttributes,
               attributes.heightKey == job.request.key else { return }
         if let extra = job.extraHeight {
-            layout.updateHeights([result.heightUpdate(extra: extra)])
+            layout.updateHeights([result.heightUpdate(extra: extra, extraWidth: job.extraWidth)])
         }
         job.deliver(result)
     }

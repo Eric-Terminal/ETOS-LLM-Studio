@@ -46,10 +46,16 @@ nonisolated struct ChatItemGeometry: Sendable {
     let top: CGFloat
     let bottom: CGFloat
     let avatarX: CGFloat?
+    let layoutContentWidth: CGFloat
     var contentWidth: CGFloat { max(1, width - horizontalInset * 2) }
     var verticalPadding: CGFloat { top + bottom }
 
-    init(item: ChatListItem, snapshot: ChatPresentationSnapshot, detailWidth: CGFloat) {
+    init(
+        item: ChatListItem,
+        snapshot: ChatPresentationSnapshot,
+        detailWidth: CGFloat,
+        measuredBubbleWidth: CGFloat? = nil
+    ) {
         let env = snapshot.environment
         let base = max(1, detailWidth - 16)
         let row = item.messageID.flatMap { snapshot.rows[$0] }
@@ -63,24 +69,35 @@ nonisolated struct ChatItemGeometry: Sendable {
         guard let row, !isLink else {
             let margin: CGFloat
             if case .continuationSummary = item.kind { margin = 12 } else { margin = 0 }
+            let resolvedWidth = max(1, base - 2 * margin)
             x = 8 + margin
-            width = max(1, base - 2 * margin)
+            width = resolvedWidth
+            layoutContentWidth = max(1, resolvedWidth - horizontalInset * 2)
             avatarX = nil
             return
         }
 
         // detailWidth 已由 ChatAdaptiveLayout 扣除侧栏，外层左右各 8 点只扣一次。
+        // 充分释放单行可用屏宽，保证单行先撑满再自然折行，同时为用户气泡保留轻量左侧角色区分余量。
         let edge = row.avatarVisible ? CGFloat(env.avatars.edgeInset) : 8
         let slot = row.avatarVisible ? CGFloat(env.avatars.sideWidth(avatarDiameter: Double(env.avatarDiameter))) : 0
         let available = max(1, base - slot)
-        let ratio: CGFloat = bare ? 0.96 : row.outgoing ? 0.88 : 0.94
-        let limit = max(1, min(available * ratio, available - edge * 2 - (bare ? 0 : 20)))
+        let ratio: CGFloat = bare ? 0.96 : row.outgoing ? 0.95 : 0.98
+        let oppositeMargin: CGFloat = bare ? 0 : (row.outgoing ? 12 : 4)
+        let limit = max(1, min(available * ratio, available - edge * 2 - oppositeMargin))
         if item.segment != nil && !row.forcesWidth {
-            width = min(limit, max(1, row.preferredWidth))
+            let effectiveLimit = row.explicitWidth ? min(limit, max(1, row.preferredWidth)) : limit
+            let targetWidth = measuredBubbleWidth ?? row.preferredWidth
+            let resolvedWidth = min(effectiveLimit, max(36, targetWidth))
+            width = row.explicitWidth ? effectiveLimit : resolvedWidth
+            layoutContentWidth = max(1, effectiveLimit - horizontalInset * 2)
         } else if case .mediaAttachments = item.kind, item.segment == nil {
-            width = min(limit, base * 0.65)
+            let resolvedWidth = min(limit, base * 0.65)
+            width = resolvedWidth
+            layoutContentWidth = max(1, resolvedWidth - horizontalInset * 2)
         } else {
             width = limit
+            layoutContentWidth = max(1, limit - horizontalInset * 2)
         }
         if row.outgoing {
             x = detailWidth - 8 - edge - slot - width

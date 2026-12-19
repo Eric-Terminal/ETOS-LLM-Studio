@@ -70,6 +70,7 @@ final class ChatBubbleGroupDecorationAttributes: UICollectionViewLayoutAttribute
 final class ChatMessageCellAttributes: UICollectionViewLayoutAttributes {
     var heightKey: ChatMessageHeightCache.Key?
     var contentInsets: UIEdgeInsets = .zero
+    var layoutContentWidth: CGFloat = 0
     var sideAvatarFrame: CGRect?
 
     override func copy(with zone: NSZone? = nil) -> Any {
@@ -77,6 +78,7 @@ final class ChatMessageCellAttributes: UICollectionViewLayoutAttributes {
         if let copy = result as? ChatMessageCellAttributes {
             copy.heightKey = heightKey
             copy.contentInsets = contentInsets
+            copy.layoutContentWidth = layoutContentWidth
             copy.sideAvatarFrame = sideAvatarFrame
         }
         return result
@@ -85,7 +87,10 @@ final class ChatMessageCellAttributes: UICollectionViewLayoutAttributes {
     nonisolated override func isEqual(_ object: Any?) -> Bool {
         guard let other = object as? ChatMessageCellAttributes, super.isEqual(other) else { return false }
         return MainActor.assumeIsolated {
-            heightKey == other.heightKey && contentInsets == other.contentInsets && sideAvatarFrame == other.sideAvatarFrame
+            heightKey == other.heightKey
+                && contentInsets == other.contentInsets
+                && layoutContentWidth == other.layoutContentWidth
+                && sideAvatarFrame == other.sideAvatarFrame
         }
     }
 }

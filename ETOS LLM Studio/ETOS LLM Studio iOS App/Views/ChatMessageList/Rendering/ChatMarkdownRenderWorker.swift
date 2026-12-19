@@ -32,15 +32,29 @@ private nonisolated struct ChatTextTypesetter: Sendable {
         return base.resolvedColor(with: format.traits)
     }
 
+    private var basePointSize: CGFloat {
+        request.reasoning ? 15 : 17
+    }
+
     private var foreground: UIColor {
-        color(format.textSlot, fallback: format.outgoing || format.error ? .white : .label)
+        if request.reasoning {
+            if format.textSlot.isEnabled {
+                return color(format.textSlot, fallback: .label).withAlphaComponent(0.84)
+            }
+            let fallback: UIColor = format.outgoing || format.error
+                ? UIColor.white.withAlphaComponent(0.85)
+                : .secondaryLabel
+            return fallback.resolvedColor(with: format.traits)
+        }
+        return color(format.textSlot, fallback: format.outgoing || format.error ? .white : .label)
     }
 
     private func font(
         _ role: FontSemanticRole, sample: String, size: CGFloat = 17, strong: Bool = false, italic: Bool = false,
         name: String? = nil
     ) -> UIFont {
-        let points = max(1, (size * CGFloat(FontLibrary.normalizedFontScale(format.fontScale))).rounded())
+        // 保留精确浮点缩放比例，确保 5% 字号调节步进线性生效且思考文字始终小于正文。
+        let points = max(1, size * CGFloat(FontLibrary.normalizedFontScale(format.fontScale)))
         let postScript = name ?? FontLibrary.resolvePostScriptName(for: role, sampleText: sample)
         var base = postScript.flatMap { UIFont(name: $0, size: points) }
             ?? (role == .code ? UIFont.monospacedSystemFont(ofSize: points, weight: .regular)
@@ -65,7 +79,7 @@ private nonisolated struct ChatTextTypesetter: Sendable {
     private func paragraph(indent: CGFloat = 0) -> NSParagraphStyle {
         let value = NSMutableParagraphStyle()
         value.lineSpacing = CGFloat(FontLibrary.lineSpacingPoints(
-            basePointSize: 17, lineSpacingEm: format.lineSpacingEm, fontScale: format.fontScale,
+            basePointSize: Double(basePointSize), lineSpacingEm: format.lineSpacingEm, fontScale: format.fontScale,
             isCustomFontEnabled: FontLibrary.isCustomFontEnabled, fallbackLineSpacingEm: FontLibrary.defaultIOSLineSpacingEm
         ))
         value.headIndent = indent
@@ -81,7 +95,7 @@ private nonisolated struct ChatTextTypesetter: Sendable {
         // 原始代码仍保存在请求中，复制和预览不丢换行。
         if text.last?.isNewline == true { text.removeLast() }
         var inset: CGFloat = 0
-        var size: CGFloat = 17
+        var size: CGFloat = basePointSize
         var strong = false
         var indent: CGFloat = 0
         switch request.syntax {
@@ -91,8 +105,10 @@ private nonisolated struct ChatTextTypesetter: Sendable {
         case .heading:
             let line = text.drop(while: \.isWhitespace)
             let level = line.prefix(while: { $0 == "#" }).count
-            let sizes: [Int: CGFloat] = [1: 28, 2: 24, 3: 21, 4: 19]
-            size = sizes[level] ?? 17
+            let sizes: [Int: CGFloat] = request.reasoning
+                ? [1: 22, 2: 19, 3: 17, 4: 16]
+                : [1: 28, 2: 24, 3: 21, 4: 19]
+            size = sizes[level] ?? basePointSize
             strong = true
             text = line.dropFirst(level).trimmingCharacters(in: .whitespacesAndNewlines)
         case .list:
@@ -112,20 +128,21 @@ private nonisolated struct ChatTextTypesetter: Sendable {
         try Task.checkCancellation()
         let stack = ChatTextKitStack(string, width: width - inset)
         let frame = CGRect(x: inset, y: 0, width: width - inset, height: max(1, stack.height))
+        let naturalWidth = min(width, inset + max(1, stack.usedWidth))
         var regions = stack.regions(origin: frame.origin)
         if request.syntax == .quote {
             regions.insert(.init(kind: .quote, rect: CGRect(x: 0, y: 2, width: 3, height: max(1, frame.height - 4))), at: 0)
         }
         return ChatTextLayout(
             request: request, parts: [.init(string: string, frame: frame, measured: request.isLive ? nil : stack)],
-            regions: regions, height: frame.height
+            regions: regions, height: frame.height, naturalWidth: naturalWidth
         )
     }
 
     private func code(_ source: String, language: String?) -> NSAttributedString {
         let base = color(format.styles.code, fallback: foreground)
         let text = NSMutableAttributedString(string: source, attributes: [
-            .font: font(.code, sample: source, size: 17 * 0.9), .foregroundColor: base, .paragraphStyle: paragraph()
+            .font: font(.code, sample: source, size: basePointSize * 0.9), .foregroundColor: base, .paragraphStyle: paragraph()
         ])
         let highlighter = ETCodeSyntaxHighlighter(
             baseColor: Color(uiColor: base), isOutgoing: format.outgoing || format.error,
@@ -194,7 +211,7 @@ private nonisolated struct ChatTextTypesetter: Sendable {
                     result.append(piece)
                 } else {
                     result.append(NSAttributedString(string: formula.latex, attributes: [
-                        .font: font(.body, sample: formula.latex), .foregroundColor: base, .paragraphStyle: style
+                        .font: font(.body, sample: formula.latex, size: size), .foregroundColor: base, .paragraphStyle: style
                     ]))
                 }
                 continue
@@ -327,12 +344,13 @@ private nonisolated struct ChatTextTypesetter: Sendable {
         var y: CGFloat = 0
         var parts: [ChatTextLayout.Part] = []
         var regions: [ChatTextRegion] = []
+        let tableCellFontSize: CGFloat = request.reasoning ? 13.5 : 15
         for (row, columns) in rows.enumerated() {
             if row == 1, columns.allSatisfy({ $0.allSatisfy { $0 == "-" || $0 == ":" } }) { continue }
             var rowHeight: CGFloat = 24
             for (column, source) in columns.enumerated() {
                 try Task.checkCancellation()
-                let value = try await inline(source, markdown: true, size: 15, bold: row == 0, indent: 0, available: contentWidth)
+                let value = try await inline(source, markdown: true, size: tableCellFontSize, bold: row == 0, indent: 0, available: contentWidth)
                 let stack = ChatTextKitStack(value, width: contentWidth)
                 let frame = CGRect(x: CGFloat(column) * cellWidth + inset, y: y + 5, width: contentWidth, height: stack.height)
                 parts.append(.init(string: value, frame: frame, measured: stack))
@@ -345,6 +363,6 @@ private nonisolated struct ChatTextTypesetter: Sendable {
             }
             y += rowHeight
         }
-        return ChatTextLayout(request: request, parts: parts, regions: regions, height: y)
+        return ChatTextLayout(request: request, parts: parts, regions: regions, height: y, naturalWidth: width)
     }
 }

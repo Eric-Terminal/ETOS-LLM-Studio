@@ -11,6 +11,16 @@ final class ChatMarkdownBlockCell: ChatMessageListCell {
 
 @MainActor
 final class ChatUserMessageCell: ChatMessageListCell {
+    private var fullContentButtonMinWidth: CGFloat = 0
+
+    override func additionalMinimumContentWidth() -> CGFloat {
+        fullContentButtonMinWidth
+    }
+
+    override func unbind() {
+        fullContentButtonMinWidth = 0
+    }
+
     override func configure(_ item: ChatListItem) {
         guard case .userMessage(let text, _, let full) = item.kind else { return }
         addText(text, extraHeight: full ? nil : 0)
@@ -19,12 +29,13 @@ final class ChatUserMessageCell: ChatMessageListCell {
             config.title = NSLocalizedString("查看完整内容", comment: "")
             config.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right")
             config.imagePadding = 5
-            config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            let iconScale = CGFloat(min(max(fontScale, 0.75), 1.35))
+            config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11 * iconScale, weight: .semibold)
             config.cornerStyle = .capsule
             config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
             config.baseForegroundColor = ink.withAlphaComponent(0.92)
             config.baseBackgroundColor = ink.withAlphaComponent(row?.outgoing == true ? 0.18 : 0.10)
-            let buttonFont = ChatCellStyle.font(.footnote, weight: .medium, traits: traitCollection)
+            let buttonFont = ChatCellStyle.font(.footnote, weight: .medium, scale: fontScale, traits: traitCollection)
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
                 var result = attributes
                 result.font = buttonFont
@@ -32,11 +43,12 @@ final class ChatUserMessageCell: ChatMessageListCell {
             }
             let button = ChatActionButton(configuration: config)
             button.accessibilityLabel = NSLocalizedString("查看完整内容", comment: "")
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: max(26, 32 * iconScale)).isActive = true
             button.configurationUpdateHandler = { button in
                 button.alpha = button.isHighlighted ? 0.65 : 1.0
             }
             button.addAction(UIAction { [weak self] _ in self?.send(.showFullContent) }, for: .touchUpInside)
+            fullContentButtonMinWidth = ceil(button.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width)
 
             let spacer = UIView()
             spacer.isUserInteractionEnabled = false
@@ -89,7 +101,7 @@ final class ChatCodeBlockCell: ChatMessageListCell {
 
             let languageTitle = (language?.isEmpty == false ? language : nil) ?? NSLocalizedString("代码", comment: "")
             let label = ChatCellStyle.label(languageTitle, style: .caption1, lines: 1)
-            label.font = ChatCellStyle.font(.caption1, weight: .semibold, monospaced: true, traits: traitCollection)
+            label.font = ChatCellStyle.font(.caption1, weight: .semibold, scale: fontScale, monospaced: true, traits: traitCollection)
             label.adjustsFontForContentSizeCategory = true
             label.textColor = ink.withAlphaComponent(0.84)
             label.setContentHuggingPriority(.defaultLow, for: .horizontal)

@@ -76,9 +76,11 @@ class ChatProcessCell: ChatMessageListCell {
         leadingIcon: String? = nil, leadingColor: UIColor? = nil,
         title: @escaping (Date) -> String, action: @escaping @MainActor () -> Void
     ) {
+        let scale = fontScale
+        let iconScale = CGFloat(min(max(scale, 0.75), 1.35))
         var views: [UIView] = []
         if let leadingIcon {
-            let iconConfig = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            let iconConfig = UIImage.SymbolConfiguration(pointSize: 12 * iconScale, weight: .semibold)
             let iconView = UIImageView(image: UIImage(systemName: leadingIcon, withConfiguration: iconConfig))
             iconView.tintColor = leadingColor ?? ink.withAlphaComponent(0.76)
             iconView.contentMode = .scaleAspectFit
@@ -87,7 +89,7 @@ class ChatProcessCell: ChatMessageListCell {
             views.append(iconView)
         }
         let label = ChatThinkingLabel()
-        label.font = ChatCellStyle.font(.subheadline, weight: .medium, monospacedDigits: true, traits: traitCollection)
+        label.font = ChatCellStyle.font(.subheadline, weight: .medium, scale: scale, monospacedDigits: true, traits: traitCollection)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = ink.withAlphaComponent(0.88)
         label.running = running
@@ -96,7 +98,7 @@ class ChatProcessCell: ChatMessageListCell {
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         views.append(label)
 
-        let arrowConfig = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        let arrowConfig = UIImage.SymbolConfiguration(pointSize: 11 * iconScale, weight: .semibold)
         let arrow = UIImageView(image: UIImage(systemName: expanded ? "chevron.down" : "chevron.right", withConfiguration: arrowConfig))
         arrow.tintColor = ink.withAlphaComponent(0.55)
         arrow.contentMode = .scaleAspectFit
@@ -114,8 +116,8 @@ class ChatProcessCell: ChatMessageListCell {
             line.leadingAnchor.constraint(equalTo: button.leadingAnchor),
             line.trailingAnchor.constraint(equalTo: button.trailingAnchor),
             line.centerYAnchor.constraint(equalTo: button.centerYAnchor),
-            button.heightAnchor.constraint(greaterThanOrEqualTo: line.heightAnchor, constant: 8),
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: ChatCellStyle.controlHeight)
+            button.heightAnchor.constraint(greaterThanOrEqualTo: line.heightAnchor, constant: 6 * iconScale),
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: max(24, ChatCellStyle.controlHeight * iconScale))
         ])
         timed(when: running) { [weak button, weak label] now in
             let value = title(now)
@@ -212,13 +214,14 @@ class ChatProcessCell: ChatMessageListCell {
     }
 
     func tool(_ value: ChatToolPresentation, in parent: UIStackView) {
+        let scale = fontScale
+        let iconScale = CGFloat(min(max(scale, 0.75), 1.35))
         let status = toolStatus(for: value)
         let name = owner?.settings.toolLabels[value.effectiveName] ?? value.effectiveName
         let title = value.displayTitle ?? String(format: NSLocalizedString("%@：%@", comment: ""),
                                                   NSLocalizedString("调用工具", comment: ""), name)
 
-        let titleLabel = ChatCellStyle.label(title, style: .subheadline, lines: 1)
-        titleLabel.font = ChatCellStyle.font(.subheadline, weight: .medium, traits: traitCollection)
+        let titleLabel = ChatCellStyle.label(title, style: .subheadline, weight: .medium, scale: scale, traits: traitCollection, lines: 1)
         titleLabel.textColor = ink.withAlphaComponent(0.9)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -226,21 +229,21 @@ class ChatProcessCell: ChatMessageListCell {
 
         let statusIcon = UIImageView(image: UIImage(
             systemName: status.iconName,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11 * iconScale, weight: .semibold)
         ))
         statusIcon.tintColor = UIColor(status.accentColor)
         statusIcon.contentMode = .scaleAspectFit
         statusIcon.setContentHuggingPriority(.required, for: .horizontal)
         statusIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let stateLabel = ChatCellStyle.label(status.title, style: .caption2, lines: 1)
+        let stateLabel = ChatCellStyle.label(status.title, style: .caption2, scale: scale, traits: traitCollection, lines: 1)
         stateLabel.textColor = status == .finished ? ink.withAlphaComponent(0.68) : UIColor(status.accentColor)
         stateLabel.setContentHuggingPriority(.required, for: .horizontal)
         stateLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let chevron = UIImageView(image: UIImage(
             systemName: "chevron.right",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5 * iconScale, weight: .semibold)
         ))
         chevron.tintColor = ink.withAlphaComponent(0.45)
         chevron.contentMode = .scaleAspectFit
@@ -263,20 +266,26 @@ class ChatProcessCell: ChatMessageListCell {
             headerRow.leadingAnchor.constraint(equalTo: detailButton.leadingAnchor),
             headerRow.trailingAnchor.constraint(equalTo: detailButton.trailingAnchor),
             headerRow.centerYAnchor.constraint(equalTo: detailButton.centerYAnchor),
-            detailButton.heightAnchor.constraint(greaterThanOrEqualTo: headerRow.heightAnchor, constant: 8),
-            detailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: ChatCellStyle.controlHeight)
+            detailButton.heightAnchor.constraint(greaterThanOrEqualTo: headerRow.heightAnchor, constant: 6 * iconScale),
+            detailButton.heightAnchor.constraint(greaterThanOrEqualToConstant: max(24, ChatCellStyle.controlHeight * iconScale))
         ])
         parent.addArrangedSubview(detailButton)
 
         if let approval = snapshot?.approval, approval.id == value.approvalID {
             approvalControls(approval, in: parent)
         } else if !value.result.isEmpty {
+            let buttonFont = ChatCellStyle.font(.footnote, weight: .medium, scale: scale, traits: traitCollection)
             let expand = ChatCellStyle.button(
                 NSLocalizedString("工具结果", comment: ""), icon: value.expanded ? "chevron.down" : "chevron.right"
             ) { [weak self] in self?.send(.toggleTool(value.sourceID, value.call.id)) }
             expand.tintColor = ink.withAlphaComponent(0.75)
-            expand.configuration?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+            expand.configuration?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11 * iconScale, weight: .semibold)
             expand.configuration?.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 6)
+            expand.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                var result = attributes
+                result.font = buttonFont
+                return result
+            }
             parent.addArrangedSubview(expand)
             if value.expanded, let key {
                 let resultCard = UIStackView()
@@ -287,7 +296,7 @@ class ChatProcessCell: ChatMessageListCell {
                 resultCard.backgroundColor = ink.withAlphaComponent(0.06)
                 resultCard.layer.cornerRadius = 8
                 resultCard.layer.cornerCurve = .continuous
-                let result = ChatCellStyle.label(nil, style: .footnote, lines: 12)
+                let result = ChatCellStyle.label(nil, style: .footnote, scale: scale, traits: traitCollection, lines: 12)
                 result.textColor = ink.withAlphaComponent(0.88)
                 resultCard.addArrangedSubview(result)
                 parent.addArrangedSubview(resultCard)
@@ -301,11 +310,17 @@ class ChatProcessCell: ChatMessageListCell {
                     guard let self, !Task.isCancelled, self.isCurrent(key), let resultCard else { return }
                     result?.text = preview
                     if showsRaw {
+                        let rawFont = ChatCellStyle.font(.footnote, weight: .medium, scale: self.fontScale, traits: self.traitCollection)
                         let rawButton = ChatCellStyle.button(NSLocalizedString("原始返回", comment: ""), icon: "doc.text") {
                             [weak self] in self?.send(.toolDetails(value))
                         }
                         rawButton.tintColor = self.ink.withAlphaComponent(0.82)
-                        rawButton.configuration?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11.5, weight: .medium)
+                        rawButton.configuration?.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 11.5 * iconScale, weight: .medium)
+                        rawButton.configuration?.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+                            var attrs = attributes
+                            attrs.font = rawFont
+                            return attrs
+                        }
                         resultCard.addArrangedSubview(rawButton)
                     }
                     self.scheduleMeasurement()
@@ -355,7 +370,7 @@ class ChatProcessCell: ChatMessageListCell {
                 riskIcon.setContentHuggingPriority(.required, for: .horizontal)
                 riskIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-                let review = ChatCellStyle.label(summary, style: .caption1)
+                let review = ChatCellStyle.label(summary, style: .caption1, scale: fontScale, traits: traitCollection)
                 review.textColor = riskColor
                 let riskRow = ChatCellStyle.row([riskIcon, review], spacing: 6)
                 riskRow.alignment = .top
@@ -372,8 +387,8 @@ class ChatProcessCell: ChatMessageListCell {
                 timerIcon.setContentHuggingPriority(.required, for: .horizontal)
                 timerIcon.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-                let countdown = ChatCellStyle.label(nil, style: .caption1, lines: 1)
-                countdown.font = ChatCellStyle.font(.caption1, weight: .medium, monospacedDigits: true, traits: traitCollection)
+                let countdown = ChatCellStyle.label(nil, style: .caption1, scale: fontScale, traits: traitCollection, lines: 1)
+                countdown.font = ChatCellStyle.font(.caption1, weight: .medium, scale: fontScale, monospacedDigits: true, traits: traitCollection)
                 countdown.adjustsFontForContentSizeCategory = true
                 countdown.textColor = .systemOrange
                 timed(when: true) { [weak countdown] now in
@@ -482,7 +497,7 @@ class ChatProcessCell: ChatMessageListCell {
 
         if let enabled = owner?.settings.autoApproveEnabled, !request.forcePrompt {
             card.addArrangedSubview(makeApprovalHairline())
-            let label = ChatCellStyle.label(NSLocalizedString("允许该工具自动批准", comment: ""), style: .footnote)
+            let label = ChatCellStyle.label(NSLocalizedString("允许该工具自动批准", comment: ""), style: .footnote, scale: fontScale, traits: traitCollection)
             label.textColor = row?.outgoing == true ? ink.withAlphaComponent(0.86) : .secondaryLabel
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             let toggle = UISwitch()
@@ -533,7 +548,7 @@ class ChatProcessCell: ChatMessageListCell {
         config.background.strokeWidth = strokeWidth
         config.contentInsets = NSDirectionalEdgeInsets(top: verticalPadding, leading: 10, bottom: verticalPadding, trailing: 10)
         config.titleLineBreakMode = .byTruncatingTail
-        let buttonFont = ChatCellStyle.font(fontStyle, weight: .semibold, traits: traitCollection)
+        let buttonFont = ChatCellStyle.font(fontStyle, weight: .semibold, scale: fontScale, traits: traitCollection)
         config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var result = attributes
             result.font = buttonFont
@@ -671,7 +686,7 @@ final class ChatStatusCell: ChatProcessCell {
         let title = ChatThinkingLabel()
         title.text = retry?.thinkingText ?? NSLocalizedString("正在思考...", comment: "")
         let style: UIFont.TextStyle = thinking ? .subheadline : .caption1
-        title.font = ChatCellStyle.font(style, weight: .regular, monospacedDigits: true, traits: traitCollection)
+        title.font = ChatCellStyle.font(style, weight: .regular, scale: fontScale, monospacedDigits: true, traits: traitCollection)
         title.adjustsFontForContentSizeCategory = true
         title.textColor = ink.withAlphaComponent(0.8)
         title.running = shimmer

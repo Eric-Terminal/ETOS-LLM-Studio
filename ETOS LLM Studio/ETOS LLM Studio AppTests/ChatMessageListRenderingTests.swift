@@ -494,4 +494,101 @@ struct ChatMessageListRenderingTests {
             #expect(abs(halfWithWallpaper.alpha - halfExpectedBaseAlpha * 0.75) < 0.01)
         }
     }
+
+    @Test("思考与工具字号在缩小或放大自定义倍率时均跟随缩放且小于正文")
+    func reasoningAndToolFontsFollowCustomScaleBelowBody() async throws {
+        let worker = ChatMarkdownRenderWorker()
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        for scale in [0.75, 1.0, 1.35] {
+            var format = ChatTextFormat()
+            format.fontScale = scale
+            format.sizeCategory = UIContentSizeCategory.large.rawValue
+
+            let bodyID = UUID()
+            let bodyRevision = ChatItemRevision(
+                sessionID: nil, messageID: bodyID, itemID: .markdownBlock(bodyID, blockIndex: 0),
+                contentRevision: 1, layoutEnvironmentRevision: 1
+            )
+            let bodyRequest = ChatTextLayoutRequest(
+                key: .init(bodyRevision, width: 300, scale: 2),
+                text: "正文内容对比样本", syntax: .paragraph, width: 300, format: format, reasoning: false
+            )
+            let reasoningID = UUID()
+            let reasoningRevision = ChatItemRevision(
+                sessionID: nil, messageID: reasoningID, itemID: .inlineReasoning(reasoningID, part: 0),
+                contentRevision: 2, layoutEnvironmentRevision: 1
+            )
+            let reasoningRequest = ChatTextLayoutRequest(
+                key: .init(reasoningRevision, width: 300, scale: 2),
+                text: "思考过程对比样本", syntax: .paragraph, width: 300, format: format, reasoning: true
+            )
+
+            let bodyLayout = try await worker.prepare(bodyRequest)
+            let reasoningLayout = try await worker.prepare(reasoningRequest)
+            let bodyAttr = try #require(bodyLayout.parts.first?.string)
+            let reasoningAttr = try #require(reasoningLayout.parts.first?.string)
+            let bodyFont = try #require(bodyAttr.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+            let reasoningFont = try #require(reasoningAttr.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)
+
+            let headerFont = ChatCellStyle.font(.subheadline, weight: .medium, scale: scale, monospacedDigits: true, traits: traits)
+            let toolResultFont = ChatCellStyle.font(.footnote, weight: .regular, scale: scale, traits: traits)
+
+            #expect(reasoningFont.pointSize < bodyFont.pointSize)
+            #expect(headerFont.pointSize < bodyFont.pointSize)
+            #expect(toolResultFont.pointSize < headerFont.pointSize)
+        }
+
+        let shrunkHeader = ChatCellStyle.font(.subheadline, weight: .medium, scale: 0.75, traits: traits)
+        let normalHeader = ChatCellStyle.font(.subheadline, weight: .medium, scale: 1.0, traits: traits)
+        let enlargedHeader = ChatCellStyle.font(.subheadline, weight: .medium, scale: 1.35, traits: traits)
+        #expect(shrunkHeader.pointSize < normalHeader.pointSize)
+        #expect(normalHeader.pointSize < enlargedHeader.pointSize)
+    }
+
+    @Test("单行中长句按最大屏宽上限排版不提前折行，实测宽度回写后气泡精确包裹真实字形")
+    func singleLineBubbleUsesFullAvailableWidthBeforeWrappingAndShrinksToMeasuredGlyphs() async throws {
+        let sentence = "“老公帅气，天天看着跟过节一样～”"
+        let userMessage = ChatMessage(role: .user, content: sentence)
+        var options = ChatPresentationOptions()
+        options.environment.showsUserAvatar = true
+        options.environment.avatars.position = .above
+        let snapshot = ChatPresentationBuilder(
+            source: ChatMessageListSnapshot(messages: [userMessage], sessionID: UUID()),
+            options: options
+        ).build()
+
+        let listLayout = ChatMessageListLayout(decorationViewClass: ChatBubbleGroupDecorationView.self)
+        let collectionView = UICollectionView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), collectionViewLayout: listLayout)
+        let dataSource = ListDataSource(layout: listLayout, view: collectionView)
+        defer { withExtendedLifetime((dataSource, collectionView)) {} }
+        listLayout.apply(snapshot)
+        collectionView.layoutIfNeeded()
+
+        let firstIndex = try #require(snapshot.bubbleGroupSpans[userMessage.id]?.lowerBound)
+        let path = IndexPath(item: firstIndex, section: 0)
+        let initialCellAttrs = try #require(listLayout.layoutAttributesForItem(at: path) as? ChatMessageCellAttributes)
+        let key = try #require(initialCellAttrs.heightKey)
+        #expect(initialCellAttrs.layoutContentWidth >= 320)
+
+        let textLayout = try await ChatMarkdownRenderWorker().prepare(ChatTextLayoutRequest(
+            key: key, text: sentence, syntax: .paragraph, width: initialCellAttrs.layoutContentWidth, format: .init()
+        ))
+        let stack = try #require(textLayout.parts.first).drawingStack()
+        var lineCount = 0
+        stack.manager.enumerateLineFragments(forGlyphRange: stack.manager.glyphRange(for: stack.container)) { _, _, _, _, _ in
+            lineCount += 1
+        }
+        #expect(lineCount == 1, "16 字中文句子在 390pt 屏宽单行上限内绝不应提前折成两行")
+
+        listLayout.updateHeights([textLayout.heightUpdate()])
+        let settledCellAttrs = try #require(listLayout.layoutAttributesForItem(at: path) as? ChatMessageCellAttributes)
+        let settledBubbleAttrs = try #require(listLayout.layoutAttributesForDecorationView(
+            ofKind: ChatBubbleGroupDecorationAttributes.elementKind, at: path
+        ) as? ChatBubbleGroupDecorationAttributes)
+
+        let expectedBubbleWidth = textLayout.naturalWidth + settledCellAttrs.contentInsets.left + settledCellAttrs.contentInsets.right
+        #expect(abs(settledCellAttrs.frame.width - expectedBubbleWidth) <= 1)
+        #expect(settledBubbleAttrs.frame.width == settledCellAttrs.frame.width)
+        #expect(settledBubbleAttrs.frame.minX == settledCellAttrs.frame.minX)
+    }
 }

@@ -15,6 +15,7 @@ nonisolated struct ChatTextFormat: Hashable, Sendable {
     var displayScale: CGFloat = 2
     var searchQuery: String?
     var codeHighlightLimit = 12_000
+    var fontToken = FontLibrary.adapterCacheToken()
 
     var styles: ChatAppearanceTextStyleColors {
         if outgoing { return dark ? profile.userDarkTextStyles : profile.userLightTextStyles }
@@ -107,15 +108,24 @@ nonisolated final class ChatTextLayout: @unchecked Sendable {
     let parts: [Part]
     let regions: [ChatTextRegion]
     let height: CGFloat
+    let naturalWidth: CGFloat
     let readableText: String
     let links: [URL]
 
-    init(request: ChatTextLayoutRequest, parts: [Part], regions: [ChatTextRegion], height: CGFloat) {
+    init(
+        request: ChatTextLayoutRequest,
+        parts: [Part],
+        regions: [ChatTextRegion],
+        height: CGFloat,
+        naturalWidth: CGFloat? = nil
+    ) {
         self.request = request
         self.parts = parts
         self.regions = regions
         let scale = max(1, request.format.displayScale)
         self.height = max(1, ceil(height * scale) / scale)
+        let rawWidth = naturalWidth ?? parts.map(\.frame.maxX).max() ?? request.width
+        self.naturalWidth = min(request.width, max(1, ceil(rawWidth * scale) / scale))
         readableText = parts.map { part in
             let text = NSMutableString(string: part.string.string)
             part.string.enumerateAttribute(
@@ -132,8 +142,13 @@ nonisolated final class ChatTextLayout: @unchecked Sendable {
         }
     }
 
-    func heightUpdate(extra: CGFloat = 0) -> ChatHeightUpdate {
-        ChatHeightUpdate(key: request.key, height: height + extra, source: .precomputed)
+    func heightUpdate(extra: CGFloat = 0, extraWidth: CGFloat = 0) -> ChatHeightUpdate {
+        ChatHeightUpdate(
+            key: request.key,
+            height: height + extra,
+            source: .precomputed,
+            contentWidth: naturalWidth + extraWidth
+        )
     }
 
     func hit(at point: CGPoint) -> ChatTextHit? {
@@ -180,6 +195,15 @@ nonisolated final class ChatTextKitStack {
 
     var height: CGFloat {
         max(manager.usedRect(for: container).maxY, manager.extraLineFragmentRect.maxY)
+    }
+
+    var usedWidth: CGFloat {
+        var maxLineWidth: CGFloat = 0
+        let glyphs = manager.glyphRange(for: container)
+        manager.enumerateLineFragments(forGlyphRange: glyphs) { _, usedRect, _, _, _ in
+            if usedRect.maxX > maxLineWidth { maxLineWidth = usedRect.maxX }
+        }
+        return max(maxLineWidth, manager.usedRect(for: container).width)
     }
 
     func regions(origin: CGPoint) -> [ChatTextRegion] {
