@@ -19,13 +19,29 @@ struct MacBackupRestoreView: View {
 
     private var isExporting: Bool { workspace.isExportingSnapshot }
     private var isBusy: Bool { isExporting || uploads.isUploading || workspace.isRestoringData }
+    private var webdavReadiness: WebDAVConfigurationReadiness {
+        WebDAVSnapshotConfigHelper.readiness(store: configuration)
+    }
+    private var webdavSummaryText: String {
+        WebDAVSnapshotConfigHelper.summaryText(for: WebDAVSnapshotConfigHelper.summary(store: configuration))
+    }
+    private var webdavSectionFooter: String {
+        guard configuration.syncBackupWebDAVEnabled else {
+            return NSLocalizedString("关闭后不会显示 WebDAV 配置与上传入口。", comment: "")
+        }
+        if webdavReadiness != .ready {
+            return NSLocalizedString("请先在 WebDAV 保存设置中完成服务器配置。", comment: "")
+        }
+        return NSLocalizedString("打开后可配置 WebDAV 服务器，并将快照上传到自己的云盘或 NAS。", comment: "")
+    }
 
     var body: some View {
         Form {
             Section {
                 MacSettingsIntroCard(
                     id: "snapshots", title: NSLocalizedString("快照备份", comment: ""),
-                    details: NSLocalizedString("数据库快照只包含聊天、配置与记忆数据库；完整快照还包含壁纸、附件、字体与记忆向量索引文件。", comment: ""),
+                    details: NSLocalizedString("数据库快照只包含聊天、配置与记忆数据库；完整快照还包含壁纸、附件、字体与记忆向量索引文件。", comment: "")
+                        + "\n\n" + SnapshotBackupGuideSupport.webdavIntroDetails,
                     documentID: "snapshot-backup"
                 )
             }
@@ -53,13 +69,42 @@ struct MacBackupRestoreView: View {
                     .disabled(isBusy)
                 if configuration.syncBackupS3Enabled {
                     NavigationLink(NSLocalizedString("S3/R2 保存设置", comment: "")) { MacSnapshotStorageView() }
-                    Button(NSLocalizedString("上传到 S3/R2", comment: "")) { upload() }
+                    Button(NSLocalizedString("上传到 S3/R2", comment: "")) { upload(to: .s3) }
                         .disabled(isBusy)
                 }
-                if let progress = uploads.progress { ProgressView(value: progress.fractionCompleted) }
-                if let status = uploads.statusMessage { Text(status).font(.footnote).foregroundStyle(.secondary) }
-                if let error = uploads.errorMessage { Text(error).font(.footnote).foregroundStyle(.red) }
+                if uploads.activeDestinationKind == .s3 { uploadStatus }
             } header: { Text(NSLocalizedString("S3 兼容对象存储", comment: "")) }
+            Section {
+                Toggle(NSLocalizedString("启用 WebDAV 保存", comment: ""), isOn: $configuration.syncBackupWebDAVEnabled)
+                    .disabled(isBusy)
+                if configuration.syncBackupWebDAVEnabled {
+                    NavigationLink {
+                        MacWebDAVSnapshotStorageView()
+                    } label: {
+                        LabeledContent {
+                            Text(webdavSummaryText)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        } label: {
+                            Label(
+                                NSLocalizedString("WebDAV 保存设置", comment: ""),
+                                systemImage: "externaldrive.connected.to.line.below"
+                            )
+                        }
+                    }
+                    .disabled(isBusy)
+                    Button(NSLocalizedString("上传到 WebDAV", comment: "")) { upload(to: .webdav) }
+                        .disabled(isBusy || webdavReadiness != .ready)
+                }
+                if uploads.activeDestinationKind == .webdav { uploadStatus }
+            } header: {
+                Text(NSLocalizedString("WebDAV", comment: ""))
+            } footer: {
+                Text(webdavSectionFooter)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
             Section {
                 Button(NSLocalizedString("从快照恢复", comment: ""), role: .destructive) { isImporting = true }
                     .disabled(isBusy)
@@ -77,7 +122,7 @@ struct MacBackupRestoreView: View {
             documents: SnapshotBackupGuideSupport.documents,
             settings: isBusy ? [
                 .readOnly("exporting", label: NSLocalizedString("正在创建快照…", comment: ""), value: { .bool(isExporting) }),
-                .readOnly("uploading", label: NSLocalizedString("上传到 S3/R2", comment: ""), value: { .bool(uploads.isUploading) }),
+                .readOnly("uploading", label: NSLocalizedString("上传进度", comment: ""), value: { .bool(uploads.isUploading) }),
                 .readOnly("restoring", label: NSLocalizedString("正在恢复快照…", comment: ""), value: { .bool(workspace.isRestoringData) })
             ] : SnapshotBackupGuideSupport.draftSettings(kind: $kind, encrypted: $encrypted, strongDerivation: $strongDerivation, password: $password, confirmation: $confirmation)
         )
@@ -172,11 +217,39 @@ struct MacBackupRestoreView: View {
         }
     }
 
-    private func upload() {
+    @ViewBuilder private var uploadStatus: some View {
+        if let progress = uploads.progress {
+            VStack(alignment: .leading) {
+                HStack {
+                    Text(WebDAVSnapshotProgressFormatter.uploadProgressTitle(for: uploads.activeDestinationKind))
+                    Spacer()
+                    Text(String(format: "%d%%", progress.displayPercentage))
+                        .monospacedDigit()
+                }
+                .font(.footnote)
+
+                ProgressView(value: progress.fractionCompleted)
+
+                Text(WebDAVSnapshotProgressFormatter.uploadDetailText(for: progress))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
+        }
+        if let status = uploads.statusMessage { Text(status).font(.footnote).foregroundStyle(.secondary) }
+        if let error = uploads.errorMessage { Text(error).font(.footnote).foregroundStyle(.red) }
+    }
+
+    private func upload(to target: SnapshotUploadManager.DestinationKind) {
         guard !isBusy, validatePassword() else { return }
         do {
-            let storage = try MacSnapshotStorageView.storageConfiguration(configuration)
-            if uploads.start(kind: kind, password: encrypted ? password : nil, useStrongDerivation: strongDerivation, configuration: storage) {
+            let destination: SnapshotUploadManager.Destination
+            switch target {
+            case .s3: destination = .s3(try MacSnapshotStorageView.storageConfiguration(configuration))
+            case .webdav: destination = .webdav(try WebDAVUploadConfiguration(store: configuration))
+            }
+            error = nil
+            if uploads.start(kind: kind, password: encrypted ? password : nil, useStrongDerivation: strongDerivation, destination: destination) {
                 password = ""
                 confirmation = ""
             }

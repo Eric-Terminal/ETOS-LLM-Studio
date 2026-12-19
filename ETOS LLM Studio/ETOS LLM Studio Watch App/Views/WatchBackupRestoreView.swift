@@ -33,6 +33,10 @@ struct WatchBackupRestoreView: View {
 
     private var isUploadingSnapshot: Bool { uploadManager.isUploading }
 
+    private var webdavReadiness: WebDAVConfigurationReadiness {
+        WebDAVSnapshotConfigHelper.readiness(store: appConfig)
+    }
+
     var body: some View {
         List {
             Section {
@@ -47,6 +51,7 @@ struct WatchBackupRestoreView: View {
             manualSnapshotSection
             snapshotSaveSection
             s3UploadSection
+            WatchWebDAVSnapshotSection(isDisabled: isSnapshotBusy)
             restoreSection
             statusSection
             errorSection
@@ -78,8 +83,14 @@ struct WatchBackupRestoreView: View {
             }
             if appConfig.syncBackupS3Enabled {
                 Button(NSLocalizedString("上传到 S3/R2", comment: "")) {
-                    uploadSnapshotFile()
+                    uploadSnapshotFile(to: .s3)
                 }
+            }
+            if appConfig.syncBackupWebDAVEnabled {
+                Button(WebDAVSnapshotConfigHelper.uploadActionTitle(for: webdavReadiness)) {
+                    uploadSnapshotFile(to: .webdav)
+                }
+                .disabled(webdavReadiness != .ready)
             }
             Button(NSLocalizedString("取消", comment: ""), role: .cancel) {}
         } message: {
@@ -144,7 +155,10 @@ struct WatchBackupRestoreView: View {
             .disabled(isSnapshotBusy)
 
             if let uploadProgress = uploadManager.progress {
-                WatchSnapshotUploadProgressView(progress: uploadProgress)
+                WatchSnapshotUploadProgressView(
+                    progress: uploadProgress,
+                    destinationKind: uploadManager.activeDestinationKind
+                )
             }
 
             if let message = uploadManager.statusMessage {
@@ -318,6 +332,7 @@ struct WatchBackupRestoreView: View {
             snapshotKindFooter,
             NSLocalizedString("快照已生成，可通过分享发送到其他设备。", comment: ""),
             NSLocalizedString("会先生成 .elsbackup，再使用 AWS Signature V4 上传到 S3/R2；R2 的 Region 通常填写 auto。", comment: ""),
+            SnapshotBackupGuideSupport.webdavIntroDetails,
             NSLocalizedString("开始上传后可在 App 内切换页面，返回此页可查看进度和结果。完成或失败后会使用与聊天回复相同的通知渠道，请允许 App 发送通知。关闭 App 不保证上传继续。", comment: "云备份使用说明"),
             NSLocalizedString("恢复会替换当前聊天、配置与记忆数据库；完整快照还会恢复壁纸、附件、字体与记忆向量索引文件。请选择可信的 .elsbackup 文件。", comment: "")
         ].joined(separator: "\n\n")
@@ -419,9 +434,17 @@ struct WatchBackupRestoreView: View {
         }
     }
 
-    private func uploadSnapshotFile() {
+    private func uploadSnapshotFile(to kind: SnapshotUploadManager.DestinationKind) {
         guard validateSnapshotPasswordIfNeeded() else { return }
-        guard let uploadConfiguration = s3UploadConfiguration() else { return }
+        let destination: SnapshotUploadManager.Destination
+        switch kind {
+        case .s3:
+            guard let configuration = s3UploadConfiguration() else { return }
+            destination = .s3(configuration)
+        case .webdav:
+            do { destination = .webdav(try WebDAVUploadConfiguration(store: appConfig)) }
+            catch { snapshotErrorMessage = error.localizedDescription; return }
+        }
 
         snapshotErrorMessage = nil
         snapshotStatusMessage = nil
@@ -429,7 +452,7 @@ struct WatchBackupRestoreView: View {
             kind: selectedSnapshotKind,
             password: encryptSnapshot ? snapshotPassword : nil,
             useStrongDerivation: useStrongSnapshotPasswordDerivation,
-            configuration: uploadConfiguration
+            destination: destination
         ) {
             snapshotPassword = ""
             snapshotPasswordConfirmation = ""
@@ -1101,11 +1124,12 @@ private struct WatchRemoteSnapshotDetailView: View {
 
 private struct WatchSnapshotUploadProgressView: View {
     let progress: SyncPackageUploadProgress
+    let destinationKind: SnapshotUploadManager.DestinationKind?
 
     var body: some View {
         VStack(alignment: .leading) {
             HStack {
-                Text(NSLocalizedString("上传进度", comment: ""))
+                Text(WebDAVSnapshotProgressFormatter.uploadProgressTitle(for: destinationKind))
                 Spacer()
                 Text(String(format: "%d%%", progress.displayPercentage))
                     .monospacedDigit()
@@ -1121,11 +1145,7 @@ private struct WatchSnapshotUploadProgressView: View {
     }
 
     private var progressText: String {
-        String(
-            format: NSLocalizedString("已上传 %@ / %@", comment: ""),
-            StorageUtility.formatTransferSize(progress.bytesSent),
-            StorageUtility.formatTransferSize(progress.totalBytes)
-        )
+        WebDAVSnapshotProgressFormatter.uploadDetailText(for: progress)
     }
 }
 

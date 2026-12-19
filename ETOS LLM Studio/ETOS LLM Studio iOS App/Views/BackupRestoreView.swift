@@ -34,6 +34,14 @@ struct BackupRestoreView: View {
 
     private var isUploadingSnapshot: Bool { uploadManager.isUploading }
 
+    private var webdavReadiness: WebDAVConfigurationReadiness {
+        WebDAVSnapshotConfigHelper.readiness(store: appConfig)
+    }
+
+    private var webdavSummaryText: String {
+        WebDAVSnapshotConfigHelper.summaryText(for: WebDAVSnapshotConfigHelper.summary(store: appConfig))
+    }
+
     private let snapshotContentTypes: [UTType] = {
         var types: [UTType] = [.data]
         if let elsBackupType = UTType(filenameExtension: SnapshotBuilder.fileExtension) {
@@ -100,7 +108,10 @@ struct BackupRestoreView: View {
                 .disabled(isCreatingSnapshot || isUploadingSnapshot || isRestoringSnapshot)
 
                 if let uploadProgress = uploadManager.progress {
-                    SnapshotUploadProgressView(progress: uploadProgress)
+                    SnapshotUploadProgressView(
+                        progress: uploadProgress,
+                        destinationKind: uploadManager.activeDestinationKind
+                    )
                 }
 
                 if let message = uploadManager.statusMessage {
@@ -158,6 +169,35 @@ struct BackupRestoreView: View {
             }
 
             Section {
+                Toggle(NSLocalizedString("启用 WebDAV 保存", comment: ""), isOn: $appConfig.syncBackupWebDAVEnabled)
+                    .buttonStyle(.plain)
+                    .disabled(isCreatingSnapshot || isUploadingSnapshot || isRestoringSnapshot)
+
+                if appConfig.syncBackupWebDAVEnabled {
+                    NavigationLink {
+                        WebDAVSnapshotStorageView()
+                    } label: {
+                        LabeledContent {
+                            Text(webdavSummaryText)
+                                .etFont(.footnote)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        } label: {
+                            Label(NSLocalizedString("WebDAV 保存设置", comment: ""), systemImage: "externaldrive.connected.to.line.below")
+                        }
+                    }
+                    .disabled(isCreatingSnapshot || isUploadingSnapshot || isRestoringSnapshot)
+                }
+            } header: {
+                Text(NSLocalizedString("WebDAV", comment: ""))
+            } footer: {
+                Text(appConfig.syncBackupWebDAVEnabled
+                     ? NSLocalizedString("打开后可配置 WebDAV 服务器，并将快照上传到自己的云盘或 NAS。", comment: "")
+                     : NSLocalizedString("关闭后不会显示 WebDAV 配置与上传入口。", comment: ""))
+            }
+
+            Section {
                 Button(role: .destructive) {
                     isImportingSnapshot = true
                 } label: {
@@ -212,8 +252,14 @@ struct BackupRestoreView: View {
             }
             if appConfig.syncBackupS3Enabled {
                 Button(NSLocalizedString("上传到 S3/R2", comment: "")) {
-                    createAndUploadSnapshot()
+                    createAndUploadSnapshot(to: .s3)
                 }
+            }
+            if appConfig.syncBackupWebDAVEnabled {
+                Button(WebDAVSnapshotConfigHelper.uploadActionTitle(for: webdavReadiness)) {
+                    createAndUploadSnapshot(to: .webdav)
+                }
+                .disabled(webdavReadiness != .ready)
             }
             Button(NSLocalizedString("取消", comment: ""), role: .cancel) {}
         } message: {
@@ -273,6 +319,7 @@ struct BackupRestoreView: View {
             snapshotKindFooter,
             NSLocalizedString("快照会写入 iCloud Drive 的“ETOS LLM Studio Backups”文件夹；若未开启 iCloud Documents 能力，系统会改写入本机 Documents 同名文件夹。高强度派生会使用 PBKDF2-HMAC-SHA512 迭代 256000 次。", comment: ""),
             NSLocalizedString("会使用 AWS Signature V4 生成签名请求，将 .elsbackup 以 PUT 上传到 bucket/prefix/文件名。R2 的 Region 通常填写 auto，AWS S3 请填写实际区域。", comment: ""),
+            SnapshotBackupGuideSupport.webdavIntroDetails,
             NSLocalizedString("开始上传后可在 App 内切换页面，返回此页可查看进度和结果。完成或失败后会使用与聊天回复相同的通知渠道，请允许 App 发送通知。关闭 App 不保证上传继续。", comment: "云备份使用说明"),
             NSLocalizedString("恢复会替换当前聊天、配置与记忆数据库；完整快照还会恢复壁纸、附件、字体与记忆向量索引文件。请选择可信的 .elsbackup 文件。", comment: "")
         ].joined(separator: "\n\n")
@@ -491,9 +538,17 @@ struct BackupRestoreView: View {
         )
     }
 
-    private func createAndUploadSnapshot() {
-        guard validateExportPasswordIfNeeded(),
-              let uploadConfiguration = s3UploadConfiguration() else { return }
+    private func createAndUploadSnapshot(to kind: SnapshotUploadManager.DestinationKind) {
+        guard validateExportPasswordIfNeeded() else { return }
+        let destination: SnapshotUploadManager.Destination
+        switch kind {
+        case .s3:
+            guard let configuration = s3UploadConfiguration() else { return }
+            destination = .s3(configuration)
+        case .webdav:
+            do { destination = .webdav(try WebDAVUploadConfiguration(store: appConfig)) }
+            catch { errorMessage = error.localizedDescription; return }
+        }
 
         statusMessage = nil
         errorMessage = nil
@@ -501,7 +556,7 @@ struct BackupRestoreView: View {
             kind: selectedSnapshotKind,
             password: encryptExport ? exportPassword : nil,
             useStrongDerivation: useStrongPasswordDerivation,
-            configuration: uploadConfiguration
+            destination: destination
         ) {
             exportPassword = ""
             exportPasswordConfirmation = ""
@@ -664,11 +719,12 @@ private struct S3CompatibleSnapshotStorageSettingsView: View {
 
 private struct SnapshotUploadProgressView: View {
     let progress: SyncPackageUploadProgress
+    let destinationKind: SnapshotUploadManager.DestinationKind?
 
     var body: some View {
         VStack(alignment: .leading) {
             HStack {
-                Text(NSLocalizedString("上传进度", comment: ""))
+                Text(WebDAVSnapshotProgressFormatter.uploadProgressTitle(for: destinationKind))
                 Spacer()
                 Text(String(format: "%d%%", progress.displayPercentage))
                     .monospacedDigit()
@@ -685,15 +741,7 @@ private struct SnapshotUploadProgressView: View {
     }
 
     private var progressText: String {
-        String(
-            format: NSLocalizedString("已上传 %@ / %@", comment: ""),
-            formatBytes(progress.bytesSent),
-            formatBytes(progress.totalBytes)
-        )
-    }
-
-    private func formatBytes(_ bytes: Int64) -> String {
-        StorageUtility.formatTransferSize(bytes)
+        WebDAVSnapshotProgressFormatter.uploadDetailText(for: progress)
     }
 }
 
