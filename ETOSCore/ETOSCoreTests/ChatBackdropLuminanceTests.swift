@@ -3,7 +3,7 @@
 // ============================================================================
 // ETOS LLM Studio
 //
-// 验证聊天壁纸后台一维亮度剖面采样、上下分层识别、不透明度物理合成与迟滞防抖逻辑。
+// 验证聊天壁纸后台一维 sRGB 明度剖面采样、画布+壁纸+玻璃三层合成及迟滞防抖逻辑。
 // ============================================================================
 
 import CoreGraphics
@@ -37,8 +37,8 @@ struct ChatBackdropLuminanceTests {
         return try #require(context.makeImage())
     }
 
-    @Test("亮白雪景壁纸在深色系统下将输入框自适应为深色前景，纯黑壁纸在浅色系统下自适应为浅色前景")
-    func solidWhiteAndBlackWallpapersOverrideOppositeSystemSchemes() throws {
+    @Test("全透明清玻璃下，满不透明度亮白壁纸与纯黑壁纸可跨系统深浅外观自适应翻转前景字色")
+    func fullOpacitySnowAndNightWallpapersWithClearGlassAdaptForeground() throws {
         let snowImage = try makeTestImage { ctx, rect in
             ctx.setFillColor(CGColor(srgbRed: 0.96, green: 0.97, blue: 0.99, alpha: 1.0))
             ctx.fill(rect)
@@ -47,6 +47,8 @@ struct ChatBackdropLuminanceTests {
         let composerOnSnowInDarkSystem = snowProfile.resolvedColorScheme(
             in: ChatBackdropLuminanceProfile.bottomComposerRange,
             backgroundOpacity: 1.0,
+            glassTintOpacity: 0.10,
+            usesClearGlass: true,
             systemColorScheme: .dark
         )
         #expect(composerOnSnowInDarkSystem == .light)
@@ -59,15 +61,42 @@ struct ChatBackdropLuminanceTests {
         let composerOnNightInLightSystem = nightProfile.resolvedColorScheme(
             in: ChatBackdropLuminanceProfile.bottomComposerRange,
             backgroundOpacity: 1.0,
+            glassTintOpacity: 0.10,
+            usesClearGlass: true,
             systemColorScheme: .light
         )
         #expect(composerOnNightInLightSystem == .dark)
     }
 
-    @Test("上夜空下雪地的分层壁纸可分别为顶栏和底部输入框解析出独立明暗方案")
+    @Test("深色模式下中等透明度浅色雪夜壁纸叠加黑玻璃遮罩后，合成衬底仍为暗调并保持浅色前景")
+    func dimmedSnowWallpaperWithDarkGlassTintKeepsDarkSchemeForeground() throws {
+        let snowImage = try makeTestImage { ctx, rect in
+            ctx.setFillColor(CGColor(srgbRed: 0.92, green: 0.93, blue: 0.95, alpha: 1.0))
+            ctx.fill(rect)
+        }
+        let profile = try #require(ChatBackdropLuminanceProfile.analyze(cgImage: snowImage))
+        // 还原真实用户截图场景：深色模式 + 50% 壁纸不透明度 + 30%~60% 黑玻璃底色，屏幕实际偏暗，绝不应误翻为深色字。
+        let schemeWithDefaultTint = profile.resolvedColorScheme(
+            in: ChatBackdropLuminanceProfile.bottomComposerRange,
+            backgroundOpacity: 0.52,
+            glassTintOpacity: 0.30,
+            usesClearGlass: true,
+            systemColorScheme: .dark
+        )
+        let schemeWithStrongTint = profile.resolvedColorScheme(
+            in: ChatBackdropLuminanceProfile.bottomComposerRange,
+            backgroundOpacity: 0.85,
+            glassTintOpacity: 0.55,
+            usesClearGlass: true,
+            systemColorScheme: .dark
+        )
+        #expect(schemeWithDefaultTint == .dark)
+        #expect(schemeWithStrongTint == .dark)
+    }
+
+    @Test("上夜空下雪地的分层壁纸在低底色清玻璃下可分别为顶栏和底部输入框解析出独立前景")
     func splitSkyAndSnowWallpaperResolvesTopAndBottomIndependently() throws {
         let splitImage = try makeTestImage(width: 120, height: 240) { ctx, rect in
-            // CoreGraphics 原点在左下角：下半区 y: 0..<120 填充白雪，上半区 y: 120..<240 填充深色夜空。
             ctx.setFillColor(CGColor(srgbRed: 0.95, green: 0.96, blue: 0.98, alpha: 1.0))
             ctx.fill(CGRect(x: 0, y: 0, width: rect.width, height: rect.height * 0.5))
             ctx.setFillColor(CGColor(srgbRed: 0.08, green: 0.10, blue: 0.15, alpha: 1.0))
@@ -78,11 +107,15 @@ struct ChatBackdropLuminanceTests {
         let topScheme = profile.resolvedColorScheme(
             in: ChatBackdropLuminanceProfile.topChromeRange,
             backgroundOpacity: 1.0,
+            glassTintOpacity: 0.05,
+            usesClearGlass: true,
             systemColorScheme: .light
         )
         let bottomScheme = profile.resolvedColorScheme(
             in: ChatBackdropLuminanceProfile.bottomComposerRange,
             backgroundOpacity: 1.0,
+            glassTintOpacity: 0.05,
+            usesClearGlass: true,
             systemColorScheme: .dark
         )
 
@@ -90,41 +123,22 @@ struct ChatBackdropLuminanceTests {
         #expect(bottomScheme == .light)
     }
 
-    @Test("低壁纸不透明度与系统画布混合后不会误翻转前景，且临界中灰区间具备迟滞防抖")
-    func lowOpacityCompositingAndHysteresisStability() throws {
-        let whiteImage = try makeTestImage { ctx, rect in
-            ctx.setFillColor(CGColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0))
-            ctx.fill(rect)
-        }
-        let whiteProfile = try #require(ChatBackdropLuminanceProfile.analyze(cgImage: whiteImage))
-        // 深色模式下仅 12% 透明度的白壁纸实际呈现深灰黑底，仍应维持浅色白字（.dark）。
-        let faintWhiteInDark = whiteProfile.resolvedColorScheme(
-            in: ChatBackdropLuminanceProfile.bottomComposerRange,
-            backgroundOpacity: 0.12,
-            systemColorScheme: .dark
-        )
-        #expect(faintWhiteInDark == .dark)
-
-        // 中灰壁纸（感知明度约 0.50，位于 0.45...0.55 迟滞带内）应保持前序状态不闪烁。
+    @Test("临界中灰区间具备迟滞防抖且 aspectFit 留白区正确透出系统画布明暗")
+    func hysteresisStabilityAndAspectFitLetterbox() throws {
         let midGrayRow = ChatBackdropLuminanceProfile.RowSample(
-            meanLinearLuminance: 0.218,
-            highlightLinearLuminance: 0.218,
+            meanSRGBLightness: 0.50,
+            highlightSRGBLightness: 0.50,
             coverage: 1.0
         )
         let midGrayProfile = ChatBackdropLuminanceProfile(
             rows: Array(repeating: midGrayRow, count: ChatBackdropLuminanceProfile.sampleHeight)
         )
-        let lightness = midGrayProfile.effectivePerceptualLightness(
-            in: ChatBackdropLuminanceProfile.bottomComposerRange,
-            backgroundOpacity: 1.0,
-            systemColorScheme: .dark
-        )
-        #expect(lightness > ChatBackdropLuminanceProfile.lightToDarkThreshold)
-        #expect(lightness < ChatBackdropLuminanceProfile.darkToLightThreshold)
         #expect(
             midGrayProfile.resolvedColorScheme(
                 in: ChatBackdropLuminanceProfile.bottomComposerRange,
                 backgroundOpacity: 1.0,
+                glassTintOpacity: 0.0,
+                usesClearGlass: true,
                 systemColorScheme: .light,
                 previousColorScheme: .dark
             ) == .dark
@@ -133,15 +147,13 @@ struct ChatBackdropLuminanceTests {
             midGrayProfile.resolvedColorScheme(
                 in: ChatBackdropLuminanceProfile.bottomComposerRange,
                 backgroundOpacity: 1.0,
+                glassTintOpacity: 0.0,
+                usesClearGlass: true,
                 systemColorScheme: .dark,
                 previousColorScheme: .light
             ) == .light
         )
-    }
 
-    @Test("aspectFit 宽幅壁纸上下留白区正确透出系统画布明暗，中部画面区按壁纸自身亮度识别")
-    func aspectFitLetterboxExposesCanvasAtTopAndBottom() throws {
-        // 16:9 亮白横图放入 1:2 竖屏视口，aspectFit 下顶部与底部均为未覆盖留白区。
         let wideBrightImage = try makeTestImage(width: 160, height: 90) { ctx, rect in
             ctx.setFillColor(CGColor(srgbRed: 0.98, green: 0.98, blue: 0.98, alpha: 1.0))
             ctx.fill(rect)
@@ -153,17 +165,23 @@ struct ChatBackdropLuminanceTests {
                 viewportAspectRatio: 0.5
             )
         )
-        let bottomInDarkCanvas = fitProfile.resolvedColorScheme(
-            in: ChatBackdropLuminanceProfile.bottomComposerRange,
-            backgroundOpacity: 1.0,
-            systemColorScheme: .dark
+        #expect(
+            fitProfile.resolvedColorScheme(
+                in: ChatBackdropLuminanceProfile.bottomComposerRange,
+                backgroundOpacity: 1.0,
+                glassTintOpacity: 0.0,
+                usesClearGlass: true,
+                systemColorScheme: .dark
+            ) == .dark
         )
-        let centerKeyboardInDarkCanvas = fitProfile.resolvedColorScheme(
-            in: ChatBackdropLuminanceProfile.keyboardRaisedComposerRange,
-            backgroundOpacity: 1.0,
-            systemColorScheme: .dark
+        #expect(
+            fitProfile.resolvedColorScheme(
+                in: ChatBackdropLuminanceProfile.keyboardRaisedComposerRange,
+                backgroundOpacity: 1.0,
+                glassTintOpacity: 0.0,
+                usesClearGlass: true,
+                systemColorScheme: .dark
+            ) == .light
         )
-        #expect(bottomInDarkCanvas == .dark)
-        #expect(centerKeyboardInDarkCanvas == .light)
     }
 }

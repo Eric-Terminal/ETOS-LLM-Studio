@@ -130,12 +130,10 @@ extension ChatView {
         Group {
             if #available(iOS 26.0, *), isLiquidGlassEnabled {
                 navBarCenterPillContent
-                    .environment(\.colorScheme, resolvedTopChromeColorScheme)
                     .background(Capsule().fill(navBarGlassOverlayColor))
                     .glassEffect(.clear.interactive(), in: Capsule())
             } else {
                 navBarCenterPillContent
-                    .environment(\.colorScheme, resolvedTopChromeColorScheme)
                     .background(navBarPillBackground)
             }
         }
@@ -149,7 +147,7 @@ extension ChatView {
                     lineWidth: 0.6
                 )
         )
-        .shadow(color: TelegramColors.glassShadow(for: resolvedTopChromeColorScheme), radius: 6, x: 0, y: 2)
+        .shadow(color: TelegramColors.glassShadow(for: colorScheme), radius: 6, x: 0, y: 2)
     }
 
     var navBarCenterPillContent: some View {
@@ -195,17 +193,15 @@ extension ChatView {
             if #available(iOS 26.0, *), isLiquidGlassEnabled {
                 // 玻璃必须包住完整标签，系统才能依据触点位置绘制膨胀与移动高光。
                 content
-                    .environment(\.colorScheme, resolvedTopChromeColorScheme)
                     .background(Circle().fill(navBarGlassOverlayColor))
                     .glassEffect(.clear.interactive(), in: Circle())
             } else {
                 content
-                    .environment(\.colorScheme, resolvedTopChromeColorScheme)
                     .background(navBarIconBackground)
             }
         }
         .overlay(Circle().stroke(strokeColor, lineWidth: lineWidth))
-        .shadow(color: TelegramColors.glassShadow(for: resolvedTopChromeColorScheme), radius: 6, x: 0, y: 2)
+        .shadow(color: TelegramColors.glassShadow(for: colorScheme), radius: 6, x: 0, y: 2)
     }
 
     var navBarIconBackground: some View {

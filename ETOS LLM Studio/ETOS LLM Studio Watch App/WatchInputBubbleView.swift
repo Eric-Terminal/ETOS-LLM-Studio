@@ -192,15 +192,11 @@ struct WatchInputBubbleView: View {
                     HStack(spacing: 10) {
                         if #available(watchOS 26.0, *) {
                             inputTextLink
-                                .background {
+                                .glassEffect(.clear, in: Capsule())
+                                .overlay(
                                     Capsule()
-                                        .fill(viewModel.enableBackground && resolvedColorScheme == .light ? inputFillColor : .clear)
-                                        .glassEffect(.clear, in: Capsule())
-                                        .overlay(
-                                            Capsule()
-                                                .stroke(inputStrokeColor, lineWidth: 0.6)
-                                        )
-                                }
+                                        .stroke(inputStrokeColor, lineWidth: 0.6)
+                                )
 
                             Button {
                                 handleInputAction(inputActionState)
@@ -211,15 +207,11 @@ struct WatchInputBubbleView: View {
                                     .frame(width: inputControlHeight, height: inputControlHeight)
                             }
                             .buttonStyle(.plain)
-                            .background {
+                            .glassEffect(.clear, in: Circle())
+                            .overlay(
                                 Circle()
-                                    .fill(viewModel.enableBackground && resolvedColorScheme == .light ? inputFillColor : .clear)
-                                    .glassEffect(.clear, in: Circle())
-                                    .overlay(
-                                        Circle()
-                                            .stroke(inputStrokeColor, lineWidth: 0.8)
-                                    )
-                            }
+                                    .stroke(inputStrokeColor, lineWidth: 0.8)
+                            )
                             .disabled(
                                 inputActionState.isDisabled
                                     || viewModel.attachmentImportInProgress
@@ -798,7 +790,6 @@ struct WatchInputBubbleView: View {
             onStop: stopInlineSpeechRecording,
             onConfirm: confirmInlineSpeechRecording
         )
-        .environment(\.colorScheme, resolvedColorScheme)
         .transition(accessibilityReduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
     }
 

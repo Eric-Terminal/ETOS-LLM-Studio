@@ -70,13 +70,12 @@ struct ComposerEditorAppearanceSync: UIViewRepresentable {
         private func applyStyle(to editor: UIView) {
             trackedEditor = editor
             appliedScheme = targetScheme
-            let uiStyle: UIUserInterfaceStyle = targetScheme == .dark ? .dark : .light
             let inkColor = TelegramColors.primaryTextUIColor(for: targetScheme)
 
-            if editor.overrideUserInterfaceStyle != uiStyle {
-                editor.overrideUserInterfaceStyle = uiStyle
-            }
             if let textView = editor as? UITextView {
+                if textView.backgroundColor != .clear {
+                    textView.backgroundColor = .clear
+                }
                 if textView.textColor != inkColor {
                     textView.textColor = inkColor
                 }

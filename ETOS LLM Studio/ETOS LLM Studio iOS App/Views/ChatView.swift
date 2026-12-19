@@ -312,6 +312,8 @@ struct ChatView: View {
         return profile.resolvedColorScheme(
             in: ChatBackdropLuminanceProfile.topChromeRange,
             backgroundOpacity: viewModel.backgroundOpacity,
+            glassTintOpacity: appConfig.liquidGlassTintOpacity,
+            usesClearGlass: isLiquidGlassEnabled,
             systemColorScheme: colorScheme
         )
     }
@@ -327,12 +329,15 @@ struct ChatView: View {
         return profile.resolvedColorScheme(
             in: range,
             backgroundOpacity: viewModel.backgroundOpacity,
+            glassTintOpacity: appConfig.liquidGlassTintOpacity,
+            usesClearGlass: isLiquidGlassEnabled,
             systemColorScheme: colorScheme
         )
     }
     var navBarGlassOverlayColor: Color {
+        // 玻璃底色遮罩始终维持系统外观（深色模式保持黑玻璃，绝不反刷成白色药丸）。
         TelegramColors.glassOverlay(
-            for: resolvedTopChromeColorScheme,
+            for: colorScheme,
             tintOpacity: appConfig.liquidGlassTintOpacity
         )
     }
@@ -341,7 +346,7 @@ struct ChatView: View {
     }
     var scrollToBottomButtonMaterialOverlayColor: Color {
         TelegramColors.glassOverlay(
-            for: resolvedBottomChromeColorScheme,
+            for: colorScheme,
             tintOpacity: appConfig.liquidGlassTintOpacity
         )
     }
@@ -349,7 +354,7 @@ struct ChatView: View {
         TelegramColors.glassStroke(for: resolvedBottomChromeColorScheme)
     }
     var scrollToBottomButtonMaterialShadowColor: Color {
-        TelegramColors.glassShadow(for: resolvedBottomChromeColorScheme)
+        TelegramColors.glassShadow(for: colorScheme)
     }
     var totalSessionPickerCount: Int {
         sessionPickerChildFolders.count + sessionPickerDirectSessions.count

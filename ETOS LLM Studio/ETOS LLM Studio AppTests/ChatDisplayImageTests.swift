@@ -172,11 +172,11 @@ struct ChatDisplayImageTests {
         host.view.addSubview(container)
 
         probe.apply(colorScheme: .light)
-        #expect(textView.overrideUserInterfaceStyle == .light)
+        #expect(textView.overrideUserInterfaceStyle == .unspecified)
         #expect(textView.textColor == TelegramColors.primaryTextUIColor(for: .light))
 
         probe.apply(colorScheme: .dark)
-        #expect(textView.overrideUserInterfaceStyle == .dark)
+        #expect(textView.overrideUserInterfaceStyle == .unspecified)
         #expect(textView.textColor == TelegramColors.primaryTextUIColor(for: .dark))
     }
 }

@@ -54,7 +54,6 @@ extension TelegramMessageComposer {
         .background(glassRoundedBackground(cornerRadius: 22))
         .clipShape(shape)
         .contentShape(shape)
-        .environment(\.colorScheme, colorScheme)
     }
 
     private var cardTextEditor: some View {
@@ -84,7 +83,7 @@ extension TelegramMessageComposer {
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background {
             ChatSendSourceAnchor(id: .text)
-            ComposerEditorAppearanceSync(colorScheme: colorScheme)
+            ComposerEditorAppearanceSync(colorScheme: resolvedForegroundScheme)
         }
     }
 

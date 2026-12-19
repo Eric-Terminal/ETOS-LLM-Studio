@@ -216,6 +216,7 @@ extension ChatView {
                 expandedWidth: min(max(220, viewportWidth - 32), 420),
                 usesLiquidGlass: isLiquidGlassEnabled,
                 glassTintOpacity: appConfig.liquidGlassTintOpacity,
+                foregroundColorScheme: resolvedTopChromeColorScheme,
                 onTogglePresentation: {
                     setChatQuickActionFolderPresented(!isChatQuickActionFolderPresented)
                 },
@@ -431,6 +432,7 @@ private struct ChatQuickActionFolderPanel: View {
     let expandedWidth: CGFloat
     let usesLiquidGlass: Bool
     let glassTintOpacity: Double
+    let foregroundColorScheme: ColorScheme
     let onTogglePresentation: () -> Void
     let onPerform: (ChatQuickAction) -> Void
 
@@ -492,6 +494,7 @@ private struct ChatQuickActionFolderPanel: View {
                 HStack {
                     Text(NSLocalizedString("快捷功能", comment: "聊天快捷文件夹标题"))
                         .font(.headline)
+                        .foregroundStyle(TelegramColors.primaryText(for: foregroundColorScheme))
 
                     Spacer()
 
@@ -518,10 +521,10 @@ private struct ChatQuickActionFolderPanel: View {
             Button(action: onTogglePresentation) {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(TelegramColors.primaryText(for: foregroundColorScheme))
                     .frame(width: isPresented ? dismissButtonSize : collapsedSize,
                            height: isPresented ? dismissButtonSize : collapsedSize)
-                    .background(Color.primary.opacity(isPresented ? 0.08 : 0), in: Circle())
+                    .background(TelegramColors.primaryText(for: foregroundColorScheme).opacity(isPresented ? 0.08 : 0), in: Circle())
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -540,16 +543,15 @@ private struct ChatQuickActionFolderPanel: View {
     }
 
     private var glassOverlayColor: Color {
-        let opacity = LiquidGlassTintSetting.normalized(glassTintOpacity)
-        return colorScheme == .dark ? Color.black.opacity(opacity) : Color.white.opacity(opacity)
+        TelegramColors.glassOverlay(for: colorScheme, tintOpacity: glassTintOpacity)
     }
 
     private var glassStrokeColor: Color {
-        Color.white.opacity(colorScheme == .dark ? 0.18 : 0.28)
+        TelegramColors.glassStroke(for: foregroundColorScheme)
     }
 
     private var glassShadowColor: Color {
-        Color.black.opacity(colorScheme == .dark ? 0.3 : 0.1)
+        TelegramColors.glassShadow(for: colorScheme)
     }
 
     private func actionButton(for action: ChatQuickAction) -> some View {
@@ -568,7 +570,7 @@ private struct ChatQuickActionFolderPanel: View {
 
                 Text(action.title)
                     .font(.caption)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(TelegramColors.primaryText(for: foregroundColorScheme))
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)

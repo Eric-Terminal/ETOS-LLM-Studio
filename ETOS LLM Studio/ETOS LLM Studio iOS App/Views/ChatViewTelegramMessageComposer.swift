@@ -36,6 +36,11 @@ struct TelegramMessageComposer: View {
     let focus: FocusState<Bool>.Binding
     let availableWidth: CGFloat
     let availableHeight: CGFloat
+    var foregroundColorScheme: ColorScheme? = nil
+
+    var resolvedForegroundScheme: ColorScheme {
+        foregroundColorScheme ?? colorScheme
+    }
 
     @State private var showImagePicker = false
     @State private var showCamera = false
@@ -118,6 +123,7 @@ struct TelegramMessageComposer: View {
                         commands: slashCommandSuggestions,
                         usesLiquidGlass: viewModel.enableLiquidGlass,
                         glassTintOpacity: appConfig.liquidGlassTintOpacity,
+                        foregroundColorScheme: resolvedForegroundScheme,
                         onSelect: performSuggestedSlashCommand
                     )
                     .padding(.horizontal, 16)
@@ -408,7 +414,6 @@ struct TelegramMessageComposer: View {
         let label = Image(systemName: embeddedInCard ? "plus" : "paperclip")
             .etFont(.system(size: max(14, size * 0.45), weight: .semibold))
             .foregroundColor(composerControlIconColor)
-            .environment(\.colorScheme, colorScheme)
             .frame(width: size, height: size)
 
         if embeddedInCard {
@@ -468,7 +473,6 @@ struct TelegramMessageComposer: View {
         let label = Image(systemName: isAutoActive ? "person.2.wave.2.fill" : "person.2.wave.2")
             .etFont(.system(size: max(13, size * 0.4), weight: .semibold))
             .foregroundColor(isAutoActive ? Color.accentColor : composerControlIconColor)
-            .environment(\.colorScheme, colorScheme)
             .frame(width: size, height: size)
 
         if embeddedInCard {
@@ -814,12 +818,8 @@ struct TelegramMessageComposer: View {
             if isLiquidGlassEnabled {
                 if #available(iOS 26.0, *) {
                     Circle()
-                        .fill(Color.clear)
+                        .fill(glassOverlayColor)
                         .glassEffect(.clear.interactive(), in: Circle())
-                        .overlay(
-                            Circle()
-                                .fill(glassOverlayColor)
-                        )
                         .overlay(
                             Circle()
                                 .stroke(glassStrokeColor, lineWidth: 0.5)
@@ -860,12 +860,8 @@ struct TelegramMessageComposer: View {
             if isLiquidGlassEnabled {
                 if #available(iOS 26.0, *) {
                     shape
-                        .fill(Color.clear)
+                        .fill(glassOverlayColor)
                         .glassEffect(.clear, in: shape)
-                        .overlay(
-                            shape
-                                .fill(glassOverlayColor)
-                        )
                         .overlay(
                             shape
                                 .stroke(glassStrokeColor, lineWidth: 0.5)
@@ -901,22 +897,23 @@ struct TelegramMessageComposer: View {
     }
 
     var composerPrimaryTextColor: Color {
-        TelegramColors.primaryText(for: colorScheme)
+        TelegramColors.primaryText(for: resolvedForegroundScheme)
     }
 
     var composerSecondaryTextColor: Color {
-        TelegramColors.secondaryText(for: colorScheme)
+        TelegramColors.secondaryText(for: resolvedForegroundScheme)
     }
 
     var composerPlaceholderColor: Color {
-        TelegramColors.placeholderText(for: colorScheme)
+        TelegramColors.placeholderText(for: resolvedForegroundScheme)
     }
 
     var composerControlIconColor: Color {
-        TelegramColors.controlTint(for: colorScheme)
+        TelegramColors.controlTint(for: resolvedForegroundScheme)
     }
 
     var glassOverlayColor: Color {
+        // 玻璃底色遮罩固定跟随系统深浅外观，避免深色模式下刷出刺眼白色底板。
         TelegramColors.glassOverlay(
             for: colorScheme,
             tintOpacity: appConfig.liquidGlassTintOpacity
@@ -924,7 +921,7 @@ struct TelegramMessageComposer: View {
     }
 
     var glassStrokeColor: Color {
-        TelegramColors.glassStroke(for: colorScheme)
+        TelegramColors.glassStroke(for: resolvedForegroundScheme)
     }
 
     var glassShadowColor: Color {

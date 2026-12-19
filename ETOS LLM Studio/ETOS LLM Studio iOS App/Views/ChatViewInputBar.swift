@@ -95,7 +95,8 @@ extension ChatView {
                 slashCommandAction: performSlashCommand,
                 focus: $composerFocused,
                 availableWidth: availableSize.width,
-                availableHeight: availableSize.height
+                availableHeight: availableSize.height,
+                foregroundColorScheme: resolvedBottomChromeColorScheme
             )
         }
     }

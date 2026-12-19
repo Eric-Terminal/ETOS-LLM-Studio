@@ -15,7 +15,12 @@ struct ChatSlashCommandSuggestionPanel: View {
     let commands: [ChatSlashCommandSuggestion]
     let usesLiquidGlass: Bool
     let glassTintOpacity: Double
+    var foregroundColorScheme: ColorScheme? = nil
     let onSelect: (ChatSlashCommandSuggestion) -> Void
+
+    private var resolvedForegroundScheme: ColorScheme {
+        foregroundColorScheme ?? colorScheme
+    }
 
     private let rowHeight: CGFloat = 52
     private let maximumPanelHeight: CGFloat = 286
@@ -26,18 +31,12 @@ struct ChatSlashCommandSuggestionPanel: View {
         Group {
             if #available(iOS 26.0, *), usesLiquidGlass {
                 panelContent
-                    .environment(\.colorScheme, colorScheme)
-                    .background {
-                        shape
-                            .fill(Color.clear)
-                            .glassEffect(.clear.interactive(), in: shape)
-                            .overlay(shape.fill(glassOverlayColor))
-                            .overlay(shape.stroke(glassStrokeColor, lineWidth: 0.5))
-                            .shadow(color: glassShadowColor, radius: 6, x: 0, y: 2)
-                    }
+                    .background(shape.fill(glassOverlayColor))
+                    .glassEffect(.clear.interactive(), in: shape)
+                    .overlay(shape.stroke(glassStrokeColor, lineWidth: 0.5))
+                    .shadow(color: glassShadowColor, radius: 6, x: 0, y: 2)
             } else {
                 panelContent
-                    .environment(\.colorScheme, colorScheme)
                     .background(
                         shape
                             .fill(.ultraThinMaterial)
@@ -67,11 +66,11 @@ struct ChatSlashCommandSuggestionPanel: View {
 
                             Text(command.invocation)
                                 .etFont(.body.monospaced().weight(.semibold))
-                                .foregroundStyle(TelegramColors.primaryText(for: colorScheme))
+                                .foregroundStyle(TelegramColors.primaryText(for: resolvedForegroundScheme))
 
                             Text(command.displayDescription)
                                 .etFont(.footnote)
-                                .foregroundStyle(TelegramColors.secondaryText(for: colorScheme))
+                                .foregroundStyle(TelegramColors.secondaryText(for: resolvedForegroundScheme))
                                 .lineLimit(1)
 
                             Spacer(minLength: 0)
@@ -106,7 +105,7 @@ struct ChatSlashCommandSuggestionPanel: View {
     }
 
     private var glassStrokeColor: Color {
-        TelegramColors.glassStroke(for: colorScheme)
+        TelegramColors.glassStroke(for: resolvedForegroundScheme)
     }
 
     private var glassShadowColor: Color {

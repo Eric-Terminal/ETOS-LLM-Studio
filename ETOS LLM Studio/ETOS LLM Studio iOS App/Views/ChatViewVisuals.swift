@@ -71,7 +71,6 @@ extension ChatView {
             Text(notice.message)
                 .foregroundStyle(TelegramColors.primaryText(for: resolvedBottomChromeColorScheme))
         }
-        .environment(\.colorScheme, resolvedBottomChromeColorScheme)
         .etFont(.footnote.weight(.semibold))
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -86,7 +85,6 @@ extension ChatView {
         }
         .overlay(shape.stroke(notice.tint.opacity(0.25), lineWidth: 0.5))
         .shadow(color: scrollToBottomButtonMaterialShadowColor, radius: 8, x: 0, y: 3)
-        .environment(\.colorScheme, resolvedBottomChromeColorScheme)
     }
 
     func memoryRetryStoppedNoticeBanner(text: String) -> some View {
@@ -324,7 +322,6 @@ extension ChatView {
         Image(systemName: systemName)
             .etFont(.system(size: 16, weight: .semibold))
             .foregroundColor(scrollToBottomButtonIconColor)
-            .environment(\.colorScheme, resolvedBottomChromeColorScheme)
             .frame(width: scrollToBottomButtonSize, height: scrollToBottomButtonSize)
             .contentShape(Circle())
     }
@@ -370,8 +367,7 @@ extension ChatView {
                     Capsule()
                         .stroke(TelegramColors.glassStroke(for: resolvedTopChromeColorScheme), lineWidth: 0.5)
                 )
-                .shadow(color: TelegramColors.glassShadow(for: resolvedTopChromeColorScheme), radius: 6, x: 0, y: 2)
-                .environment(\.colorScheme, resolvedTopChromeColorScheme)
+                .shadow(color: TelegramColors.glassShadow(for: colorScheme), radius: 6, x: 0, y: 2)
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)

@@ -238,7 +238,6 @@ extension ChatView {
                 .safeAreaInset(edge: .top) {
                     if !usesSystemChatToolbar {
                         telegramNavBar
-                            .environment(\.colorScheme, resolvedTopChromeColorScheme)
                             .frame(width: chatViewportWidth)
                             .accessibilitySortPriority(4)
                     }
@@ -252,7 +251,6 @@ extension ChatView {
                         composerOnLeadingSide: composerOnLeadingSide,
                         composerBottomInset: composerBottomInset
                     )
-                    .environment(\.colorScheme, resolvedBottomChromeColorScheme)
                 }
                 .onPreferenceChange(ChatInputBarHeightPreferenceKey.self) { newHeight in
                     if chatInputBarHeight != newHeight { chatInputBarHeight = newHeight }

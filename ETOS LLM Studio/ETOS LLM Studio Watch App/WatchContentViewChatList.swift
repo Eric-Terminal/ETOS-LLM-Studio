@@ -841,6 +841,8 @@ extension ContentView {
         return profile.resolvedColorScheme(
             in: ChatBackdropLuminanceProfile.topChromeRange,
             backgroundOpacity: viewModel.resolvedBackgroundOpacity,
+            glassTintOpacity: 0.30,
+            usesClearGlass: isLiquidGlassEnabled,
             systemColorScheme: colorScheme
         )
     }
@@ -853,22 +855,19 @@ extension ContentView {
         return profile.resolvedColorScheme(
             in: ChatBackdropLuminanceProfile.bottomComposerRange,
             backgroundOpacity: viewModel.resolvedBackgroundOpacity,
+            glassTintOpacity: isLiquidGlassEnabled ? 0.0 : 0.30,
+            usesClearGlass: isLiquidGlassEnabled,
             systemColorScheme: colorScheme
         )
     }
 
     var inputFillColor: Color {
-        guard viewModel.enableBackground else { return Color(white: 0.3) }
-        return resolvedWatchInputColorScheme == .dark
-            ? Color.black.opacity(0.32)
-            : Color.white.opacity(0.68)
+        // 维持 watchOS 原生深色半透底衬，不反刷为突兀白色底板。
+        viewModel.enableBackground ? Color.black.opacity(0.3) : Color(white: 0.3)
     }
 
     var historyLoadButtonFillColor: Color {
-        guard viewModel.enableBackground else { return Color(white: 0.3) }
-        return resolvedWatchTopColorScheme == .dark
-            ? Color.black.opacity(0.32)
-            : Color.white.opacity(0.68)
+        viewModel.enableBackground ? Color.black.opacity(0.3) : Color(white: 0.3)
     }
 
     var historyLoadButtonStrokeColor: Color {

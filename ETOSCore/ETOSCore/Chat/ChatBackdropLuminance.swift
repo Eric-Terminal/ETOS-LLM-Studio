@@ -4,7 +4,8 @@
 // ETOS LLM Studio
 //
 // 聊天背景壁纸的后台低分辨率亮度剖面采样与类 Home Indicator 前景明暗自适应判定。
-// 图像解码与像素统计仅在后台线程生成轻量一维行剖面；UI 层通过 O(1) 区间合成读取局部 ColorScheme。
+// 图像解码与像素统计仅在后台线程生成轻量一维行剖面；
+// UI 层保持系统原有的玻璃底色材质不变，仅按透过「画布 + 壁纸 + 玻璃遮罩」三层合成后的真实屏幕明度自适应切换前景文字与图标深浅。
 // ============================================================================
 
 import CoreGraphics
@@ -14,11 +15,11 @@ import SwiftUI
 import AVFoundation
 #endif
 
-/// 壁纸局部区域的明暗基调。
+/// 壁纸与玻璃合成后的局部衬底明暗基调。
 public enum ChatBackdropTone: String, Sendable, Equatable {
-    /// 背景偏亮（如雪景、浅色插画），前景控件应采用深色墨水（`.light` ColorScheme）。
+    /// 合成衬底偏亮（如高不透明度雪景 + 低底色浓度清玻璃），前景文字/图标应采用深色墨水（`.light`）。
     case lightBackdrop
-    /// 背景偏暗（如夜空、深色壁纸），前景控件应采用浅色文字（`.dark` ColorScheme）。
+    /// 合成衬底偏暗（如夜空、暗调壁纸或高浓度深色玻璃），前景文字/图标应采用浅色文字（`.dark`）。
     case darkBackdrop
 
     public var preferredForegroundColorScheme: ColorScheme {
@@ -31,23 +32,23 @@ public enum ChatBackdropTone: String, Sendable, Equatable {
     }
 }
 
-/// 壁纸从顶到底的 64 级一维亮度与覆盖度剖面（固定小于 2 KB，主线程 O(1) 读取）。
+/// 壁纸从顶到底的 64 级一维屏幕 sRGB 明度与覆盖度剖面（固定小于 2 KB，主线程 O(1) 读取）。
 public struct ChatBackdropLuminanceProfile: Sendable, Equatable {
     public struct RowSample: Sendable, Equatable {
-        /// 该水平采样带内壁纸像素的平均线性相对亮度（Rec.709，0...1）。
-        public let meanLinearLuminance: Double
-        /// 该水平采样带横向分块的上四分位线性相对亮度（0...1），用于防范局部高亮白块吞字。
-        public let highlightLinearLuminance: Double
+        /// 该水平采样带内壁纸像素的平均 sRGB 感知明度（0...1，直接对应屏幕帧缓冲 Alpha 混合空间）。
+        public let meanSRGBLightness: Double
+        /// 该水平采样带横向分块的上四分位 sRGB 感知明度（0...1），用于防范局部高亮白块吞字。
+        public let highlightSRGBLightness: Double
         /// 该水平采样带被壁纸像素覆盖的平均不透明度（0...1，`fit` 留白区为 0）。
         public let coverage: Double
 
         public init(
-            meanLinearLuminance: Double,
-            highlightLinearLuminance: Double,
+            meanSRGBLightness: Double,
+            highlightSRGBLightness: Double,
             coverage: Double
         ) {
-            self.meanLinearLuminance = min(max(meanLinearLuminance, 0), 1)
-            self.highlightLinearLuminance = min(max(highlightLinearLuminance, 0), 1)
+            self.meanSRGBLightness = min(max(meanSRGBLightness, 0), 1)
+            self.highlightSRGBLightness = min(max(highlightSRGBLightness, 0), 1)
             self.coverage = min(max(coverage, 0), 1)
         }
     }
@@ -62,10 +63,10 @@ public struct ChatBackdropLuminanceProfile: Sendable, Equatable {
     /// 键盘弹起时输入栏上移后的采样带（屏幕中部偏下 38%...64%）。
     public static let keyboardRaisedComposerRange: ClosedRange<Double> = 0.38...0.64
 
-    /// 暗转亮阈值（感知明度 >= 0.55 时切换为深色前景 `.light`）。
-    public static let darkToLightThreshold: Double = 0.55
-    /// 亮转暗阈值（感知明度 <= 0.45 时切换为浅色前景 `.dark`）。
-    public static let lightToDarkThreshold: Double = 0.45
+    /// 暗转亮阈值（透过玻璃后的屏幕合成 sRGB 明度 >= 0.60 时，将浅色白字切换为深色墨水 `.light`）。
+    public static let darkToLightThreshold: Double = 0.60
+    /// 亮转暗阈值（透过玻璃后的屏幕合成 sRGB 明度 <= 0.42 时，将深色黑字切换为浅色白字 `.dark`）。
+    public static let lightToDarkThreshold: Double = 0.42
 
     public let rows: [RowSample]
 
@@ -73,11 +74,7 @@ public struct ChatBackdropLuminanceProfile: Sendable, Equatable {
         self.rows = rows
     }
 
-    /// 在后台线程将壁纸位图降采样为 `32×64` sRGB 网格并生成一维亮度剖面。
-    /// - Parameters:
-    ///   - cgImage: 已准备或原始的壁纸 `CGImage`。
-    ///   - fillsBounds: `true` 表示 `aspectFill` 铺满视口，`false` 表示 `aspectFit` 居中缩放。
-    ///   - viewportAspectRatio: 视口宽高比（`width / height`）。若位图已按目标视口裁剪好可传 `nil`。
+    /// 在后台线程将壁纸位图降采样为 `32×64` sRGB 网格并生成一维明度剖面。
     public static func analyze(
         cgImage: CGImage,
         fillsBounds: Bool = true,
@@ -134,9 +131,9 @@ public struct ChatBackdropLuminanceProfile: Sendable, Equatable {
         // CoreGraphics 位图内存第 0 行对应画布顶部（top），第 height - 1 行对应画布底部（bottom）。
         for row in 0..<height {
             let rowOffset = row * bytesPerRow
-            var weightedLumSum = 0.0
+            var weightedLightnessSum = 0.0
             var alphaSum = 0.0
-            var bucketLumSums = [Double](repeating: 0, count: bucketCount)
+            var bucketLightnessSums = [Double](repeating: 0, count: bucketCount)
             var bucketAlphaSums = [Double](repeating: 0, count: bucketCount)
 
             for col in startX..<endX {
@@ -154,35 +151,35 @@ public struct ChatBackdropLuminanceProfile: Sendable, Equatable {
                 let r = min(max(pr / alpha, 0), 1)
                 let g = min(max(pg / alpha, 0), 1)
                 let b = min(max(pb / alpha, 0), 1)
-                let linearY = 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b)
+                // 直接在屏幕帧缓冲 sRGB 空间计算感知明度，与 SwiftUI `.opacity(...)` 硬件混合严格一致。
+                let srgbLuma = 0.2126 * r + 0.7152 * g + 0.0722 * b
 
-                weightedLumSum += linearY * alpha
-                bucketLumSums[bucketIndex] += linearY * alpha
+                weightedLightnessSum += srgbLuma * alpha
+                bucketLightnessSums[bucketIndex] += srgbLuma * alpha
             }
 
             let columnCount = Double(endX - startX)
             let coverage = alphaSum / max(1, columnCount)
-            let meanLinearY = alphaSum > 1e-4 ? (weightedLumSum / alphaSum) : 0
+            let meanLuma = alphaSum > 1e-4 ? (weightedLightnessSum / alphaSum) : 0
 
             var bucketMeans: [Double] = []
             bucketMeans.reserveCapacity(bucketCount)
             for i in 0..<bucketCount where bucketAlphaSums[i] > 1e-4 {
-                bucketMeans.append(bucketLumSums[i] / bucketAlphaSums[i])
+                bucketMeans.append(bucketLightnessSums[i] / bucketAlphaSums[i])
             }
             bucketMeans.sort()
-            let highlightLinearY: Double
+            let highlightLuma: Double
             if bucketMeans.isEmpty {
-                highlightLinearY = meanLinearY
+                highlightLuma = meanLuma
             } else {
-                // 取排序后约 75% 分位子块（4 块中的第 3 块，下标 min(count - 1, count * 3 / 4)）。
                 let highlightIndex = min(bucketMeans.count - 1, (bucketMeans.count * 3) / 4)
-                highlightLinearY = bucketMeans[highlightIndex]
+                highlightLuma = bucketMeans[highlightIndex]
             }
 
             rowSamples.append(
                 RowSample(
-                    meanLinearLuminance: meanLinearY,
-                    highlightLinearLuminance: highlightLinearY,
+                    meanSRGBLightness: meanLuma,
+                    highlightSRGBLightness: highlightLuma,
                     coverage: coverage
                 )
             )
@@ -192,7 +189,7 @@ public struct ChatBackdropLuminanceProfile: Sendable, Equatable {
     }
 
     #if !os(watchOS)
-    /// 提取视频壁纸首帧并在后台生成一维亮度剖面，避免播放期逐帧采样耗电。
+    /// 提取视频壁纸首帧并在后台生成一维明度剖面，避免播放期逐帧采样耗电。
     public static func analyzeVideo(
         at url: URL,
         fillsBounds: Bool = true,
@@ -221,16 +218,25 @@ public struct ChatBackdropLuminanceProfile: Sendable, Equatable {
     }
     #endif
 
-    /// 计算指定垂直区间（0 为屏幕顶部，1 为屏幕底部）叠加系统画布底色后的有效感知明度（0...1）。
+    /// 计算「系统底色画布 + 壁纸层 + 系统同向玻璃遮罩层」三层 Alpha 混合后，文字正下方的真实屏幕明度（0...1）。
     public func effectivePerceptualLightness(
         in verticalRange: ClosedRange<Double>,
         backgroundOpacity: Double,
+        glassTintOpacity: Double = 0,
+        usesClearGlass: Bool = true,
         systemColorScheme: ColorScheme
     ) -> Double {
-        let clampedOpacity = min(max(backgroundOpacity.isFinite ? backgroundOpacity : 0, 0), 1)
-        let canvasLinearY = systemColorScheme == .dark ? 0.02 : 0.96
-        guard !rows.isEmpty, clampedOpacity > 0.001 else {
-            return pow(canvasLinearY, 1.0 / 2.2)
+        let clampedWallOpacity = min(max(backgroundOpacity.isFinite ? backgroundOpacity : 0, 0), 1)
+        let clampedTintOpacity = min(max(glassTintOpacity.isFinite ? glassTintOpacity : 0, 0), 1)
+        // 非清玻璃（如 ultraThinMaterial）自身带有系统同向毛玻璃底衬，叠加在用户 tintOpacity 之上。
+        let materialBaseAlpha = usesClearGlass ? 0.0 : 0.32
+        let effectiveGlassAlpha = 1.0 - (1.0 - materialBaseAlpha) * (1.0 - clampedTintOpacity)
+
+        let canvasLuma = systemColorScheme == .dark ? 0.02 : 0.96
+        let glassTintLuma = systemColorScheme == .dark ? 0.0 : 1.0
+
+        guard !rows.isEmpty, clampedWallOpacity > 0.001 else {
+            return canvasLuma * (1.0 - effectiveGlassAlpha) + glassTintLuma * effectiveGlassAlpha
         }
 
         let lowerRatio = min(max(verticalRange.lowerBound, 0), 1)
@@ -238,36 +244,41 @@ public struct ChatBackdropLuminanceProfile: Sendable, Equatable {
         let startIndex = min(rows.count - 1, max(0, Int((lowerRatio * Double(rows.count)).rounded(.down))))
         let endIndex = min(rows.count - 1, max(startIndex, Int((upperRatio * Double(rows.count)).rounded(.up)) - 1))
 
-        var compositedLinearSum = 0.0
+        var compositedSum = 0.0
         var count = 0
         for index in startIndex...endIndex {
             let row = rows[index]
-            let representativeWallY = row.meanLinearLuminance * 0.65 + row.highlightLinearLuminance * 0.35
-            let effectiveAlpha = clampedOpacity * row.coverage
-            let compositedY = canvasLinearY * (1.0 - effectiveAlpha) + representativeWallY * effectiveAlpha
-            compositedLinearSum += compositedY
+            let representativeWallLuma = row.meanSRGBLightness * 0.70 + row.highlightSRGBLightness * 0.30
+            let wallAlpha = clampedWallOpacity * row.coverage
+            let afterWallLuma = canvasLuma * (1.0 - wallAlpha) + representativeWallLuma * wallAlpha
+            let afterGlassLuma = afterWallLuma * (1.0 - effectiveGlassAlpha) + glassTintLuma * effectiveGlassAlpha
+            compositedSum += afterGlassLuma
             count += 1
         }
 
-        let meanLinearY = count > 0 ? (compositedLinearSum / Double(count)) : canvasLinearY
-        return pow(min(max(meanLinearY, 0), 1), 1.0 / 2.2)
+        let meanLuma = count > 0 ? (compositedSum / Double(count)) : canvasLuma
+        return min(max(meanLuma, 0), 1)
     }
 
-    /// 结合迟滞防抖阈值，解析该局部区域应采用的前景 `ColorScheme`（`.light` 表示深色文字，`.dark` 表示浅色文字）。
+    /// 解析悬浮控件应采用的【前景文字/图标】明暗方案（玻璃底色本身始终维持 `systemColorScheme` 不反转）。
     public func resolvedColorScheme(
         in verticalRange: ClosedRange<Double>,
         backgroundOpacity: Double,
+        glassTintOpacity: Double = 0,
+        usesClearGlass: Bool = true,
         systemColorScheme: ColorScheme,
         previousColorScheme: ColorScheme? = nil
     ) -> ColorScheme {
-        let clampedOpacity = min(max(backgroundOpacity.isFinite ? backgroundOpacity : 0, 0), 1)
-        guard !rows.isEmpty, clampedOpacity > 0.02 else {
+        let clampedWallOpacity = min(max(backgroundOpacity.isFinite ? backgroundOpacity : 0, 0), 1)
+        guard !rows.isEmpty, clampedWallOpacity > 0.02 else {
             return systemColorScheme
         }
 
         let lightness = effectivePerceptualLightness(
             in: verticalRange,
-            backgroundOpacity: clampedOpacity,
+            backgroundOpacity: clampedWallOpacity,
+            glassTintOpacity: glassTintOpacity,
+            usesClearGlass: usesClearGlass,
             systemColorScheme: systemColorScheme
         )
         let anchor = previousColorScheme ?? systemColorScheme
@@ -277,15 +288,8 @@ public struct ChatBackdropLuminanceProfile: Sendable, Equatable {
         case .light:
             return lightness <= Self.lightToDarkThreshold ? .dark : .light
         @unknown default:
-            return lightness >= 0.50 ? .light : .dark
+            return lightness >= 0.51 ? .light : .dark
         }
-    }
-
-    private static func srgbToLinear(_ component: Double) -> Double {
-        if component <= 0.04045 {
-            return component / 12.92
-        }
-        return pow((component + 0.055) / 1.055, 2.4)
     }
 
     private static func resolvedDrawRect(
@@ -305,26 +309,21 @@ public struct ChatBackdropLuminanceProfile: Sendable, Equatable {
         }
 
         let imageAspect = imageWidth / imageHeight
-        // 先在归一化视口坐标系（宽 = viewportAspect, 高 = 1.0）计算投影，再线性映射到 32×64 采样画布。
         let scaleX: Double
         let scaleY: Double
         if fillsBounds {
             if imageAspect > viewportAspect {
-                // 图片更宽：高度对齐 1.0，水平超出并居中裁切
                 scaleY = 1.0
                 scaleX = imageAspect / viewportAspect
             } else {
-                // 图片更高：宽度对齐 1.0，垂直超出并居中裁切
                 scaleX = 1.0
                 scaleY = viewportAspect / imageAspect
             }
         } else {
             if imageAspect > viewportAspect {
-                // 图片更宽：宽度贴边 1.0，上下留白
                 scaleX = 1.0
                 scaleY = viewportAspect / imageAspect
             } else {
-                // 图片更高：高度贴边 1.0，左右留白
                 scaleY = 1.0
                 scaleX = imageAspect / viewportAspect
             }
