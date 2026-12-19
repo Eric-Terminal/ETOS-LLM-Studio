@@ -243,7 +243,7 @@ nonisolated struct ChatPresentationBuilder: Sendable {
             speech: options.speechMessageID == message.id ? options.speech : .idle,
             versionIndex: versions?.currentIndex ?? message.getCurrentVersionIndex(),
             versionCount: versions?.totalCount ?? message.getAllVersions().count,
-            attemptID: versions?.currentAttemptID, requestDate: date, duration: message.responseMetrics?.totalResponseDuration,
+            attemptID: versions?.currentAttemptID, requestDate: date,
             usage: message.tokenUsage, cost: cost, canRetry: retry, canCopy: !message.content.isEmpty
         )
     }

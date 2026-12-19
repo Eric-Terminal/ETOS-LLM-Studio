@@ -98,13 +98,6 @@ final class ChatMessageActionCell: ChatMessageListCell {
                 }, for: .touchUpInside)
             }
             bar.addArrangedSubview(button)
-            if value == .requestTime, let duration = actions.duration {
-                let title = String(format: NSLocalizedString("耗时 %d ms", comment: ""), Int((duration * 1_000).rounded()))
-                let elapsed = ChatCellStyle.label(title, style: .caption2, lines: 1)
-                elapsed.font = .monospacedDigitSystemFont(ofSize: 11.5 * scale, weight: .medium)
-                elapsed.textColor = tint.withAlphaComponent(0.85)
-                bar.addArrangedSubview(elapsed)
-            }
         }
         if row?.interaction.allowsMenu == true {
             let more = ChatCellStyle.button(NSLocalizedString("更多", comment: ""), icon: "ellipsis", iconOnly: true) {

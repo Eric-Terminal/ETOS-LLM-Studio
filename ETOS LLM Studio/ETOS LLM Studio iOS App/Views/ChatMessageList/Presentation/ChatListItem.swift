@@ -55,7 +55,6 @@ nonisolated struct ChatMessageActions: Hashable, Sendable {
     let versionCount: Int
     let attemptID: UUID?
     let requestDate: Date?
-    let duration: TimeInterval?
     let usage: MessageTokenUsage?
     let cost: MessageCostEstimate?
     let canRetry: Bool

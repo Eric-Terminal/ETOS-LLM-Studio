@@ -652,4 +652,58 @@ struct ChatMessageListRenderingTests {
             #expect(settledCellAttrs.frame.width < 140)
         }
     }
+
+    @Test("消息功能栏请求时间项仅展示请求时刻，不附加额外毫秒耗时标签")
+    func messageActionBarRequestTimeOmitsMillisecondDurationLabel() throws {
+        let startedAt = Date(timeIntervalSince1970: 1_766_145_600)
+        let completedAt = startedAt.addingTimeInterval(15.991)
+        var assistant = ChatMessage(role: .assistant, content: "回复内容")
+        assistant.requestedAt = startedAt
+        assistant.responseMetrics = MessageResponseMetrics(
+            requestStartedAt: startedAt,
+            responseCompletedAt: completedAt,
+            totalResponseDuration: 15.991
+        )
+
+        var options = ChatPresentationOptions()
+        options.environment.actionBar = MessageActionBarConfiguration(
+            assistantItems: [.requestTime],
+            userItems: [],
+            assistantAlignment: .leading,
+            userAlignment: .trailing
+        )
+        let snapshot = ChatPresentationBuilder(
+            source: ChatMessageListSnapshot(messages: [assistant], sessionID: UUID()),
+            options: options
+        ).build()
+
+        let listLayout = ChatMessageListLayout(decorationViewClass: ChatBubbleGroupDecorationView.self)
+        listLayout.apply(snapshot)
+        let owner = ChatMessageListCells(layout: listLayout, settings: ChatCellSettings())
+
+        let actionIndex = try #require(snapshot.indexByItemID[.messageActionBar(assistant.id)])
+        let attrs = try #require(
+            listLayout.layoutAttributesForItem(at: IndexPath(item: actionIndex, section: 0)) as? ChatMessageCellAttributes
+        )
+        let cell = ChatMessageActionCell(frame: attrs.frame)
+        cell.bind(snapshot.items[actionIndex], using: owner, attributes: attrs)
+
+        func collectLabels(in root: UIView) -> [String] {
+            var texts: [String] = []
+            if let button = root as? UIButton, let title = button.configuration?.title, !title.isEmpty {
+                texts.append(title)
+            } else if let label = root as? UILabel, let value = label.text, !value.isEmpty {
+                texts.append(value)
+            }
+            for child in root.subviews {
+                texts.append(contentsOf: collectLabels(in: child))
+            }
+            return texts
+        }
+
+        let visibleTexts = collectLabels(in: cell.contentView)
+        let expectedTime = startedAt.formatted(date: .omitted, time: .shortened)
+        #expect(visibleTexts.contains(expectedTime))
+        #expect(!visibleTexts.contains { $0.contains("ms") })
+    }
 }
