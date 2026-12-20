@@ -105,6 +105,7 @@ extension ChatView {
                 .frame(width: navBarIconSize, height: navBarIconSize),
             strokeColor: TelegramColors.glassStroke(
                 for: resolvedTopChromeColorScheme,
+                systemScheme: colorScheme,
                 emphasized: isSessionPickerPresented
             ),
             lineWidth: 0.6
@@ -119,7 +120,10 @@ extension ChatView {
                 .etFont(.system(size: 17, weight: .semibold))
                 .foregroundColor(TelegramColors.primaryText(for: resolvedTopChromeColorScheme))
                 .frame(width: navBarIconSize, height: navBarIconSize),
-            strokeColor: TelegramColors.glassStroke(for: resolvedTopChromeColorScheme),
+            strokeColor: TelegramColors.glassStroke(
+                for: resolvedTopChromeColorScheme,
+                systemScheme: colorScheme
+            ),
             lineWidth: 0.5
         )
             .contentShape(Circle())
@@ -142,6 +146,7 @@ extension ChatView {
                 .stroke(
                     TelegramColors.glassStroke(
                         for: resolvedTopChromeColorScheme,
+                        systemScheme: colorScheme,
                         emphasized: isModelPickerPresented
                     ),
                     lineWidth: 0.6

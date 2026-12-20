@@ -351,7 +351,10 @@ struct ChatView: View {
         )
     }
     var scrollToBottomButtonMaterialStrokeColor: Color {
-        TelegramColors.glassStroke(for: resolvedBottomChromeColorScheme)
+        TelegramColors.glassStroke(
+            for: resolvedBottomChromeColorScheme,
+            systemScheme: colorScheme
+        )
     }
     var scrollToBottomButtonMaterialShadowColor: Color {
         TelegramColors.glassShadow(for: colorScheme)

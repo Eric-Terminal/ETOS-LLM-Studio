@@ -818,8 +818,12 @@ struct TelegramMessageComposer: View {
             if isLiquidGlassEnabled {
                 if #available(iOS 26.0, *) {
                     Circle()
-                        .fill(glassOverlayColor)
+                        .fill(Color.clear)
                         .glassEffect(.clear.interactive(), in: Circle())
+                        .overlay(
+                            Circle()
+                                .fill(glassOverlayColor)
+                        )
                         .overlay(
                             Circle()
                                 .stroke(glassStrokeColor, lineWidth: 0.5)
@@ -860,8 +864,12 @@ struct TelegramMessageComposer: View {
             if isLiquidGlassEnabled {
                 if #available(iOS 26.0, *) {
                     shape
-                        .fill(glassOverlayColor)
+                        .fill(Color.clear)
                         .glassEffect(.clear, in: shape)
+                        .overlay(
+                            shape
+                                .fill(glassOverlayColor)
+                        )
                         .overlay(
                             shape
                                 .stroke(glassStrokeColor, lineWidth: 0.5)
@@ -921,7 +929,10 @@ struct TelegramMessageComposer: View {
     }
 
     var glassStrokeColor: Color {
-        TelegramColors.glassStroke(for: resolvedForegroundScheme)
+        TelegramColors.glassStroke(
+            for: resolvedForegroundScheme,
+            systemScheme: colorScheme
+        )
     }
 
     var glassShadowColor: Color {

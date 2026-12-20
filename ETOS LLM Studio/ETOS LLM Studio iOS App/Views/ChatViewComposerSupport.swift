@@ -14,62 +14,65 @@ enum AudioRecorderEntryMode {
     case speechInput
 }
 
-/// 将局部自适应明暗方案同步给底层 UITextView / UITextField，阻断 Liquid Glass `.clear` 容器篡改输入文字颜色。
+/// 将局部自适应前景字色同步给底层 UITextView / UITextField，防止清玻璃容器或展开态切换将输入文字重置为白色。
 struct ComposerEditorAppearanceSync: UIViewRepresentable {
     let colorScheme: ColorScheme
+    var presentationToken: Int = 0
 
     func makeUIView(context: Context) -> ProbeView {
         let view = ProbeView()
         view.isUserInteractionEnabled = false
         view.isHidden = true
-        view.apply(colorScheme: colorScheme)
+        view.apply(colorScheme: colorScheme, presentationToken: presentationToken)
         return view
     }
 
     func updateUIView(_ uiView: ProbeView, context: Context) {
-        uiView.apply(colorScheme: colorScheme)
+        uiView.apply(colorScheme: colorScheme, presentationToken: presentationToken)
     }
 
     final class ProbeView: UIView {
         private var targetScheme: ColorScheme = .light
-        private var appliedScheme: ColorScheme?
+        private var lastPresentationToken: Int = 0
         private weak var trackedEditor: UIView?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            synchronizeIfNeeded()
+            synchronizeIfNeeded(scheduleFollowUp: true)
         }
 
         override func didMoveToSuperview() {
             super.didMoveToSuperview()
-            synchronizeIfNeeded()
+            synchronizeIfNeeded(scheduleFollowUp: true)
         }
 
-        func apply(colorScheme: ColorScheme) {
+        func apply(colorScheme: ColorScheme, presentationToken: Int = 0) {
+            let presentationChanged = lastPresentationToken != presentationToken
+            let schemeChanged = targetScheme != colorScheme
             targetScheme = colorScheme
-            synchronizeIfNeeded()
+            lastPresentationToken = presentationToken
+            synchronizeIfNeeded(scheduleFollowUp: presentationChanged || schemeChanged)
         }
 
-        private func synchronizeIfNeeded() {
+        private func synchronizeIfNeeded(scheduleFollowUp: Bool) {
             guard window != nil else { return }
-            let editor = trackedEditor?.window != nil ? trackedEditor : locateEditor()
-            guard let editor else {
-                // 首帧挂载时同级 UITextView 可能尚未插入父容器，延迟到下一主循环补齐一次。
+            if let editor = trackedEditor?.window != nil ? trackedEditor : locateEditor() {
+                applyStyleIfNeeded(to: editor)
+            }
+            if scheduleFollowUp || trackedEditor == nil {
+                // 同轮 SwiftUI 更新中兄弟 TextEditor 可能稍后覆写 textColor（如胶囊切换为多行展开态），下一主循环复核一次。
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.window != nil, let resolved = self.locateEditor() else { return }
-                    self.applyStyle(to: resolved)
+                    guard let self, self.window != nil else { return }
+                    guard let resolved = self.trackedEditor?.window != nil ? self.trackedEditor : self.locateEditor() else {
+                        return
+                    }
+                    self.applyStyleIfNeeded(to: resolved)
                 }
-                return
             }
-            if trackedEditor === editor, appliedScheme == targetScheme {
-                return
-            }
-            applyStyle(to: editor)
         }
 
-        private func applyStyle(to editor: UIView) {
+        private func applyStyleIfNeeded(to editor: UIView) {
             trackedEditor = editor
-            appliedScheme = targetScheme
             let inkColor = TelegramColors.primaryTextUIColor(for: targetScheme)
 
             if let textView = editor as? UITextView {
@@ -80,7 +83,8 @@ struct ComposerEditorAppearanceSync: UIViewRepresentable {
                     textView.textColor = inkColor
                 }
                 // 避开输入法拼音预编辑态，防止打断正在组合的 markedText。
-                if textView.markedTextRange == nil {
+                if textView.markedTextRange == nil,
+                   (textView.typingAttributes[.foregroundColor] as? UIColor) != inkColor {
                     var typing = textView.typingAttributes
                     typing[.foregroundColor] = inkColor
                     textView.typingAttributes = typing

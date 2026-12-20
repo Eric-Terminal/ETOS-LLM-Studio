@@ -105,7 +105,10 @@ struct ChatSlashCommandSuggestionPanel: View {
     }
 
     private var glassStrokeColor: Color {
-        TelegramColors.glassStroke(for: resolvedForegroundScheme)
+        TelegramColors.glassStroke(
+            for: resolvedForegroundScheme,
+            systemScheme: colorScheme
+        )
     }
 
     private var glassShadowColor: Color {

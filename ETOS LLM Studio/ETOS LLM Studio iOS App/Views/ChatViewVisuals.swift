@@ -77,14 +77,14 @@ extension ChatView {
         .background {
             if #available(iOS 26.0, *), isLiquidGlassEnabled {
                 shape
-                    .fill(scrollToBottomButtonMaterialOverlayColor)
+                    .fill(Color.primary.opacity(0.04))
                     .glassEffect(.clear, in: shape)
             } else {
                 shape.fill(.ultraThinMaterial)
             }
         }
         .overlay(shape.stroke(notice.tint.opacity(0.25), lineWidth: 0.5))
-        .shadow(color: scrollToBottomButtonMaterialShadowColor, radius: 8, x: 0, y: 3)
+        .shadow(color: Color.black.opacity(0.1), radius: 8, x: 0, y: 3)
     }
 
     func memoryRetryStoppedNoticeBanner(text: String) -> some View {
@@ -365,7 +365,13 @@ extension ChatView {
                 }
                 .overlay(
                     Capsule()
-                        .stroke(TelegramColors.glassStroke(for: resolvedTopChromeColorScheme), lineWidth: 0.5)
+                        .stroke(
+                            TelegramColors.glassStroke(
+                                for: resolvedTopChromeColorScheme,
+                                systemScheme: colorScheme
+                            ),
+                            lineWidth: 0.5
+                        )
                 )
                 .shadow(color: TelegramColors.glassShadow(for: colorScheme), radius: 6, x: 0, y: 2)
                 .contentShape(Capsule())

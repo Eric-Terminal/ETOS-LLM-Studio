@@ -313,6 +313,7 @@ extension TelegramMessageComposer {
                 }
             }
             .padding()
+            .foregroundStyle(composerPrimaryTextColor, composerSecondaryTextColor)
         }
         .scrollIndicators(.hidden)
         .frame(height: adaptiveRequestControlsPanelHeight)
@@ -372,7 +373,10 @@ extension TelegramMessageComposer {
                 .scrollDisabled(adaptivePresentation != .expandedText)
                 .background {
                     ChatSendSourceAnchor(id: .text)
-                    ComposerEditorAppearanceSync(colorScheme: resolvedForegroundScheme)
+                    ComposerEditorAppearanceSync(
+                        colorScheme: resolvedForegroundScheme,
+                        presentationToken: adaptivePresentation == .expandedText ? 1 : 0
+                    )
                 }
                 // 折叠态补足垂直留白，让单行文字在 44pt 胶囊内保持视觉居中。
                 .padding(.vertical, adaptivePresentation == .expandedText ? 8 : 4)

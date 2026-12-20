@@ -52,14 +52,25 @@ enum TelegramColors {
         return scheme == .dark ? Color.black.opacity(opacity) : Color.white.opacity(opacity)
     }
 
-    static func glassStroke(for scheme: ColorScheme, emphasized: Bool = false) -> Color {
-        scheme == .dark
-            ? Color.white.opacity(emphasized ? 0.35 : 0.20)
-            : Color.black.opacity(emphasized ? 0.18 : 0.10)
+    static func glassStroke(
+        for foregroundScheme: ColorScheme,
+        systemScheme: ColorScheme? = nil,
+        emphasized: Bool = false
+    ) -> Color {
+        let baseScheme = systemScheme ?? foregroundScheme
+        // 未发生跨明暗前景翻转时完全保留原版白色高光细描边；仅在极亮透明底翻转为深色字时改用微暗描边勾勒轮廓。
+        if foregroundScheme == .light && baseScheme == .dark {
+            return Color.black.opacity(emphasized ? 0.18 : 0.10)
+        }
+        return Color.white.opacity(
+            baseScheme == .dark
+                ? (emphasized ? 0.35 : 0.18)
+                : (emphasized ? 0.35 : 0.28)
+        )
     }
 
     static func glassShadow(for scheme: ColorScheme) -> Color {
-        Color.black.opacity(scheme == .dark ? 0.30 : 0.11)
+        Color.black.opacity(scheme == .dark ? 0.30 : 0.10)
     }
 }
 

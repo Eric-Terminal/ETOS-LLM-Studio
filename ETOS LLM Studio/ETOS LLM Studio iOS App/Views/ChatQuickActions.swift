@@ -547,7 +547,10 @@ private struct ChatQuickActionFolderPanel: View {
     }
 
     private var glassStrokeColor: Color {
-        TelegramColors.glassStroke(for: foregroundColorScheme)
+        TelegramColors.glassStroke(
+            for: foregroundColorScheme,
+            systemScheme: colorScheme
+        )
     }
 
     private var glassShadowColor: Color {
