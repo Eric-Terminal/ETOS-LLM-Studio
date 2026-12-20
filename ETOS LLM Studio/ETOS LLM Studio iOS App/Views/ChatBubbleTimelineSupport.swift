@@ -27,6 +27,7 @@ struct AssistantTimelineStepShell<Content: View>: View {
     let extendsLineThroughContent: Bool
     let lineTopExtension: CGFloat
     let lineBottomExtension: CGFloat
+    let showsIcon: Bool
     private let content: Content
 
     init(
@@ -46,6 +47,7 @@ struct AssistantTimelineStepShell<Content: View>: View {
         extendsLineThroughContent: Bool = false,
         lineTopExtension: CGFloat = 0,
         lineBottomExtension: CGFloat = 0,
+        showsIcon: Bool = true,
         @ViewBuilder content: () -> Content
     ) {
         self.iconName = iconName
@@ -64,17 +66,23 @@ struct AssistantTimelineStepShell<Content: View>: View {
         self.extendsLineThroughContent = extendsLineThroughContent
         self.lineTopExtension = lineTopExtension
         self.lineBottomExtension = lineBottomExtension
+        self.showsIcon = showsIcon
         self.content = content()
     }
 
     var body: some View {
         HStack(alignment: .top, spacing: contentSpacing) {
-            Image(systemName: iconName)
-                .etFont(.system(size: iconSize, weight: .semibold))
-                .foregroundStyle(iconColor)
-                .frame(width: iconFrameSize, height: iconFrameSize)
-                .padding(.top, iconTopPadding)
-                .frame(width: iconColumnWidth)
+            if showsIcon {
+                Image(systemName: iconName)
+                    .etFont(.system(size: iconSize, weight: .semibold))
+                    .foregroundStyle(iconColor)
+                    .frame(width: iconFrameSize, height: iconFrameSize)
+                    .padding(.top, iconTopPadding)
+                    .frame(width: iconColumnWidth)
+            } else {
+                Color.clear
+                    .frame(width: iconColumnWidth, height: 1)
+            }
 
             content
                 .padding(.vertical, contentVerticalPadding)
@@ -89,7 +97,8 @@ struct AssistantTimelineStepShell<Content: View>: View {
                 lineTopExtension: lineTopExtension,
                 lineBottomExtension: lineBottomExtension,
                 iconTopY: lineTopY,
-                iconBottomY: lineBottomY
+                iconBottomY: lineBottomY,
+                showsIcon: showsIcon
             )
                 .stroke(lineColor, style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
                 .frame(width: iconColumnWidth)
@@ -106,10 +115,20 @@ struct AssistantTimelineLineShape: Shape {
     let lineBottomExtension: CGFloat
     let iconTopY: CGFloat
     let iconBottomY: CGFloat
+    var showsIcon: Bool = true
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
         let x = rect.midX
+        if !showsIcon {
+            let startY = isFirst ? rect.minY : (rect.minY - lineTopExtension)
+            let endY = (extendsLineThroughContent || !isLast) ? (rect.maxY + lineBottomExtension) : rect.maxY
+            if endY > startY {
+                path.move(to: CGPoint(x: x, y: startY))
+                path.addLine(to: CGPoint(x: x, y: endY))
+            }
+            return path
+        }
         if !isFirst {
             path.move(to: CGPoint(x: x, y: rect.minY - lineTopExtension))
             path.addLine(to: CGPoint(x: x, y: rect.minY + iconTopY))

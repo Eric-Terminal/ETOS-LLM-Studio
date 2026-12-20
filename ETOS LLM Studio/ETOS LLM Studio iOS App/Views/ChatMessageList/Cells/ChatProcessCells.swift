@@ -127,54 +127,69 @@ class ChatProcessCell: ChatMessageListCell {
         parent.addArrangedSubview(button)
     }
 
-    func timeline(icon: String, above: Bool, below: Bool, tint: UIColor? = nil) -> UIStackView {
+    func timeline(icon: String?, above: Bool, below: Bool, tint: UIColor? = nil) -> UIStackView {
         let content = UIStackView()
         content.axis = .vertical
         content.spacing = 4
         let rail = UIView()
         rail.widthAnchor.constraint(equalToConstant: ChatCellStyle.timelineWidth - 4).isActive = true
-        let minHeight = rail.heightAnchor.constraint(greaterThanOrEqualToConstant: 28)
-        minHeight.priority = .defaultHigh
-        minHeight.isActive = true
-
-        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
-        let iconView = UIImageView(image: UIImage(systemName: icon, withConfiguration: symbolConfig))
-        iconView.tintColor = tint ?? ink.withAlphaComponent(0.72)
-        iconView.contentMode = .center
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        rail.addSubview(iconView)
-        NSLayoutConstraint.activate([
-            iconView.centerXAnchor.constraint(equalTo: rail.centerXAnchor),
-            iconView.topAnchor.constraint(equalTo: rail.topAnchor, constant: 6),
-            iconView.widthAnchor.constraint(equalToConstant: 18),
-            iconView.heightAnchor.constraint(equalToConstant: 18)
-        ])
 
         let lineColor = ink.withAlphaComponent(0.18)
-        if above {
-            let line = UIView()
-            line.backgroundColor = lineColor
-            line.layer.cornerRadius = 0.5
-            line.translatesAutoresizingMaskIntoConstraints = false
-            rail.addSubview(line)
+        let bottomSpan = item?.spacingAfter ?? 6
+
+        if let icon {
+            let minHeight = rail.heightAnchor.constraint(greaterThanOrEqualToConstant: 26)
+            minHeight.priority = .defaultHigh
+            minHeight.isActive = true
+
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+            let iconView = UIImageView(image: UIImage(systemName: icon, withConfiguration: symbolConfig))
+            iconView.tintColor = tint ?? ink.withAlphaComponent(0.72)
+            iconView.contentMode = .center
+            iconView.translatesAutoresizingMaskIntoConstraints = false
+            rail.addSubview(iconView)
             NSLayoutConstraint.activate([
-                line.centerXAnchor.constraint(equalTo: iconView.centerXAnchor),
-                line.widthAnchor.constraint(equalToConstant: 1),
-                line.topAnchor.constraint(equalTo: rail.topAnchor, constant: -4),
-                line.bottomAnchor.constraint(equalTo: iconView.topAnchor, constant: -4)
+                iconView.centerXAnchor.constraint(equalTo: rail.centerXAnchor),
+                iconView.topAnchor.constraint(equalTo: rail.topAnchor, constant: 4),
+                iconView.widthAnchor.constraint(equalToConstant: 18),
+                iconView.heightAnchor.constraint(equalToConstant: 18)
             ])
-        }
-        if below {
+
+            if above {
+                let line = UIView()
+                line.backgroundColor = lineColor
+                line.translatesAutoresizingMaskIntoConstraints = false
+                rail.addSubview(line)
+                NSLayoutConstraint.activate([
+                    line.centerXAnchor.constraint(equalTo: iconView.centerXAnchor),
+                    line.widthAnchor.constraint(equalToConstant: 1),
+                    line.topAnchor.constraint(equalTo: rail.topAnchor),
+                    line.bottomAnchor.constraint(equalTo: iconView.topAnchor, constant: -2)
+                ])
+            }
+            if below {
+                let line = UIView()
+                line.backgroundColor = lineColor
+                line.translatesAutoresizingMaskIntoConstraints = false
+                rail.addSubview(line)
+                NSLayoutConstraint.activate([
+                    line.centerXAnchor.constraint(equalTo: iconView.centerXAnchor),
+                    line.widthAnchor.constraint(equalToConstant: 1),
+                    line.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 3),
+                    line.bottomAnchor.constraint(equalTo: rail.bottomAnchor, constant: bottomSpan)
+                ])
+            }
+        } else if above || below {
+            // 相连的后续思考分片不重复渲染小灯泡，直接用连续竖线无缝贯通上下段落。
             let line = UIView()
             line.backgroundColor = lineColor
-            line.layer.cornerRadius = 0.5
             line.translatesAutoresizingMaskIntoConstraints = false
             rail.addSubview(line)
             NSLayoutConstraint.activate([
-                line.centerXAnchor.constraint(equalTo: iconView.centerXAnchor),
+                line.centerXAnchor.constraint(equalTo: rail.centerXAnchor),
                 line.widthAnchor.constraint(equalToConstant: 1),
-                line.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: 4),
-                line.bottomAnchor.constraint(equalTo: rail.bottomAnchor, constant: 4)
+                line.topAnchor.constraint(equalTo: rail.topAnchor),
+                line.bottomAnchor.constraint(equalTo: rail.bottomAnchor, constant: below ? bottomSpan : 0)
             ])
         }
         let line = ChatCellStyle.row([rail, content], spacing: 4)
@@ -567,6 +582,45 @@ class ChatProcessCell: ChatMessageListCell {
         }, for: .touchUpInside)
         return button
     }
+    func hasNextMergedProcessStep(for item: ChatListItem, groupID: String) -> Bool {
+        guard let snapshot, let index = snapshot.indexByItemID[item.id] else {
+            return item.segment?.endsGroup != true
+        }
+        let nextIndex = index + 1
+        guard snapshot.items.indices.contains(nextIndex) else { return false }
+        if case .mergedProcessStep(_, let nextGroupID, _, _) = snapshot.items[nextIndex].id {
+            return nextGroupID == groupID
+        }
+        return false
+    }
+
+    func hasPreviousInlineTimelineItem(for item: ChatListItem) -> Bool {
+        guard let snapshot, let index = snapshot.indexByItemID[item.id] else {
+            return item.segment?.startsGroup != true
+        }
+        let prevIndex = index - 1
+        guard snapshot.items.indices.contains(prevIndex) else { return false }
+        let prev = snapshot.items[prevIndex]
+        guard prev.messageID == item.messageID else { return false }
+        switch prev.kind {
+        case .inlineReasoning, .toolCallItem: return true
+        default: return false
+        }
+    }
+
+    func hasNextInlineTimelineItem(for item: ChatListItem) -> Bool {
+        guard let snapshot, let index = snapshot.indexByItemID[item.id] else {
+            return item.segment?.endsGroup != true
+        }
+        let nextIndex = index + 1
+        guard snapshot.items.indices.contains(nextIndex) else { return false }
+        let next = snapshot.items[nextIndex]
+        guard next.messageID == item.messageID else { return false }
+        switch next.kind {
+        case .inlineReasoning, .toolCallItem: return true
+        default: return false
+        }
+    }
 }
 
 @MainActor
@@ -639,16 +693,21 @@ final class ChatProcessStepCell: ChatProcessCell {
         if group.sourceTurns.indices.contains(number - 1), group.sourceTurns[number - 1].id == source {
             selectedTurn = group.sourceTurns[number - 1]
         }
+        let hasNextStep = hasNextMergedProcessStep(for: item, groupID: groupID)
         switch content {
         case .reasoning(let part):
-            let parent = timeline(icon: "lightbulb", above: true, below: item.segment?.endsGroup != true)
+            let parent = timeline(
+                icon: part.showsIcon ? "lightbulb" : nil,
+                above: true,
+                below: hasNextStep
+            )
             reasoning(part, in: parent, showsHeader: false)
         case .tool(let value):
             let status = toolStatus(for: value)
             let parent = timeline(
                 icon: "wrench.and.screwdriver",
                 above: true,
-                below: item.segment?.endsGroup != true,
+                below: hasNextStep,
                 tint: UIColor(status.accentColor)
             )
             tool(value, in: parent)
@@ -660,8 +719,16 @@ final class ChatProcessStepCell: ChatProcessCell {
 final class ChatReasoningBlockCell: ChatProcessCell {
     override func configure(_ item: ChatListItem) {
         guard case .inlineReasoning(let part) = item.kind, case .inlineReasoning(_, let index) = item.id else { return }
-        let parent = timeline(icon: "lightbulb", above: index > 0 || row?.timelineFromPrevious == true,
-                              below: item.segment?.endsGroup != true || row?.timelineToNext == true)
+        let connectsAbove = index > 0
+            || hasPreviousInlineTimelineItem(for: item)
+            || (item.segment?.startsGroup == true && row?.timelineFromPrevious == true)
+        let connectsBelow = hasNextInlineTimelineItem(for: item)
+            || (item.segment?.endsGroup == true && row?.timelineToNext == true)
+        let parent = timeline(
+            icon: part.showsIcon ? "lightbulb" : nil,
+            above: connectsAbove,
+            below: connectsBelow
+        )
         reasoning(part, in: parent, showsHeader: index == 0)
     }
 }
@@ -671,10 +738,16 @@ final class ChatToolCallCell: ChatProcessCell {
     override func configure(_ item: ChatListItem) {
         guard case .toolCallItem(let value) = item.kind else { return }
         let status = toolStatus(for: value)
-        let parent = timeline(icon: "wrench.and.screwdriver",
-                              above: item.segment?.startsGroup != true || row?.timelineFromPrevious == true,
-                              below: item.segment?.endsGroup != true || row?.timelineToNext == true,
-                              tint: UIColor(status.accentColor))
+        let connectsAbove = hasPreviousInlineTimelineItem(for: item)
+            || (item.segment?.startsGroup == true && row?.timelineFromPrevious == true)
+        let connectsBelow = hasNextInlineTimelineItem(for: item)
+            || (item.segment?.endsGroup == true && row?.timelineToNext == true)
+        let parent = timeline(
+            icon: "wrench.and.screwdriver",
+            above: connectsAbove,
+            below: connectsBelow,
+            tint: UIColor(status.accentColor)
+        )
         tool(value, in: parent)
     }
 }

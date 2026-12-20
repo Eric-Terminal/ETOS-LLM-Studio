@@ -262,6 +262,11 @@ struct MergedProcessDisclosureView: View {
             ForEach(Array(group.steps.enumerated()), id: \.element.id) { index, step in
                 let isFirst = index == 0
                 let isLast = index == total - 1
+                let previousIsReasoning: Bool = {
+                    guard index > 0 else { return false }
+                    if case .reasoning = group.steps[index - 1].kind { return true }
+                    return false
+                }()
                 switch step.kind {
                 case .reasoning(let text, _, let completedAt, _, _, let stepStreaming):
                     AssistantTimelineStepShell(
@@ -278,7 +283,8 @@ struct MergedProcessDisclosureView: View {
                         lineBottomY: 19,
                         isFirst: isFirst,
                         isLast: isLast,
-                        extendsLineThroughContent: !isLast
+                        extendsLineThroughContent: !isLast,
+                        showsIcon: !previousIsReasoning
                     ) {
                         reasoningStepContent(
                             step: step,

@@ -164,9 +164,14 @@ struct MacMergedProcessView: View {
 
     private var stepsList: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(presentation.steps) { step in
+            ForEach(Array(presentation.steps.enumerated()), id: \.element.id) { index, step in
+                let previousIsReasoning: Bool = {
+                    guard index > 0 else { return false }
+                    if case .reasoning = presentation.steps[index - 1].kind { return true }
+                    return false
+                }()
                 HStack(alignment: .top, spacing: 8) {
-                    stepLeadingIndicator(for: step)
+                    stepLeadingIndicator(for: step, hidesRepeatedBulb: previousIsReasoning)
                         .frame(width: 16, alignment: .center)
                         .padding(.top, 2)
 
@@ -188,12 +193,19 @@ struct MacMergedProcessView: View {
     }
 
     @ViewBuilder
-    private func stepLeadingIndicator(for step: MacMessagePresentation.MergedProcessStep) -> some View {
+    private func stepLeadingIndicator(
+        for step: MacMessagePresentation.MergedProcessStep,
+        hidesRepeatedBulb: Bool
+    ) -> some View {
         switch step.kind {
         case .reasoning:
-            Image(systemName: "lightbulb")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            if hidesRepeatedBulb {
+                Color.clear.frame(height: 1)
+            } else {
+                Image(systemName: "lightbulb")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         case .tool(let call):
             Image(systemName: "wrench.and.screwdriver")
                 .font(.caption)

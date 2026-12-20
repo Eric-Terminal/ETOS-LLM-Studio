@@ -441,6 +441,7 @@ nonisolated struct ChatPresentationBuilder: Sendable {
         )
         var pieces = [Piece(.mergedProcessHeader(host, groupID: group.id), .mergedProcessHeader(header))]
         guard disclosure == .expanded else { return pieces }
+        var previousStepWasReasoning = false
         for step in group.steps {
             let message = step.sourceMessage
             let contents: [ChatProcessStepContent]
@@ -448,10 +449,13 @@ nonisolated struct ChatPresentationBuilder: Sendable {
             case .reasoning(let value, let start, let end, let duration, let summary, let streaming):
                 contents = reasoningParts(
                     value, source: message, disclosure: .expanded, started: start, completed: end,
-                    duration: duration, summary: summary, live: streaming
+                    duration: duration, summary: summary, live: streaming,
+                    showsLeadingIcon: !previousStepWasReasoning
                 ).map(ChatProcessStepContent.reasoning)
+                previousStepWasReasoning = true
             case .toolCall(let call):
                 contents = [.tool(tool(call, from: message, input: input))]
+                previousStepWasReasoning = false
             @unknown default: continue
             }
             for (part, content) in contents.enumerated() {
@@ -466,7 +470,8 @@ nonisolated struct ChatPresentationBuilder: Sendable {
 
     private func reasoningParts(
         _ value: String, source message: ChatMessage, disclosure: ChatDisclosure, started: Date?,
-        completed: Date?, duration: TimeInterval?, summary: String?, live: Bool
+        completed: Date?, duration: TimeInterval?, summary: String?, live: Bool,
+        showsLeadingIcon: Bool = true
     ) -> [ChatReasoningPart] {
         let markdown = disclosure == .expanded && environment.enableMarkdown
             && !ChatReasoningRenderPolicy.shouldSuppressReasoningContentRender(message: message, isStreaming: live)
@@ -483,7 +488,8 @@ nonisolated struct ChatPresentationBuilder: Sendable {
             ChatReasoningPart(
                 disclosure: disclosure, fragment: fragments.isEmpty ? nil : fragments[index],
                 previewHeight: environment.previewHeight, title: options.thinkingTitles[message.id],
-                summary: summary, startedAt: started, completedAt: completed, fallbackDuration: duration, streaming: live
+                summary: summary, startedAt: started, completedAt: completed, fallbackDuration: duration,
+                streaming: live, showsIcon: showsLeadingIcon && index == 0
             )
         }
     }
@@ -492,6 +498,10 @@ nonisolated struct ChatPresentationBuilder: Sendable {
         switch piece.kind {
         case .markdownBlock(let fragment), .codeBlock(let fragment), .userMessage(let fragment, _, _):
             return fragment.part == 0 ? 6 : 0
+        case .inlineReasoning(let part):
+            return (part.fragment?.part ?? 0) == 0 ? 6 : 0
+        case .mergedProcessStep(_, _, .reasoning(let part)):
+            return (part.fragment?.part ?? 0) == 0 ? 6 : 0
         default: return 6
         }
     }

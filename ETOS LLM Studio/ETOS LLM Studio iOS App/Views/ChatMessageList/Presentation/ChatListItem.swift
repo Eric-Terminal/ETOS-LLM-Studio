@@ -90,6 +90,7 @@ nonisolated struct ChatReasoningPart: Hashable, Sendable {
     let completedAt: Date?
     let fallbackDuration: TimeInterval?
     let streaming: Bool
+    var showsIcon = true
 }
 
 nonisolated struct ChatToolPresentation: Hashable, Sendable {

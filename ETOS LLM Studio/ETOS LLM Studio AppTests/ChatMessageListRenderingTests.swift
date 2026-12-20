@@ -706,4 +706,111 @@ struct ChatMessageListRenderingTests {
         #expect(visibleTexts.contains(expectedTime))
         #expect(!visibleTexts.contains { $0.contains("ms") })
     }
+
+    @Test("连续思考段落与相邻思考步骤仅在首部渲染单个小灯泡，工具间隔后恢复新灯泡")
+    func connectedReasoningTimelineShowsSingleLeadingBulb() throws {
+        let call1 = InternalToolCall(id: "tool-1", toolName: "linux_shell", arguments: "{}", result: "执行失败")
+        let turn1 = ChatMessage(role: .assistant, content: "", toolCalls: [call1])
+        let toolResult1 = ChatMessage(role: .tool, content: "执行失败", toolCalls: [call1])
+        let turn2 = ChatMessage(
+            role: .assistant,
+            content: "",
+            reasoningContent: "**Executing initial conversation history summary**\n\nI am now processing the complete conversation history."
+        )
+        let call2 = InternalToolCall(id: "tool-2", toolName: "linux_shell", arguments: "{}", result: "执行完成")
+        let turn3 = ChatMessage(
+            role: .assistant,
+            content: "",
+            reasoningContent: "**Computing precise lunar calendar date**\n\nI am executing JavaScript code to determine the lunar date.",
+            toolCalls: [call2]
+        )
+        let toolResult2 = ChatMessage(role: .tool, content: "执行完成", toolCalls: [call2])
+        let host = ChatMessage(
+            role: .assistant,
+            content: "正式回复结论",
+            reasoningContent: "**Finalizing diary card**\n\nPolishing final response."
+        )
+
+        let sessionID = UUID()
+        let source = ChatMessageListSnapshot(
+            messages: [turn1, toolResult1, turn2, turn3, toolResult2, host],
+            sessionID: sessionID,
+            mergeReasoningAndToolCalls: true
+        )
+        let group = try #require(source.mergedProcessSnapshot.hostPresentations[host.id]?.leadingGroup)
+
+        var builder = ChatPresentationBuilder(source: source)
+        builder.options.mergesProcesses = true
+        builder.options.processDisclosure[group.id] = .expanded
+        let snapshot = builder.build()
+
+        let stepIndices = snapshot.items.indices.filter { index in
+            if case .mergedProcessStep = snapshot.items[index].kind { return true }
+            return false
+        }
+        // 步骤顺序：tool1 (1) + turn2 思考两段 (2) + turn3 相连思考两段 (2) + tool2 (1) + host 思考两段 (2) = 8 项
+        #expect(stepIndices.count == 8)
+
+        let reasoningIconFlags: [Bool] = stepIndices.compactMap { index in
+            guard case .mergedProcessStep(_, _, .reasoning(let part)) = snapshot.items[index].kind else { return nil }
+            return part.showsIcon
+        }
+        // 前四段连续思考仅最顶部第一段显示灯泡；被 tool2 隔开后，新一轮思考首段重新显示灯泡、续段隐藏。
+        #expect(reasoningIconFlags == [true, false, false, false, true, false])
+
+        let listLayout = ChatMessageListLayout(decorationViewClass: ChatBubbleGroupDecorationView.self)
+        listLayout.apply(snapshot)
+        let owner = ChatMessageListCells(layout: listLayout, settings: ChatCellSettings())
+
+        func inspectTimelineRail(at itemIndex: Int) throws -> (icons: Int, lines: Int) {
+            let attrs = try #require(
+                listLayout.layoutAttributesForItem(at: IndexPath(item: itemIndex, section: 0)) as? ChatMessageCellAttributes
+            )
+            let cell = ChatProcessStepCell(frame: attrs.frame)
+            cell.bind(snapshot.items[itemIndex], using: owner, attributes: attrs)
+            let rowStack = try #require(cell.stack.arrangedSubviews.first as? UIStackView)
+            let rail = try #require(rowStack.arrangedSubviews.first)
+            let icons = rail.subviews.filter { $0 is UIImageView }.count
+            let lines = rail.subviews.filter { !($0 is UIImageView) }.count
+            return (icons, lines)
+        }
+
+        // 第 1 段思考（紧跟 tool1 之后）：1 个小灯泡 + 上下两段连接线
+        let leadingReasoningRail = try inspectTimelineRail(at: stepIndices[1])
+        #expect(leadingReasoningRail.icons == 1)
+        #expect(leadingReasoningRail.lines == 2)
+
+        // 紧邻的后续 3 段思考（含同条思考正文段落与下一轮相连思考标题/正文）：0 个小灯泡 + 1 条连续贯通竖线
+        for continuationOffset in [2, 3, 4] {
+            let continuationRail = try inspectTimelineRail(at: stepIndices[continuationOffset])
+            #expect(continuationRail.icons == 0)
+            #expect(continuationRail.lines == 1)
+        }
+
+        // tool2 之后的新一轮思考首段：重新渲染 1 个小灯泡
+        let resumedReasoningRail = try inspectTimelineRail(at: stepIndices[6])
+        #expect(resumedReasoningRail.icons == 1)
+        #expect(resumedReasoningRail.lines == 2)
+
+        // 合并过程框末尾的思考续段（下方紧接正式回复 Markdown）：0 个小灯泡 + 1 条收尾竖线，且不越界视为仍有下一步
+        let trailingContinuationCell = ChatProcessStepCell(frame: .zero)
+        let trailingIndex = stepIndices[7]
+        let trailingAttrs = try #require(
+            listLayout.layoutAttributesForItem(at: IndexPath(item: trailingIndex, section: 0)) as? ChatMessageCellAttributes
+        )
+        trailingContinuationCell.bind(snapshot.items[trailingIndex], using: owner, attributes: trailingAttrs)
+        #expect(!trailingContinuationCell.hasNextMergedProcessStep(for: snapshot.items[trailingIndex], groupID: group.id))
+
+        // 非合并模式下，单条多段内联思考展开后同样仅首段显示小灯泡
+        let standaloneSource = ChatMessageListSnapshot(messages: [turn2], sessionID: sessionID, mergeReasoningAndToolCalls: false)
+        var standaloneBuilder = ChatPresentationBuilder(source: standaloneSource)
+        standaloneBuilder.options.mergesProcesses = false
+        standaloneBuilder.options.reasoningDisclosure[turn2.id] = .expanded
+        let standaloneSnapshot = standaloneBuilder.build()
+        let inlineParts: [ChatReasoningPart] = standaloneSnapshot.items.compactMap { item in
+            if case .inlineReasoning(let part) = item.kind { return part }
+            return nil
+        }
+        #expect(inlineParts.map(\.showsIcon) == [true, false])
+    }
 }
