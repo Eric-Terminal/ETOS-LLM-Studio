@@ -225,26 +225,32 @@ extension ChatService {
         return newTemporarySession
     }
 
+    @MainActor
     public static func recordAppDidEnterBackground(at date: Date = Date()) {
-        AppConfigStore.persistSynchronously(
-            .real(date.timeIntervalSince1970),
-            for: .lastAppBackgroundedAt,
-            quickSync: false
-        )
+        // 场景切换要及时交还主线程给系统截图。先更新快照，落盘由已有的后台配置写入与刷新流程完成。
+        AppConfigStore.shared.write(.lastAppBackgroundedAt, date.timeIntervalSince1970)
     }
 
+    @MainActor
     @discardableResult
     public func openNewSessionIfRestoreWindowExpired(at date: Date = Date()) -> Bool {
-        let behavior = Self.storedLaunchSessionBehavior()
+        // 快速切回前台时写入可能尚未结束。冷启动仍由 resolveInitialSession 读取持久化记录。
+        let behavior = LaunchSessionPolicy.behavior(
+            restoreLastSession: AppConfigStore.boolValue(for: .restoreLastSessionOnLaunch),
+            onlyIfRecent: AppConfigStore.boolValue(for: .restoreLastSessionOnlyIfRecent)
+        )
         guard behavior == .restoreIfRecent else { return false }
 
-        let restoreWindowMinutes = Persistence.readAppConfigInteger(
-            key: AppConfigKey.restoreLastSessionWithinMinutes.rawValue
-        ) ?? LaunchSessionPolicy.defaultRestoreWindowMinutes
+        let lastBackgroundedAt: Date?
+        if case .real(let timestamp) = AppConfigStore.cachedValue(for: .lastAppBackgroundedAt), timestamp > 0 {
+            lastBackgroundedAt = Date(timeIntervalSince1970: timestamp)
+        } else {
+            lastBackgroundedAt = nil
+        }
         let shouldRestore = LaunchSessionPolicy.shouldRestoreLastSession(
             behavior: behavior,
-            lastBackgroundedAt: Self.storedLastBackgroundedAt(),
-            restoreWindowMinutes: restoreWindowMinutes,
+            lastBackgroundedAt: lastBackgroundedAt,
+            restoreWindowMinutes: AppConfigStore.integerValue(for: .restoreLastSessionWithinMinutes),
             referenceDate: date
         )
         guard !shouldRestore else { return false }

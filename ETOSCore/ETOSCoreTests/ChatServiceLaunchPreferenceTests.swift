@@ -145,6 +145,33 @@ struct ChatServiceLaunchPreferenceTests {
         #expect(service.currentSessionSubject.value?.isTemporary == true)
     }
 
+    @MainActor
+    @Test("切后台先更新内存时间，快速返回无需等待写入，刷新后可供冷启动读取")
+    func backgroundTimeIsAvailableBeforeFlush() async throws {
+        let config = AppConfigStore.shared
+        await config.waitForPersistentStoreLoaded()
+        let (snapshot, restoreDefaults) = prepareIsolatedState()
+        defer {
+            restoreDefaults()
+            restoreSessions(snapshot)
+        }
+        let service = ChatService()
+        let session = service.createSavedSession(name: "快速返回")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        try #require(Persistence.writeAppConfig(key: restoreKey, integer: 1, typeHint: AppConfigKey.restoreLastSessionOnLaunch.typeHint))
+        try #require(Persistence.writeAppConfig(key: recentOnlyKey, integer: 1, typeHint: AppConfigKey.restoreLastSessionOnlyIfRecent.typeHint))
+        try #require(Persistence.writeAppConfig(key: restoreWindowKey, integer: 15))
+        try #require(Persistence.writeAppConfig(key: lastBackgroundedAtKey, real: now.timeIntervalSince1970 - 3600))
+
+        ChatService.recordAppDidEnterBackground(at: now)
+        #expect(config.value(for: .lastAppBackgroundedAt) == .real(now.timeIntervalSince1970))
+        #expect(!service.openNewSessionIfRestoreWindowExpired(at: now.addingTimeInterval(1)))
+        #expect(service.currentSessionSubject.value?.id == session.id)
+        await config.flushPendingWrites()
+        #expect(Persistence.readAppConfigReal(key: lastBackgroundedAtKey) == now.timeIntervalSince1970)
+        #expect(service.openNewSessionIfRestoreWindowExpired(at: now.addingTimeInterval(901)))
+    }
+
     @Test("恢复期限输入会归一化为正整数")
     func restoreWindowDraftIsNormalized() {
         #expect(LaunchSessionPolicy.resolvedRestoreWindowMinutes(from: "30", fallback: 15) == 30)

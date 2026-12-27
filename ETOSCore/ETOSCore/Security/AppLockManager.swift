@@ -234,7 +234,8 @@ public final class AppLockManager: ObservableObject {
     public func handleSceneDidEnterBackground() {
         guard isEnabled else {
             backgroundEnteredAt = nil
-            state = .disabled
+            // 根视图与锁屏窗口都观察此状态，截图期间避免重复发布相同值。
+            if state != .disabled { state = .disabled }
             return
         }
         backgroundEnteredAt = now()
@@ -243,7 +244,7 @@ public final class AppLockManager: ObservableObject {
     public func handleSceneDidBecomeActive() {
         guard isEnabled else {
             backgroundEnteredAt = nil
-            state = .disabled
+            if state != .disabled { state = .disabled }
             return
         }
         guard let backgroundEnteredAt else { return }

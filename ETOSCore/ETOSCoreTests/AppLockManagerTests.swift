@@ -4,6 +4,7 @@
 // 应用级锁状态机测试。
 // ============================================================================
 
+import Combine
 import Foundation
 import Testing
 @testable import ETOSCore
@@ -115,6 +116,20 @@ struct AppLockManagerTests {
         }
         #expect(AppConfigStore.shared.appLockEnabled == false)
         #expect(manager.state == .disabled)
+    }
+
+    @Test("应用锁已关闭时，切换前后台不重复刷新根视图")
+    func disabledLockDoesNotRepublishOnSceneChanges() {
+        let manager = AppLockManager(credentialStore: InMemoryAppLockCredentialStore())
+        var changes = 0
+        let subscription = manager.$state.dropFirst().sink { _ in changes += 1 }
+        defer { subscription.cancel() }
+
+        manager.handleSceneDidEnterBackground()
+        manager.handleSceneDidBecomeActive()
+
+        #expect(manager.state == .disabled)
+        #expect(changes == 0)
     }
 
     @Test("后台超过超时时间后会重新锁定")
