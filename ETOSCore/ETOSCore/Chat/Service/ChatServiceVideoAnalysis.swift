@@ -58,6 +58,13 @@ extension ChatService {
         guard let targetSessionID = sessionID ?? currentSessionSubject.value?.id else {
             throw VideoAnalysisError.attachmentMissing
         }
+        let result = try await analyzeStoredVideo(fileName: fileName, sessionID: targetSessionID)
+        await persistVideoAnalysisResult(result, messageID: messageID, sessionID: targetSessionID)
+        return result
+    }
+
+    /// 解析与回写分开，避免压缩为了提取文字而修改来源会话。
+    func analyzeStoredVideo(fileName: String, sessionID: UUID) async throws -> VideoAnalysisResult {
         guard let model = resolveSelectedVideoAnalysisModel() else {
             throw VideoAnalysisError.modelNotConfigured
         }
@@ -65,13 +72,7 @@ extension ChatService {
             throw VideoAnalysisError.attachmentMissing
         }
 
-        let result = try await analyzeVideoAttachment(
-            attachment,
-            using: model,
-            sessionID: targetSessionID
-        )
-        await persistVideoAnalysisResult(result, messageID: messageID, sessionID: targetSessionID)
-        return result
+        return try await analyzeVideoAttachment(attachment, using: model, sessionID: sessionID)
     }
 
     func analyzeVideoAttachment(

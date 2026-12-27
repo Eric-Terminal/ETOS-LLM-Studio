@@ -13,10 +13,10 @@ public enum GuideContextCompressionKnowledge {
             怎么使用“压缩为续聊”：
             • 入口位置：Mac 在聊天输入框旁点击“压缩为续聊”，iPhone 和 Apple Watch 从聊天快捷菜单点开（临时对话、空白新会话或模型正在回复时无法发起压缩）。
             • 三个可调选项：
-              1. 保留最近轮次（可选 0、2、4、6、10 轮）：这些最近消息会原封不动带入新对话，更早的消息则合并提炼为一段摘要。
+              1. 保留最近轮次（可选 0、2、4、6、10 轮）：最近几轮的文字和工具调用会按原文保留，更早的消息会合并为一段摘要。
               2. 压缩模型：可设为“自动选择”（依次尝试来源会话的首选模型 → 全局主聊天模型 → 第一个可用聊天模型），也可手动指定某个已启用的聊天模型。注意：只要你手动选定了模型，请求就会严格发给该模型；如果它停用或失效会直接报错提醒，不自动改用其他账户。iPhone 和 Apple Watch 从模型列表或向导返回时会保留你刚改好的选择，手表同时显示模型名与提供商，方便区分同名模型。
               3. 额外侧重点（可留空）：告诉模型在总结时特别保留哪些关键细节（例如代码约束、角色设定或待办结论）。
-            • 附件处理说明：如果历史消息里包含语音、图片、视频或文档，系统会先提取其中的可读内容再一起总结；此时附件识别仍可能使用独立的视觉、语音或视频模型，不一定等同于最终写摘要的聊天模型。若遇到无法读取的附件会明确提示，不会悄悄忽略。
+            • 语音、图片、视频和文档会尽量提取为文字。附件识别仍可能使用独立的视觉、语音或视频模型。无法读取的附件会跳过，消息正文和其他可读内容仍会参与压缩。即使保留最近几轮，续聊也只带入提取到的文字。原文件留在原会话，需要时可以回去查看或重新发送。
 
             原对话与续聊会话之间的跳转管理：
             • 创建成功后，原对话会在压缩分界处显示跳往续聊的入口（若分界消息已被删改，入口会移到对话顶部）；续聊会话顶部则可以一键跳回来源对话，并随时点开查看摘要全文、保留的原话以及工具调用参数与结果。
@@ -36,10 +36,10 @@ public enum GuideContextCompressionKnowledge {
             How to set up a continuation:
             • Where to start: click Compress to Continue beside the composer on Mac, or open it from the chat quick actions menu on iPhone and Apple Watch (unavailable in Temporary Chats, empty chats or while a reply is actively streaming).
             • Three options you can customize:
-              1. Retained rounds (0, 2, 4, 6 or 10): keeps those latest exchanges verbatim while summarizing older history.
+              1. Retained rounds (0, 2, 4, 6 or 10): keeps the text and tool calls from the latest exchanges verbatim while summarizing older history.
               2. Compression model: choose Automatic (tries the source chat's preferred model → global main chat model → first available chat model) or pick a specific enabled model. Manual choices are strict—if the selected model is disabled or unavailable, compression reports an error and never switches accounts behind your back. iPhone and Apple Watch preserve edits when returning from the model picker or guide, and Apple Watch labels show both model and provider names so identical model names stay clear.
               3. Optional focus: tell the model what details matter most to preserve, such as code decisions, constraints or character state.
-            • Attachments in history: readable audio, images, video and files are extracted before summarizing, reporting an error if an attachment cannot be read instead of silently dropping it. Attachment recognition may still use separate vision, speech or video models rather than the final summary model.
+            • The app tries to extract text from voice messages, images, videos and documents. Attachment recognition may still use separate vision, speech or video models. Unreadable attachments are skipped. The message text and other readable content are still included. Only extracted text carries over, even in retained rounds. The original files stay in the source chat, where you can view or resend them.
 
             Navigating between source and continuation chats:
             • The original chat shows a jump link right at the compression point (or at the top if that message is no longer visible), while the continuation chat lets you jump back to the source and inspect the summary, retained messages and literal tool call records anytime.

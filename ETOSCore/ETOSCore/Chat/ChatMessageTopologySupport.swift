@@ -116,9 +116,10 @@ public enum ChatConversationTurnSupport {
 public enum ChatMessageAtomicContentSupport {
     private static let attachmentPlaceholders: Set<String> = [
         "[语音消息]", "[語音訊息]", "[Audio]", "[音声メッセージ]", "[Mensaje de audio]", "[Message audio]", "[رسالة صوتية]", "[Аудиосообщение]",
+        "[Voice message]", "[Voz Mensaje]", "[Voix Message]", "[الصوت رسالة]", "[Голосовое сообщение]",
         "[图片]", "[圖片]", "[Image]", "[画像]", "[Imagen]", "[صورة]", "[Изображение]",
         "[文件]", "[檔案]", "[File]", "[ファイル]", "[Archivo]", "[Fichier]", "[ملف]", "[Файл]",
-        "[视频]", "[影片]", "[Video]", "[ビデオ]", "[Vídeo]", "[Vidéo]", "[فيديو]", "[Видео]"
+        "[视频]", "[影片]", "[Video]", "[ビデオ]", "[動画]", "[Vídeo]", "[Vidéo]", "[فيديو]", "[Видео]"
     ]
 
     public static func atomized(_ message: ChatMessage) -> [ChatMessage] {
@@ -129,21 +130,11 @@ public enum ChatMessageAtomicContentSupport {
             + fileFileNames.count
         guard attachmentCount > 0 else { return [message] }
 
-        let trimmedContent = message.content.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hasSubstantiveContent = !trimmedContent.isEmpty
-            && !attachmentPlaceholders.contains(trimmedContent)
-        let hasCorePayload = hasSubstantiveContent
+        let hasCorePayload = hasSubstantiveContent(message.content)
             || !(message.reasoningContent ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !(message.toolCalls ?? []).isEmpty
             || message.role == .error
-        let isUserAudioTranscription = message.role == .user
-            && message.audioFileName != nil
-            && imageFileNames.isEmpty
-            && fileFileNames.isEmpty
-            && message.reasoningContent == nil
-            && (message.toolCalls ?? []).isEmpty
-
-        guard attachmentCount > 1 || (hasCorePayload && !isUserAudioTranscription) else {
+        guard attachmentCount > 1 || (hasCorePayload && !isStandaloneUserAudio(message)) else {
             return [message]
         }
 
@@ -210,6 +201,20 @@ public enum ChatMessageAtomicContentSupport {
         attachmentPlaceholders.contains(
             content.trimmingCharacters(in: .whitespacesAndNewlines)
         )
+    }
+
+    static func hasSubstantiveContent(_ content: String) -> Bool {
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !trimmed.isEmpty && !attachmentPlaceholders.contains(trimmed)
+    }
+
+    static func isStandaloneUserAudio(_ message: ChatMessage) -> Bool {
+        message.role == .user
+            && message.audioFileName != nil
+            && (message.imageFileNames ?? []).isEmpty
+            && (message.fileFileNames ?? []).isEmpty
+            && message.reasoningContent == nil
+            && (message.toolCalls ?? []).isEmpty
     }
 
     private static func attachmentComponent(

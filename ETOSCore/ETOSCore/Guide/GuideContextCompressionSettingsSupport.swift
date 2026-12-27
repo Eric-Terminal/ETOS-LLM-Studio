@@ -2,7 +2,7 @@ import SwiftUI
 
 public enum GuideContextCompressionSettingsSupport {
     public static var modelRoutingHelp: String {
-        NSLocalizedString("context_compression.model_routing", value: "Automatic selection uses this conversation's preferred model, then the main chat model or the first available chat model. A manually selected model will not be replaced if it becomes unavailable. Attachment recognition may use other models.", comment: "压缩模型选择规则")
+        NSLocalizedString("context_compression.model_routing", value: "Automatic selection uses this conversation's preferred model, then the main chat model or the first available chat model. A manually selected model will not be replaced if it becomes unavailable. Other models may process attachments. Only extracted text carries over. Unreadable attachments are skipped.", comment: "压缩模型选择规则与附件处理方式")
     }
 
     @MainActor

@@ -5231,7 +5231,7 @@
 "{partial_summaries}：按时间顺序排列的阶段摘要。" = "{partial_summaries}: Stage summaries in chronological order.";
 "{source_name}：续聊上下文的来源会话名称快照。" = "{source_name}: Snapshot of the source chat name for the continuation context.";
 "上下文压缩的单次输入预算无效：%d。" = "Invalid per-request input budget for context compression: %d.";
-"以下附件尚未获得完整的可读内容，无法在不遗漏信息的情况下压缩：%@" = "The following attachments do not yet have complete readable content and cannot be compressed without losing information: %@";
+"context_compression.attachment_omitted" = "[Attachment omitted]";
 "例如需要特别保留的人物关系、术语、写作风格或未完成事项。留空时会均衡保留全部续聊信息。" = "For example, relationships, terminology, writing style, or unfinished tasks that need special attention. Leave blank to preserve all continuation information evenly.";
 "保留原文" = "Retained Original";
 "保留原文轮次" = "Retained Original Turns";
@@ -8527,7 +8527,7 @@
 "provider.transfer.unavailable" = "No saved remote provider is available to send.";
 
 /* 压缩模型路由与失效提示 */
-"context_compression.model_routing" = "Automatic selection uses this conversation's preferred model, then the main chat model or the first available chat model. A manually selected model will not be replaced if it becomes unavailable. Attachment recognition may use other models.";
+"context_compression.model_routing" = "Automatic selection uses this conversation's preferred model, then the main chat model or the first available chat model. A manually selected model will not be replaced if it becomes unavailable. Other models may process attachments. Only extracted text carries over. Unreadable attachments are skipped.";
 "context_compression.selected_model_unavailable" = "The selected compression model is no longer available. Choose an enabled chat model and try again. No other model was used.";
 
 /* 聊天头像：通用、提示词与酒馆优先级 */

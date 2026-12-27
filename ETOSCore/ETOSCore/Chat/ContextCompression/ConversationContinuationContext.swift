@@ -209,7 +209,6 @@ public struct ContextCompressionAttachmentContent: Codable, Hashable, Sendable {
 
 public enum ContextCompressionError: LocalizedError, Equatable {
     case noCompressibleMessages
-    case unsupportedAttachments(messageID: UUID, identifiers: [String])
     case emptySummary
     case sourceSessionNotFound
     case compressionModelNotFound
@@ -219,11 +218,6 @@ public enum ContextCompressionError: LocalizedError, Equatable {
         switch self {
         case .noCompressibleMessages:
             return NSLocalizedString("当前会话没有可以压缩的对话内容。", comment: "Context compression empty conversation error")
-        case .unsupportedAttachments(_, let identifiers):
-            return String(
-                format: NSLocalizedString("以下附件尚未获得完整的可读内容，无法在不遗漏信息的情况下压缩：%@", comment: "Context compression unsupported attachments error"),
-                identifiers.joined(separator: ", ")
-            )
         case .emptySummary:
             return NSLocalizedString("模型返回了空的续聊摘要，未创建新会话。", comment: "Context compression empty summary error")
         case .sourceSessionNotFound:

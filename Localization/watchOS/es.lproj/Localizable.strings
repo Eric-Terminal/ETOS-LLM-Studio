@@ -5232,7 +5232,7 @@ Por favor Generar a short, concise Título for este conversation based encendido
 "{partial_summaries}：按时间顺序排列的阶段摘要。" = "{partial_summaries}: resúmenes parciales en orden cronológico.";
 "{source_name}：续聊上下文的来源会话名称快照。" = "{source_name}: instantánea del nombre del chat de origen.";
 "上下文压缩的单次输入预算无效：%d。" = "El presupuesto de entrada por solicitud no es válido: %d.";
-"以下附件尚未获得完整的可读内容，无法在不遗漏信息的情况下压缩：%@" = "Los siguientes adjuntos aún no tienen contenido legible completo y no pueden comprimirse sin perder información: %@";
+"context_compression.attachment_omitted" = "[Adjunto omitido]";
 "例如需要特别保留的人物关系、术语、写作风格或未完成事项。留空时会均衡保留全部续聊信息。" = "Por ejemplo, relaciones, terminología, estilo de escritura o tareas pendientes que deban conservarse especialmente. Déjalo en blanco para conservar toda la información de forma equilibrada.";
 "保留原文" = "Texto original conservado";
 "保留原文轮次" = "Turnos originales conservados";
@@ -8422,7 +8422,7 @@ Por favor Generar a short, concise Título for este conversation based encendido
 "provider.transfer.unavailable" = "No hay ningún proveedor remoto guardado disponible para enviar.";
 
 /* 压缩模型路由与失效提示 */
-"context_compression.model_routing" = "La selección automática usa el modelo preferido de esta conversación, después el principal o el primer modelo de chat disponible. Un modelo elegido manualmente no se sustituye si deja de estar disponible. El reconocimiento de adjuntos puede usar otros modelos.";
+"context_compression.model_routing" = "La selección automática usa el modelo preferido de esta conversación, después el principal o el primer modelo de chat disponible. Un modelo elegido manualmente no se sustituye si deja de estar disponible. Otros modelos pueden procesar los adjuntos. Solo se conserva el texto extraído y se omiten los adjuntos ilegibles.";
 "context_compression.selected_model_unavailable" = "El modelo de compresión seleccionado ya no está disponible. Elige un modelo de chat activado e inténtalo de nuevo. No se ha usado ningún otro modelo.";
 
 /* 聊天头像：通用、提示词与酒馆优先级 */

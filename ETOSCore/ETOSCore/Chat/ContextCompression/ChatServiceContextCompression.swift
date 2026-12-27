@@ -12,6 +12,7 @@ import os
 
 extension ChatService {
     @discardableResult
+    @concurrent
     public func createCompressedContinuation(
         from sourceSessionID: UUID,
         options: ContextCompressionOptions = ContextCompressionOptions(),
@@ -140,7 +141,7 @@ extension ChatService {
     ) async throws -> [ContextCompressionSourceMessage] {
         let visibleMessages = ChatResponseAttemptSupport.visibleMessages(from: messages)
             .filter { $0.role != .error }
-        var attachmentCache: [String: ContextCompressionAttachmentContent] = [:]
+        var attachmentCache: [String: ContextCompressionAttachmentContent?] = [:]
         var preparedMessages: [ContextCompressionSourceMessage] = []
 
         for message in visibleMessages {
@@ -151,7 +152,7 @@ extension ChatService {
                 sourceSessionID: sourceSessionID,
                 cache: &attachmentCache
             )
-            let prepared = try ContextCompressionSourceMessage(
+            let prepared = ContextCompressionSourceMessage(
                 message: message,
                 attachmentContents: attachmentContents
             )
@@ -166,54 +167,63 @@ extension ChatService {
         for message: ChatMessage,
         compressionModel: RunnableModel,
         sourceSessionID: UUID,
-        cache: inout [String: ContextCompressionAttachmentContent]
+        cache: inout [String: ContextCompressionAttachmentContent?]
     ) async throws -> [ContextCompressionAttachmentContent] {
         var contents: [ContextCompressionAttachmentContent] = []
 
-        if let audioFileName = message.audioFileName {
-            let content = try await cachedContextCompressionAttachment(
-                identifier: audioFileName,
-                kind: .audio,
-                messageID: message.id,
-                cache: &cache
-            ) {
+        func collect(
+            _ identifier: String,
+            kind: ContextCompressionAttachmentKind,
+            load: () async throws -> String?
+        ) async throws {
+            try Task.checkCancellation()
+            // 同名文件可以来自不同的存储目录。失败也只尝试一次，避免重复请求识别模型。
+            let key = "\(kind.rawValue):\(identifier)"
+            if let cached = cache[key] {
+                if let cached { contents.append(cached) }
+                return
+            }
+            let text: String?
+            do {
+                text = try await load()
+            } catch {
+                try Task.checkCancellation()
+                if isCancellationError(error) { throw error }
+                text = nil
+            }
+            try Task.checkCancellation()
+            let result = text.map {
+                ContextCompressionAttachmentContent(identifier: identifier, kind: kind, content: $0)
+            }
+            cache.updateValue(result, forKey: key)
+            if let result { contents.append(result) }
+        }
+
+        // 独立语音消息的正文就是已保存的转写，避免重复上传录音和重复注入转写文本。
+        let hasTranscript = ChatMessageAtomicContentSupport.isStandaloneUserAudio(message)
+            && ChatMessageAtomicContentSupport.hasSubstantiveContent(message.content)
+        if let audioFileName = message.audioFileName, !audioFileName.isEmpty, !hasTranscript {
+            try await collect(audioFileName, kind: .audio) {
                 guard let speechModel = self.resolveSelectedSpeechModel(),
                       let audioData = await Task.detached(priority: .utility, operation: {
                           Persistence.loadAudio(fileName: audioFileName)
-                      }).value else {
-                    throw ContextCompressionError.unsupportedAttachments(
-                        messageID: message.id,
-                        identifiers: [audioFileName]
-                    )
-                }
+                      }).value else { return nil }
                 let fileExtension = (audioFileName as NSString).pathExtension.lowercased()
-                let transcript = try await self.transcribeAudio(
+                return try await self.transcribeAudio(
                     using: speechModel,
                     audioData: audioData,
                     fileName: audioFileName,
                     mimeType: "audio/\(fileExtension.isEmpty ? "m4a" : fileExtension)"
                 )
-                return transcript
             }
-            contents.append(content)
         }
 
         for imageFileName in message.modelVisibleImageFileNames {
-            let content = try await cachedContextCompressionAttachment(
-                identifier: imageFileName,
-                kind: .image,
-                messageID: message.id,
-                cache: &cache
-            ) {
+            try await collect(imageFileName, kind: .image) {
                 guard let imageData = await Task.detached(priority: .utility, operation: {
                     Persistence.loadImage(fileName: imageFileName)
                 }).value,
-                let visionModel = self.contextCompressionVisionModel(preferred: compressionModel) else {
-                    throw ContextCompressionError.unsupportedAttachments(
-                        messageID: message.id,
-                        identifiers: [imageFileName]
-                    )
-                }
+                let visionModel = self.contextCompressionVisionModel(preferred: compressionModel) else { return nil }
                 let fileExtension = (imageFileName as NSString).pathExtension.lowercased()
                 let mimeType = fileExtension == "png" ? "image/png" : "image/jpeg"
                 let attachment = ImageAttachment(
@@ -234,52 +244,29 @@ extension ChatService {
                     imageAttachments: [promptMessage.id: [attachment]]
                 )
             }
-            contents.append(content)
         }
 
         for fileName in message.fileFileNames ?? [] {
             if VideoAttachmentSupport.isVideo(fileName: fileName) {
-                let content = try await cachedContextCompressionAttachment(
-                    identifier: fileName,
-                    kind: .video,
-                    messageID: message.id,
-                    cache: &cache
-                ) {
-                    if let saved = message.videoAnalysisResult(for: fileName) {
-                        return saved.content
-                    }
+                if let saved = message.videoAnalysisResult(for: fileName) {
+                    contents.append(ContextCompressionAttachmentContent(
+                        identifier: fileName, kind: .video, content: saved.content
+                    ))
+                    continue
+                }
+                try await collect(fileName, kind: .video) {
                     let enabled = await MainActor.run {
                         AppConfigStore.shared.enableVideoAnalysisForNonNativeModels
                     }
-                    guard enabled else {
-                        throw ContextCompressionError.unsupportedAttachments(
-                            messageID: message.id,
-                            identifiers: [fileName]
-                        )
-                    }
-                    return try await self.retryVideoAnalysis(
-                        messageID: message.id,
-                        fileName: fileName,
-                        sessionID: sourceSessionID
-                    ).content
+                    guard enabled else { return nil }
+                    return try await self.analyzeStoredVideo(fileName: fileName, sessionID: sourceSessionID).content
                 }
-                contents.append(content)
                 continue
             }
 
-            let content = try await cachedContextCompressionAttachment(
-                identifier: fileName,
-                kind: .file,
-                messageID: message.id,
-                cache: &cache
-            ) {
-                try await Task.detached(priority: .utility) {
-                    guard let data = Persistence.loadFile(fileName: fileName) else {
-                        throw ContextCompressionError.unsupportedAttachments(
-                            messageID: message.id,
-                            identifiers: [fileName]
-                        )
-                    }
+            try await collect(fileName, kind: .file) {
+                try await Task.detached(priority: .utility) { () throws -> String? in
+                    guard let data = Persistence.loadFile(fileName: fileName) else { return nil }
                     let attachment = FileAttachment(
                         data: data,
                         mimeType: "application/octet-stream",
@@ -289,35 +276,8 @@ extension ChatService {
                         .extractTextPreservingLayout(from: attachment)
                 }.value
             }
-            contents.append(content)
         }
         return contents
-    }
-
-    private func cachedContextCompressionAttachment(
-        identifier: String,
-        kind: ContextCompressionAttachmentKind,
-        messageID: UUID,
-        cache: inout [String: ContextCompressionAttachmentContent],
-        loader: () async throws -> String
-    ) async throws -> ContextCompressionAttachmentContent {
-        if let cached = cache[identifier] {
-            return cached
-        }
-        let loadedContent = try await loader()
-        guard !loadedContent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ContextCompressionError.unsupportedAttachments(
-                messageID: messageID,
-                identifiers: [identifier]
-            )
-        }
-        let result = ContextCompressionAttachmentContent(
-            identifier: identifier,
-            kind: kind,
-            content: loadedContent
-        )
-        cache[identifier] = result
-        return result
     }
 
     private func contextCompressionSourceMessagesSnapshot(

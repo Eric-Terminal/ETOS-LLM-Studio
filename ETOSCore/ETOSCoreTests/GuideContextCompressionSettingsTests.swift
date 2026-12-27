@@ -45,15 +45,19 @@ struct GuideContextCompressionSettingsTests {
         }
     }
 
-    @Test("双语向导文档说明手动模型不回退及附件识别可能另用模型")
+    @Test("双语向导说明手动模型选择、附件识别和续聊只保留提取文字")
     func documentsModelRoutingBoundaries() {
         let chinese = GuideContextCompressionKnowledge.document(locale: Locale(identifier: "zh-Hans")).content
         let english = GuideContextCompressionKnowledge.document(locale: Locale(identifier: "en")).content
         #expect(chinese.contains("不自动改用其他账户"))
         #expect(chinese.contains("手表同时显示模型名与提供商"))
         #expect(chinese.contains("附件识别仍可能使用独立"))
+        #expect(chinese.contains("无法读取的附件会跳过"))
+        #expect(chinese.contains("原文件留在原会话"))
         #expect(english.contains("never switches accounts"))
         #expect(english.contains("preserve edits when returning"))
         #expect(english.contains("Attachment recognition may still use separate"))
+        #expect(english.contains("Unreadable attachments are skipped"))
+        #expect(english.contains("Only extracted text carries over"))
     }
 }

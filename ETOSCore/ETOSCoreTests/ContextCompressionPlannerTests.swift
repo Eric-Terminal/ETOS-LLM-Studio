@@ -16,7 +16,7 @@ struct ContextCompressionPlannerTests {
             ChatMessage(role: .user, content: "简短问题"),
             ChatMessage(role: .assistant, content: "简短回答")
         ]
-        let source = try ContextCompressionPlanner.prepareTextOnlySourceMessages(from: messages)
+        let source = ContextCompressionPlanner.prepareTextOnlySourceMessages(from: messages)
         let plan = try ContextCompressionPlanner.makePlan(
             sourceMessages: source,
             retainedRoundCount: 0
@@ -33,7 +33,7 @@ struct ContextCompressionPlannerTests {
                 content: "第\(index)条：" + String(repeating: "完整语义单元。", count: 1_000)
             )
         }
-        let source = try ContextCompressionPlanner.prepareTextOnlySourceMessages(from: messages)
+        let source = ContextCompressionPlanner.prepareTextOnlySourceMessages(from: messages)
         let plan = try ContextCompressionPlanner.makePlan(
             sourceMessages: source,
             retainedRoundCount: 0
@@ -55,7 +55,7 @@ struct ContextCompressionPlannerTests {
             ChatMessage(role: .assistant, content: "第三答")
         ]
 
-        let source = try ContextCompressionPlanner.prepareTextOnlySourceMessages(from: messages)
+        let source = ContextCompressionPlanner.prepareTextOnlySourceMessages(from: messages)
         let plan = try ContextCompressionPlanner.makePlan(
             sourceMessages: source,
             retainedRoundCount: 2
@@ -71,7 +71,7 @@ struct ContextCompressionPlannerTests {
     @Test func oversizedMessageRemainsIntact() throws {
         let content = Array(repeating: "组合字符 e\u{301}、Emoji 👨‍👩‍👧‍👦。下一句！\n", count: 24).joined()
         let message = ChatMessage(role: .user, content: content)
-        let source = try ContextCompressionPlanner.prepareTextOnlySourceMessages(from: [message])
+        let source = ContextCompressionPlanner.prepareTextOnlySourceMessages(from: [message])
         let plan = try ContextCompressionPlanner.makePlan(
             sourceMessages: source,
             retainedRoundCount: 0
@@ -82,7 +82,7 @@ struct ContextCompressionPlannerTests {
         #expect(plan.summaryMessages[0].semanticContent == content)
     }
 
-    @Test func keepsSelectedResponseAttemptOnly() throws {
+    @Test func keepsSelectedResponseAttemptOnly() {
         let groupID = UUID()
         let firstAttemptID = UUID()
         let selectedAttemptID = UUID()
@@ -107,26 +107,66 @@ struct ContextCompressionPlannerTests {
             responseAttemptIndex: 1
         )
 
-        let source = try ContextCompressionPlanner.prepareTextOnlySourceMessages(
+        let source = ContextCompressionPlanner.prepareTextOnlySourceMessages(
             from: [user, first, selected]
         )
 
         #expect(source.map { $0.message.id } == [user.id, selected.id])
     }
 
-    @Test func refusesAttachmentsWithoutSemanticContent() {
+    @Test("附件不可读时保留正文，纯附件仍能划分最近一轮")
+    func unreadableAttachmentsKeepTextAndRoundBoundary() throws {
         let message = ChatMessage(
             role: .user,
             content: "看一下附件",
             imageFileNames: ["photo.png"]
         )
+        let audio = ChatMessage(role: .user, content: "", audioFileName: "voice.m4a")
+        let reply = ChatMessage(role: .assistant, content: "收到录音")
+        let source = ContextCompressionPlanner.prepareTextOnlySourceMessages(
+            from: [message, ChatMessage(role: .assistant, content: "上一轮回复"), audio, reply]
+        )
+        let plan = try ContextCompressionPlanner.makePlan(sourceMessages: source, retainedRoundCount: 1)
 
-        #expect(throws: ContextCompressionError.self) {
-            try ContextCompressionPlanner.prepareTextOnlySourceMessages(from: [message])
-        }
+        #expect(plan.summaryMessages.map(\.semanticContent) == ["看一下附件", "上一轮回复"])
+        #expect(plan.retainedMessages.map(\.id) == [audio.id, reply.id])
+        let retained = try #require(plan.retainedMessages.first)
+        #expect(!retained.content.isEmpty)
+        #expect(!retained.content.contains("voice.m4a"))
+        #expect(retained.audioFileName == nil)
+        #expect(plan.sourceMessageCount == 4)
+        #expect(plan.sourceThroughMessageID == reply.id)
     }
 
-    @Test func ignoresDisplayOnlyImagesDuringCompression() throws {
+    @Test("混合附件只保留可读文字，工具调用不重复写入原文")
+    func partialExtractionKeepsToolsAndReadableText() throws {
+        let call = InternalToolCall(id: "call", toolName: "lookup", arguments: "{}", result: "工具结果")
+        let message = ChatMessage(
+            role: .assistant, content: "正文", toolCalls: [call], audioFileName: "missing.m4a",
+            imageFileNames: ["empty.png", "inline.png"], modelExcludedImageFileNames: ["inline.png"],
+            fileFileNames: ["note.txt", "missing.pdf"]
+        )
+        let source = ContextCompressionSourceMessage(message: message, attachmentContents: [
+            ContextCompressionAttachmentContent(identifier: "empty.png", kind: .image, content: " \n"),
+            ContextCompressionAttachmentContent(identifier: "note.txt", kind: .file, content: "可读内容")
+        ])
+        #expect(source.semanticContent.contains("可读内容"))
+        #expect(source.semanticContent.contains("工具结果"))
+        #expect(!source.semanticContent.contains("empty.png"))
+        #expect(!source.semanticContent.contains("missing"))
+
+        let user = ContextCompressionSourceMessage(message: ChatMessage(role: .user, content: "问题"))
+        let plan = try ContextCompressionPlanner.makePlan(sourceMessages: [user, source], retainedRoundCount: 1)
+        let retained = try #require(plan.retainedMessages.last)
+        #expect(retained.content == "正文\n\n可读内容")
+        #expect(retained.toolCalls == [call])
+        #expect(retained.audioFileName == nil)
+        #expect(retained.imageFileNames == nil)
+        #expect(retained.modelExcludedImageFileNames == nil)
+        #expect(retained.fileFileNames == nil)
+    }
+
+    @Test func ignoresDisplayOnlyImagesDuringCompression() {
         let message = ChatMessage(
             role: .assistant,
             content: "正文",
@@ -134,12 +174,13 @@ struct ContextCompressionPlannerTests {
             modelExcludedImageFileNames: ["inline.png"]
         )
 
-        let source = try ContextCompressionPlanner.prepareTextOnlySourceMessages(from: [message])
+        let source = ContextCompressionPlanner.prepareTextOnlySourceMessages(from: [message])
 
         #expect(source.map(\.semanticContent) == ["正文"])
+        #expect(source.first?.message.imageFileNames == nil)
     }
 
-    @Test func includesToolCallArgumentsAndResults() throws {
+    @Test func includesToolCallArgumentsAndResults() {
         let call = InternalToolCall(
             id: "call-1",
             toolName: "weather",
@@ -151,7 +192,7 @@ struct ContextCompressionPlannerTests {
             content: "我查一下。",
             toolCalls: [call]
         )
-        let source = try ContextCompressionPlanner.prepareTextOnlySourceMessages(from: [message])
+        let source = ContextCompressionPlanner.prepareTextOnlySourceMessages(from: [message])
 
         #expect(source[0].semanticContent.contains("weather"))
         #expect(source[0].semanticContent.contains("上海"))
@@ -164,7 +205,7 @@ struct ContextCompressionPlannerTests {
             ChatMessage(role: .assistant, content: "中间未决问题"),
             ChatMessage(role: .user, content: "结尾明确约定")
         ]
-        let source = try ContextCompressionPlanner.prepareTextOnlySourceMessages(from: messages)
+        let source = ContextCompressionPlanner.prepareTextOnlySourceMessages(from: messages)
 
         let prompt = try ContextCompressionPromptBuilder.summaryUserPrompt(
             source,

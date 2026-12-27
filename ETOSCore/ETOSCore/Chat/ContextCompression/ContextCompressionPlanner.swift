@@ -11,42 +11,48 @@ import Foundation
 public struct ContextCompressionSourceMessage: Hashable, Sendable {
     public let message: ChatMessage
     public let semanticContent: String
+    private let readableAttachments: [ContextCompressionAttachmentContent]
 
     public init(
         message: ChatMessage,
         attachmentContents: [ContextCompressionAttachmentContent] = []
-    ) throws {
-        let expectedAttachments = Self.attachmentIdentifiers(in: message)
-        let providedByIdentifier = Dictionary(
-            attachmentContents.map { ($0.identifier, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let missing = expectedAttachments.filter { identifier in
-            guard let attachment = providedByIdentifier[identifier] else { return true }
-            return attachment.content.isEmpty
+    ) {
+        let readable = attachmentContents.filter {
+            !$0.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        guard missing.isEmpty else {
-            throw ContextCompressionError.unsupportedAttachments(
-                messageID: message.id,
-                identifiers: missing.sorted()
+        var snapshot = message
+        let hasAttachments = message.audioFileName != nil
+            || !message.modelVisibleImageFileNames.isEmpty
+            || !(message.fileFileNames ?? []).isEmpty
+        // 纯附件也占据一个对话位置，保留它的 ID 和角色，避免后续回答被并入上一轮。
+        if hasAttachments, readable.isEmpty, !ChatMessageAtomicContentSupport.hasSubstantiveContent(message.content) {
+            snapshot.content = NSLocalizedString(
+                "context_compression.attachment_omitted", value: "[Attachment omitted]",
+                comment: "压缩时无法读取且没有正文的附件消息"
             )
         }
-
-        self.message = message
+        // 续聊只依赖本次提取到的文字，避免后续每次发送都重新读取、识别或上传原文件。
+        snapshot.audioFileName = nil
+        snapshot.imageFileNames = nil
+        snapshot.modelExcludedImageFileNames = nil
+        snapshot.fileFileNames = nil
+        snapshot.videoAnalysisResults = nil
+        self.message = snapshot
+        self.readableAttachments = readable
         self.semanticContent = Self.makeSemanticContent(
-            message: ToolWidgetContextProjection.message(message),
-            attachmentContents: attachmentContents
+            message: ToolWidgetContextProjection.message(snapshot),
+            attachmentContents: readable
         )
     }
 
-    private static func attachmentIdentifiers(in message: ChatMessage) -> [String] {
-        var identifiers: [String] = []
-        if let audioFileName = message.audioFileName, !audioFileName.isEmpty {
-            identifiers.append(audioFileName)
-        }
-        identifiers.append(contentsOf: message.modelVisibleImageFileNames)
-        identifiers.append(contentsOf: message.fileFileNames ?? [])
-        return identifiers
+    fileprivate var retainedMessage: ChatMessage {
+        guard !readableAttachments.isEmpty else { return message }
+        // 摘要输入还含工具调用的序列化内容，不能直接当作保留原文再次发送。
+        var retained = message
+        retained.content = ([message.content] + readableAttachments.map(\.content))
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+        return retained
     }
 
     private static func makeSemanticContent(
@@ -122,10 +128,10 @@ public struct ContextCompressionPlan: Sendable {
 public enum ContextCompressionPlanner {
     public static func prepareTextOnlySourceMessages(
         from messages: [ChatMessage]
-    ) throws -> [ContextCompressionSourceMessage] {
-        try ChatResponseAttemptSupport.visibleMessages(from: messages)
+    ) -> [ContextCompressionSourceMessage] {
+        ChatResponseAttemptSupport.visibleMessages(from: messages)
             .filter { $0.role != .error }
-            .map { try ContextCompressionSourceMessage(message: $0) }
+            .map { ContextCompressionSourceMessage(message: $0) }
             .filter { !$0.semanticContent.isEmpty }
     }
 
@@ -147,7 +153,7 @@ public enum ContextCompressionPlanner {
 
         return ContextCompressionPlan(
             summaryMessages: summaryUnits.flatMap(\.messages),
-            retainedMessages: retainedUnits.flatMap { $0.messages.map(\.message) },
+            retainedMessages: retainedUnits.flatMap { $0.messages.map(\.retainedMessage) },
             retainedRoundCount: retainedUnits.filter(\.isDialogueRound).count,
             sourceThroughMessageID: sourceThroughMessageID,
             sourceMessageCount: sourceMessages.count,

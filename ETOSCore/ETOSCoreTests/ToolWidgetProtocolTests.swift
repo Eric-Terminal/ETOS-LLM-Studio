@@ -107,7 +107,7 @@ struct ToolWidgetProtocolTests {
         #expect(receipt["widget_code"] == nil && receipt["loading_messages"] == nil)
         #expect(receipt["status"] == .string("rendered") && receipt["char_count"] == .int("<p>local-only</p>".count))
         #expect(try fields(message.content)["widget_code"] == .string("<p>local-only</p>"))
-        let compressed = try ContextCompressionSourceMessage(message: message)
+        let compressed = ContextCompressionSourceMessage(message: message)
         #expect(!compressed.semanticContent.contains("local-only"))
         #expect(compressed.message == message)
         let context = ConversationContinuationContext(childSessionID: UUID(), sourceSessionID: UUID(), sourceSessionNameSnapshot: "来源",

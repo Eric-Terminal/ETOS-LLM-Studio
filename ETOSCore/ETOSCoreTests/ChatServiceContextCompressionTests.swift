@@ -154,6 +154,124 @@ extension ChatServiceTests {
         chatService.deleteSessions([child, source])
     }
 
+    @Test("转写失败和附件缺失不阻止摘要，同条消息的可读文件仍参与压缩")
+    func attachmentFailuresDoNotBlockSummary() async throws {
+        await cleanup()
+        setupMockResponsesForChatAndTitle()
+        let audioName = "\(UUID()).m4a"
+        let documentName = "\(UUID()).txt"
+        let audioData = Data([1, 2, 3])
+        try #require(Persistence.saveAudio(audioData, fileName: audioName) != nil)
+        try #require(Persistence.saveFile(Data("附件里的约定".utf8), fileName: documentName) != nil)
+        // 模拟已选转写模型不支持语音端点，避免调用系统听写。
+        let speechKey = AppConfigKey.speechModelIdentifier.rawValue
+        try #require(Persistence.writeAppConfig(key: speechKey, text: dummyModel.id))
+        defer { Persistence.deleteAppConfig(key: speechKey) }
+        let messages = [
+            ChatMessage(role: .user, content: "[Voice message]", audioFileName: audioName),
+            ChatMessage(role: .assistant, content: "录音后的回复"),
+            ChatMessage(role: .user, content: "检查文档", imageFileNames: ["\(UUID()).png"],
+                        fileFileNames: ["\(UUID()).pdf", documentName])
+        ]
+        let source = chatService.createSavedSession(name: "附件压缩来源", initialMessages: messages)
+        defer { chatService.deleteSessions([source]) }
+
+        let child = try await chatService.createCompressedContinuation(
+            from: source.id, options: ContextCompressionOptions(retainedRoundCount: 0), activate: false
+        )
+        defer { chatService.deleteSessions([child]) }
+        #expect(mockAdapter.receivedTranscriptionModel?.id == dummyModel.id)
+        #expect(mockAdapter.contextCompressionRequestCount == 1)
+        let prompt = try #require(mockAdapter.receivedContextCompressionMessages?.last?.content)
+        #expect(prompt.contains("录音后的回复"))
+        #expect(prompt.contains("检查文档"))
+        #expect(prompt.contains("附件里的约定"))
+        #expect(!prompt.contains(audioName))
+        #expect(!prompt.contains("[Voice message]"))
+        let context = try #require(try Persistence.loadConversationContinuationContext(for: child.id))
+        #expect(context.summarizedMessageCount == messages.count)
+        #expect(chatService.messagesForSessionSubject.value == messages)
+        #expect(Persistence.loadAudio(fileName: audioName) == audioData)
+    }
+
+    @Test("最近轮次复用语音转写和视频解析，续聊与再次压缩均不依赖原文件")
+    func retainedAttachmentsBecomeTextOnly() async throws {
+        await cleanup()
+        setupMockResponsesForChatAndTitle()
+        let audioName = "\(UUID()).m4a"
+        try #require(Persistence.saveAudio(Data([1, 2, 3]), fileName: audioName) != nil)
+        let speechKey = AppConfigKey.speechModelIdentifier.rawValue
+        try #require(Persistence.writeAppConfig(key: speechKey, text: dummyModel.id))
+        defer { Persistence.deleteAppConfig(key: speechKey) }
+        let analysis = VideoAnalysisResult(
+            fileName: "\(UUID()).mp4", content: "视频解析文字", modelIdentifier: "vision", modelDisplayName: "视觉"
+        )
+        let messages = [
+            ChatMessage(role: .user, content: "原有转写文字", audioFileName: audioName),
+            ChatMessage(role: .assistant, content: "语音回复"),
+            ChatMessage(role: .user, content: "[视频]", fileFileNames: [analysis.fileName], videoAnalysisResults: [analysis]),
+            ChatMessage(role: .assistant, content: "视频回复"),
+            ChatMessage(role: .user, content: "", audioFileName: "\(UUID()).m4a")
+        ]
+        let source = chatService.createSavedSession(name: "保留最近轮次", initialMessages: messages)
+        defer { chatService.deleteSessions([source]) }
+        let child = try await chatService.createCompressedContinuation(from: source.id)
+        defer { chatService.deleteSessions([child]) }
+        let context = try #require(try Persistence.loadConversationContinuationContext(for: child.id))
+        #expect(mockAdapter.contextCompressionRequestCount == 0)
+        #expect(mockAdapter.receivedTranscriptionModel == nil)
+        #expect(context.retainedMessages.map(\.id) == messages.map(\.id))
+        #expect(context.retainedMessages.first?.content == "原有转写文字")
+        #expect(context.retainedMessages.contains { $0.content.contains("视频解析文字") })
+        #expect(context.retainedMessages.last?.content.isEmpty == false)
+        #expect(context.sourceThroughMessageID == messages.last?.id)
+        #expect(context.retainedMessages.allSatisfy {
+            $0.audioFileName == nil && $0.fileFileNames == nil && $0.videoAnalysisResults == nil
+        })
+        let projected = ContextCompressionPromptBuilder.continuationRequestMessages(context)
+        #expect(projected.allSatisfy { $0.audioFileName == nil && $0.fileFileNames == nil })
+        #expect(Persistence.loadMessages(for: source.id).first?.audioFileName == audioName)
+
+        let grandchild = try await chatService.createCompressedContinuation(
+            from: child.id, options: ContextCompressionOptions(retainedRoundCount: 0)
+        )
+        defer { chatService.deleteSessions([grandchild]) }
+        let prompt = try #require(mockAdapter.receivedContextCompressionMessages?.last?.content)
+        #expect(prompt.contains("原有转写文字"))
+        #expect(prompt.contains("视频解析文字"))
+        #expect(mockAdapter.receivedTranscriptionModel == nil)
+    }
+
+    @Test("取消语音转写时终止压缩，不提交摘要或创建续聊")
+    func cancelledTranscriptionStopsCompression() async throws {
+        await cleanup()
+        setupMockResponsesForChatAndTitle()
+        let speechKey = AppConfigKey.speechModelIdentifier.rawValue
+        try #require(Persistence.writeAppConfig(key: speechKey, text: dummyModel.id))
+        defer { Persistence.deleteAppConfig(key: speechKey) }
+        let url = try #require(URL(string: "https://fake.url/audio/transcriptions"))
+        mockAdapter.transcriptionRequestURL = url
+        MockURLProtocol.mockResponses[url] = .failure(URLError(.cancelled))
+        defer { MockURLProtocol.mockResponses[url] = nil }
+        let audioName = "\(UUID()).m4a"
+        try #require(Persistence.saveAudio(Data([1, 2, 3]), fileName: audioName) != nil)
+        let source = chatService.createSavedSession(
+            name: "转写取消", initialMessages: [ChatMessage(role: .user, content: "[语音消息]", audioFileName: audioName)]
+        )
+        defer { chatService.deleteSessions([source]) }
+        let sessions = chatService.chatSessionsSubject.value.map(\.id)
+        do {
+            _ = try await chatService.createCompressedContinuation(
+                from: source.id, options: ContextCompressionOptions(retainedRoundCount: 0)
+            )
+            Issue.record("取消附件识别后仍然创建了续聊会话")
+        } catch {
+            #expect(chatService.isCancellationError(error))
+        }
+        #expect(mockAdapter.contextCompressionRequestCount == 0)
+        #expect(chatService.chatSessionsSubject.value.map(\.id) == sessions)
+    }
+
     @Test("上下文压缩创建独立续聊会话并保留原会话")
     func contextCompressionCreatesIndependentContinuationSession() async throws {
         await cleanup()
