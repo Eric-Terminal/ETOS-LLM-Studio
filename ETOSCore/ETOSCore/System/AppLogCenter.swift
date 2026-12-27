@@ -334,6 +334,7 @@ public final class AppLogCenter: ObservableObject {
     // 注意：这里必须使用系统合成的 objectWillChange，
     // 否则日志列表追加后不会稳定触发 SwiftUI 刷新。
 
+    /// 内存缓冲只接收本次运行的事件。历史日志在日志页按运行文件读取，避免启动时重放全部请求正文。
     @Published public private(set) var mergedLogs: [AppLogEvent] = []
     @Published public private(set) var developerLogs: [AppLogEvent] = []
     @Published public private(set) var userLogs: [AppLogEvent] = []
@@ -343,22 +344,12 @@ public final class AppLogCenter: ObservableObject {
     private var developerBuffer = AppLogRingBuffer(capacity: 500)
     private var userBuffer = AppLogRingBuffer(capacity: 500)
     private let fileStore: AppLogFileStore
-    private var didLoadPersistedLogs = false
-    private var appendRevision: UInt64 = 0
     private var destructiveRevision: UInt64 = 0
     // 所有落盘修改按用户操作顺序串行，避免清除后旧写入任务重新创建日志。
     private var persistenceTask: Task<Void, Never>?
 
-    init(fileStore: AppLogFileStore = AppLogFileStore(), shouldAutoLoad: Bool = true) {
+    init(fileStore: AppLogFileStore = AppLogFileStore()) {
         self.fileStore = fileStore
-
-        if shouldAutoLoad {
-            Task { [weak self] in
-                guard let self else { return }
-                await self.loadPersistedLogsIfNeeded()
-                await self.refreshLogFolders()
-            }
-        }
     }
 
     public func logDeveloper(
@@ -425,12 +416,7 @@ public final class AppLogCenter: ObservableObject {
 
     public func clearAll() {
         destructiveRevision &+= 1
-        mergedBuffer.removeAll()
-        developerBuffer.removeAll()
-        userBuffer.removeAll()
-        mergedLogs = []
-        developerLogs = []
-        userLogs = []
+        applySnapshot([])
         logDayFolders = []
 
         enqueuePersistenceOperation { [weak self] in
@@ -456,26 +442,28 @@ public final class AppLogCenter: ObservableObject {
     }
 
     public func refreshLogFolders() async {
+        let revision = destructiveRevision
         let folders = await fileStore.loadDayFolders()
+        guard !Task.isCancelled, revision == destructiveRevision else { return }
         logDayFolders = folders
     }
 
     public func deleteDayFolder(_ dayFolder: AppLogDayFolder) {
         destructiveRevision &+= 1
+        if dayFolder.day == fileStore.sessionDayKey { applySnapshot([]) }
         enqueuePersistenceOperation { [weak self] in
             guard let self else { return }
             await self.fileStore.deleteDayFolder(day: dayFolder.day)
-            await self.reloadPersistedLogsSnapshot()
             await self.refreshLogFolders()
         }
     }
 
     public func deleteRunFile(_ runFile: AppLogRunFile) {
         destructiveRevision &+= 1
+        if runFile.relativePath == fileStore.sessionRelativePath { applySnapshot([]) }
         enqueuePersistenceOperation { [weak self] in
             guard let self else { return }
             await self.fileStore.deleteRunFile(relativePath: runFile.relativePath)
-            await self.reloadPersistedLogsSnapshot()
             await self.refreshLogFolders()
         }
     }
@@ -484,15 +472,7 @@ public final class AppLogCenter: ObservableObject {
         await fileStore.loadEvents(for: runFile)
     }
 
-    private func loadPersistedLogsIfNeeded() async {
-        guard !didLoadPersistedLogs else { return }
-        didLoadPersistedLogs = true
-
-        await reloadPersistedLogsSnapshot(preservingInMemoryEvents: true)
-    }
-
     private func append(_ event: AppLogEvent, persist: Bool) {
-        appendRevision &+= 1
         mergedBuffer.append(event)
         mergedLogs = mergedBuffer.values
 
@@ -522,25 +502,6 @@ public final class AppLogCenter: ObservableObject {
 
     func waitForPendingPersistence() async {
         await persistenceTask?.value
-    }
-
-    private func reloadPersistedLogsSnapshot(
-        preservingInMemoryEvents: Bool = false
-    ) async {
-        let startingAppendRevision = appendRevision
-        let startingDestructiveRevision = destructiveRevision
-        let loaded = await fileStore.loadRecentEvents()
-        guard destructiveRevision == startingDestructiveRevision else { return }
-
-        var events = loaded
-        if preservingInMemoryEvents || appendRevision != startingAppendRevision {
-            let loadedIDs = Set(loaded.map(\.id))
-            events.append(contentsOf: mergedBuffer.values.filter { !loadedIDs.contains($0.id) })
-        }
-        let sorted = events.sorted { lhs, rhs in
-            lhs.timestamp < rhs.timestamp
-        }
-        applySnapshot(sorted)
     }
 
     private func applySnapshot(_ sortedEvents: [AppLogEvent]) {

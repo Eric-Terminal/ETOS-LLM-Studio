@@ -70,7 +70,9 @@ struct SnapshotMemorySafetyTests {
         ]))
 
         let reader = AppLogFileStore(baseDirectory: directory)
-        let events = await reader.loadRecentEvents()
+        let folders = await reader.loadDayFolders()
+        let run = try #require(folders.first?.runs.first)
+        let events = await reader.loadEvents(for: run)
         #expect(events.first?.payload?["fileBytes"] == "15")
         #expect(events.last?.level == .error)
         #expect(events.last?.payload?["errorCode"] == "7")

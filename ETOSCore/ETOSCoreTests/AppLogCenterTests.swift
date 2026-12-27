@@ -428,11 +428,9 @@ struct AppLogCenterTests {
             try line.write(to: fileURL, options: .atomic)
         }
 
-        let recent = await store.loadRecentEvents(now: now)
-        #expect(recent.count == 7)
-
         let dayFolders = await store.loadDayFolders(now: now)
         #expect(dayFolders.count == 7)
+        #expect(dayFolders.map(\.totalEventCount).reduce(0, +) == 7)
         #expect(dayFolders.allSatisfy { $0.runs.count == 1 })
     }
 
@@ -472,11 +470,9 @@ struct AppLogCenterTests {
             ], to: dayFolder.appendingPathComponent("run-\(offset).jsonl", isDirectory: false))
         }
 
-        let recent = await store.loadRecentEvents(now: now)
-        #expect(recent.count == 15)
-
         let dayFolders = await store.loadDayFolders(now: now)
         #expect(dayFolders.count == 15)
+        #expect(dayFolders.map(\.totalEventCount).reduce(0, +) == 15)
     }
 
     @Test("同一次应用运行写入同一个日志文件")
@@ -510,6 +506,74 @@ struct AppLogCenterTests {
         #expect(dayFolders.first?.runs.first?.totalEventCount == 3)
     }
 
+    @Test("启动和刷新目录都不重放旧请求，打开对应运行仍能查看完整日志")
+    @MainActor
+    func historyIsLoadedOnlyForSelectedRun() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let oldStore = AppLogFileStore(baseDirectory: directory)
+        let oldEvent = AppLogEvent(
+            channel: .developer, level: .info, category: "HTTP", action: "历史", message: "旧请求",
+            payload: ["response_body": String(repeating: "长文本\n", count: 20_000)],
+            presentation: .requestTransaction
+        )
+        let history = try #require(await oldStore.append(oldEvent))
+        let center = AppLogCenter(fileStore: AppLogFileStore(baseDirectory: directory))
+        center.logDeveloper(category: "启动", action: "本次", message: "新请求")
+        await center.waitForPendingPersistence()
+        let current = try #require(center.logDayFolders.first?.runs.first)
+        #expect(current.id != history.id)
+        #expect(center.logDayFolders.flatMap(\.runs).count == 1)
+
+        await center.refreshLogFolders()
+        #expect(center.logDayFolders.flatMap(\.runs).count == 2)
+        #expect(center.mergedLogs.map(\.message) == ["新请求"])
+        #expect(center.userLogs.isEmpty)
+        let detail = await center.loadEvents(for: history)
+        #expect(detail.first?.payload == oldEvent.payload)
+
+        center.deleteRunFile(history)
+        await center.waitForPendingPersistence()
+        #expect(center.developerLogs.map(\.message) == ["新请求"])
+        center.deleteRunFile(current)
+        center.logDeveloper(category: "启动", action: "继续", message: "删除后新增")
+        await center.waitForPendingPersistence()
+        #expect(center.mergedLogs.map(\.message) == ["删除后新增"])
+        #expect(center.logDayFolders.first?.totalEventCount == 1)
+    }
+
+    @Test("按字节分块读取兼容跨块长行、损坏行和末尾无换行，目录统计与运行详情一致")
+    func logIndexAndDetailsSupportLongRecords() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = AppLogFileStore(baseDirectory: directory)
+        let folder = directory.appendingPathComponent(store.sessionDayKey)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let first = AppLogEvent(
+            channel: .developer, level: .info, category: "HTTP", action: "请求", message: "响应",
+            payload: ["response_body": String(repeating: "🌙\n引号\"\u{2028}", count: 20_000)],
+            presentation: .requestTransaction
+        )
+        let last = AppLogEvent(channel: .user, level: .info, category: "操作", action: "结束", message: "完成")
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var data = try encoder.encode(first)
+        data.append(Data("\r\n{broken}\n\n".utf8))
+        data.append(try encoder.encode(last))
+        try data.write(to: folder.appendingPathComponent("run-long.jsonl"))
+
+        let folders = await store.loadDayFolders()
+        let run = try #require(folders.first?.runs.first)
+        #expect(run.totalEventCount == 2)
+        #expect(run.developerEventCount == 1)
+        #expect(run.userEventCount == 2)
+        let events = await store.loadEvents(for: run)
+        #expect(events.map(\.id) == [first.id, last.id])
+        #expect(events.first?.payload == first.payload)
+        #expect(run.firstEventAt == events.first?.timestamp)
+        #expect(run.lastEventAt == events.last?.timestamp)
+    }
+
     @Test("清除全部日志会等待先前写入且不会被旧任务恢复")
     @MainActor
     func testClearAllSerializesPendingPersistence() async throws {
@@ -520,7 +584,7 @@ struct AppLogCenterTests {
         defer { try? fileManager.removeItem(at: tempDirectory) }
 
         let store = AppLogFileStore(baseDirectory: tempDirectory)
-        let center = AppLogCenter(fileStore: store, shouldAutoLoad: false)
+        let center = AppLogCenter(fileStore: store)
 
         center.logDeveloper(
             category: "HTTP",
@@ -530,8 +594,8 @@ struct AppLogCenterTests {
         center.clearAll()
         await center.waitForPendingPersistence()
 
-        let persistedEvents = await store.loadRecentEvents()
-        #expect(persistedEvents.isEmpty)
+        let persistedFolders = await store.loadDayFolders()
+        #expect(persistedFolders.isEmpty)
         #expect(center.mergedLogs.isEmpty)
         #expect(center.logDayFolders.isEmpty)
     }

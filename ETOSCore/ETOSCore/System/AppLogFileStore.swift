@@ -10,6 +10,13 @@ import Foundation
 import os.log
 
 actor AppLogFileStore {
+    /// 目录仅需时间和通道。跳过请求与响应的大段转义字符串，打开单次运行时再解码正文。
+    private struct EventHeader: Decodable {
+        let timestamp: Date
+        let channel: AppLogChannel
+        let presentation: AppLogPresentation?
+    }
+
     private enum SortOrder {
         case ascending
         case descending
@@ -23,7 +30,7 @@ actor AppLogFileStore {
     private let decoder: JSONDecoder
     private var dayFormatter: DateFormatter
     private var calendar: Calendar
-    private let sessionDayKey: String
+    nonisolated let sessionDayKey: String
     private let sessionFileName: String
     private var didMigrateLegacyFiles = false
     private var sessionSummary: AppLogRunFile?
@@ -64,25 +71,6 @@ actor AppLogFileStore {
         self.sessionFileName = "run-\(runFormatter.string(from: launchDate))-\(UUID().uuidString.lowercased()).jsonl"
     }
 
-    func loadRecentEvents(now: Date = Date()) -> [AppLogEvent] {
-        do {
-            try ensureBaseDirectory()
-            try purgeExpiredFilesIfNeeded(now: now)
-            let files = try sortedLogFiles()
-
-            var events: [AppLogEvent] = []
-            for fileURL in files {
-                events.append(contentsOf: try readEvents(from: fileURL))
-            }
-            return events.sorted { lhs, rhs in
-                lhs.timestamp < rhs.timestamp
-            }
-        } catch {
-            logger.error("读取持久化日志失败: \(error.localizedDescription, privacy: .public)")
-            return []
-        }
-    }
-
     func loadDayFolders(now: Date = Date()) -> [AppLogDayFolder] {
         do {
             try ensureBaseDirectory()
@@ -97,6 +85,7 @@ actor AppLogFileStore {
 
                 var runs: [AppLogRunFile] = []
                 for runFileURL in runFiles {
+                    guard !Task.isCancelled else { return [] }
                     runs.append(try makeRunSummary(fileURL: runFileURL, day: day))
                 }
 
@@ -115,6 +104,8 @@ actor AppLogFileStore {
                 .flatMap(\.runs)
                 .first(where: { $0.relativePath == sessionRelativePath })
             return folders
+        } catch is CancellationError {
+            return []
         } catch {
             logger.error("加载日志目录索引失败: \(error.localizedDescription, privacy: .public)")
             return []
@@ -131,6 +122,8 @@ actor AppLogFileStore {
             }
             guard fileManager.fileExists(atPath: fileURL.path) else { return [] }
             return try readEvents(from: fileURL)
+        } catch is CancellationError {
+            return []
         } catch {
             logger.error("读取日志文件失败: \(error.localizedDescription, privacy: .public)")
             return []
@@ -332,14 +325,17 @@ actor AppLogFileStore {
     }
 
     private func makeRunSummary(fileURL: URL, day: String) throws -> AppLogRunFile {
-        let events = try readEvents(from: fileURL)
-        let firstEventAt = events.first?.timestamp
-        let lastEventAt = events.last?.timestamp
-        let developerCount = events.reduce(0) { partialResult, event in
-            partialResult + (event.isVisible(in: .developer) ? 1 : 0)
-        }
-        let userCount = events.reduce(0) { partialResult, event in
-            partialResult + (event.isVisible(in: .user) ? 1 : 0)
+        var firstEventAt: Date?
+        var lastEventAt: Date?
+        var totalCount = 0
+        var developerCount = 0
+        var userCount = 0
+        try forEachRecord(EventHeader.self, from: fileURL) { header in
+            if firstEventAt == nil { firstEventAt = header.timestamp }
+            lastEventAt = header.timestamp
+            totalCount += 1
+            if header.channel == .developer || header.presentation == .requestTransaction { developerCount += 1 }
+            if header.channel == .user || header.presentation == .requestTransaction { userCount += 1 }
         }
         let values = try? fileURL.resourceValues(
             forKeys: [.creationDateKey, .contentModificationDateKey, .fileSizeKey]
@@ -356,7 +352,7 @@ actor AppLogFileStore {
             updatedAt: updatedAt,
             firstEventAt: firstEventAt,
             lastEventAt: lastEventAt,
-            totalEventCount: events.count,
+            totalEventCount: totalCount,
             developerEventCount: developerCount,
             userEventCount: userCount,
             fileSizeBytes: Int64(values?.fileSize ?? 0)
@@ -364,27 +360,40 @@ actor AppLogFileStore {
     }
 
     private func readEvents(from fileURL: URL) throws -> [AppLogEvent] {
-        let data = try Data(contentsOf: fileURL)
-        guard !data.isEmpty else { return [] }
-
-        guard let content = String(data: data, encoding: .utf8) else {
-            return []
-        }
-
         var events: [AppLogEvent] = []
-        for rawLine in content.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty else { continue }
-            guard let lineData = line.data(using: .utf8) else { continue }
+        try forEachRecord(AppLogEvent.self, from: fileURL) { events.append($0) }
+        return events
+    }
+
+    private func forEachRecord<Record: Decodable>(
+        _ type: Record.Type, from fileURL: URL, _ consume: (Record) -> Void
+    ) throws {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+
+        func decodeLine(_ line: Data) {
+            guard !line.isEmpty else { return }
             do {
-                let event = try decoder.decode(AppLogEvent.self, from: lineData)
-                events.append(event)
+                consume(try decoder.decode(type, from: line))
             } catch {
                 logger.warning("忽略无法解析的日志行: \(error.localizedDescription, privacy: .public)")
             }
         }
 
-        return events
+        // JSONL 的换行边界是字节 0x0A。按块查找，跨块的 UTF-8 字符和超长单行都等到行尾再解码。
+        var line = Data()
+        while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            try Task.checkCancellation()
+            var start = chunk.startIndex
+            while let end = chunk[start...].firstIndex(of: 0x0A) {
+                line.append(contentsOf: chunk[start..<end])
+                decodeLine(line)
+                line.removeAll(keepingCapacity: true)
+                start = chunk.index(after: end)
+            }
+            line.append(contentsOf: chunk[start...])
+        }
+        decodeLine(line)
     }
 
     private func rewrite(events: [AppLogEvent], to fileURL: URL) throws {
@@ -510,7 +519,7 @@ actor AppLogFileStore {
             .appendingPathComponent(sessionFileName, isDirectory: false)
     }
 
-    private var sessionRelativePath: String {
+    nonisolated var sessionRelativePath: String {
         "\(sessionDayKey)/\(sessionFileName)"
     }
 
