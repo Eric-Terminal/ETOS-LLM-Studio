@@ -26,6 +26,7 @@ struct LocalLinuxChatFloatingPreview: View {
     let onOpenBrowser: () -> Void
 
     @State private var isCollapsed = false
+    @State private var panelScale: CGFloat = 1.0
 
     @ViewBuilder
     var body: some View {
@@ -41,6 +42,7 @@ struct LocalLinuxChatFloatingPreview: View {
                 bottomPadding: bottomPadding,
                 offset: $offset,
                 isCollapsed: $isCollapsed,
+                panelScale: $panelScale,
                 isLiquidGlassEnabled: isLiquidGlassEnabled,
                 onOpenBrowser: onOpenBrowser
             )
@@ -52,6 +54,7 @@ struct LocalLinuxChatFloatingPreview: View {
                 bottomPadding: bottomPadding,
                 offset: $offset,
                 isCollapsed: $isCollapsed,
+                panelScale: $panelScale,
                 isLiquidGlassEnabled: isLiquidGlassEnabled,
                 onOpen: onOpenTerminal
             )
@@ -337,6 +340,7 @@ private enum AgentToolPreviewMetadata {
 
 struct AgentToolExecutionFloatingPreview: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @ObservedObject private var browserManager = BrowserSessionManager.shared
 
     let preview: AgentToolExecutionPreviewSnapshot?
@@ -346,18 +350,83 @@ struct AgentToolExecutionFloatingPreview: View {
     let bottomPadding: CGFloat
     @Binding var offset: CGSize
     @Binding var isCollapsed: Bool
+    @Binding var panelScale: CGFloat
     let isLiquidGlassEnabled: Bool
     let onOpenBrowser: () -> Void
 
     @State private var browserImage: UIImage?
-    @State private var dragStartOffset: CGSize?
     @State private var isShowingDetail = false
+    @State private var interaction = FreeformFloatingWindowInteraction()
 
-    private let expandedPanelSize = CGSize(width: 168, height: 112)
+    private let baseExpandedPanelSize = CGSize(width: 168, height: 112)
+    private let headerHeight: CGFloat = 30
+    private let baseContentHeight: CGFloat = 82
     private let collapsedPanelSize = CGSize(width: 44, height: 44)
+    private let resizeSpec = FloatingWindowResizeSpec(
+        minScale: 0.78,
+        maxScale: 2.15,
+        collapseThresholdScale: 0.60
+    )
+
+    private var viewport: FreeformFloatingWindowViewport {
+        FreeformFloatingWindowViewport(
+            containerSize: containerSize,
+            topPadding: topPadding,
+            bottomPadding: bottomPadding,
+            horizontalMargin: 12,
+            defaultCenter: defaultCenter
+        )
+    }
+
+    private var effectiveScaleRange: ClosedRange<CGFloat> {
+        FloatingWindowResizeGeometry.effectiveScaleRange(
+            spec: resizeSpec,
+            baseWidth: baseExpandedPanelSize.width,
+            headerHeight: headerHeight,
+            baseContentHeight: baseContentHeight,
+            maxAllowedSize: CGSize(
+                width: max(140, containerSize.width - 24),
+                height: max(96, containerSize.height - topPadding - bottomPadding - 8)
+            )
+        )
+    }
+
+    private var committedScale: CGFloat {
+        let range = effectiveScaleRange
+        return min(max(panelScale, range.lowerBound), range.upperBound)
+    }
+
+    private var activeScale: CGFloat {
+        interaction.liveInteractiveScale ?? committedScale
+    }
+
+    private var expandedPanelSize: CGSize {
+        FloatingWindowResizeGeometry.panelSize(
+            baseWidth: baseExpandedPanelSize.width,
+            headerHeight: headerHeight,
+            baseContentHeight: baseContentHeight,
+            scale: activeScale
+        )
+    }
 
     private var panelSize: CGSize {
         isCollapsed ? collapsedPanelSize : expandedPanelSize
+    }
+
+    private var displayedCenter: CGPoint {
+        if let liveCornerCenter = interaction.liveCornerCenter, !isCollapsed {
+            return viewport.clampedCenter(liveCornerCenter, panelSize: panelSize)
+        }
+        let clampedOffset = viewport.clampedOffset(offset, panelSize: panelSize)
+        return CGPoint(
+            x: defaultCenter.x + clampedOffset.width,
+            y: defaultCenter.y + clampedOffset.height
+        )
+    }
+
+    private var resizeCorner: FloatingWindowResizeCorner {
+        let restingX = defaultCenter.x + viewport.clampedOffset(offset, panelSize: expandedPanelSize).width
+        return restingX <= containerSize.width * 0.55 ? .bottomTrailing : .bottomLeading
     }
 
     var body: some View {
@@ -374,17 +443,32 @@ struct AgentToolExecutionFloatingPreview: View {
                             )
                     } else {
                         panelContent(preview)
+                            .simultaneousGesture(pinchResizeGesture)
+                            .accessibilityAdjustableAction { direction in
+                                let next = FloatingWindowResizeGeometry.steppedScale(
+                                    current: committedScale,
+                                    advancing: direction == .increment,
+                                    effectiveRange: effectiveScaleRange
+                                )
+                                let nextSize = FloatingWindowResizeGeometry.panelSize(
+                                    baseWidth: baseExpandedPanelSize.width,
+                                    headerHeight: headerHeight,
+                                    baseContentHeight: baseContentHeight,
+                                    scale: next
+                                )
+                                withAnimation(settleAnimation) {
+                                    panelScale = next
+                                    offset = viewport.clampedOffset(offset, panelSize: nextSize)
+                                }
+                            }
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
                 }
-                .position(
-                    x: defaultCenter.x + clampedOffset.width,
-                    y: defaultCenter.y + clampedOffset.height
-                )
+                .position(x: displayedCenter.x, y: displayedCenter.y)
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
-        .animation(.spring(response: 0.32, dampingFraction: 1), value: isCollapsed)
+        .animation(settleAnimation, value: isCollapsed)
         .task(id: browserSnapshotObservationID) {
             await observeBrowserSnapshot()
         }
@@ -472,7 +556,7 @@ struct AgentToolExecutionFloatingPreview: View {
                         .foregroundStyle(.secondary)
                 } else {
                     Text(preview.previewText)
-                        .font(.system(size: 7, design: .monospaced))
+                        .font(.system(size: min(11, max(6.5, 7 * activeScale)), design: .monospaced))
                         .foregroundStyle(.primary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         .padding(6)
@@ -488,6 +572,15 @@ struct AgentToolExecutionFloatingPreview: View {
             .accessibilityAction { isShowingDetail = true }
         }
         .frame(width: expandedPanelSize.width, height: expandedPanelSize.height)
+        .overlay(alignment: resizeCorner.alignment) {
+            FloatingWindowCornerArcHandle(
+                corner: resizeCorner,
+                cornerRadius: 14,
+                isActive: interaction.isResizing,
+                onChanged: handleCornerResizeChanged,
+                onEnded: handleCornerResizeEnded
+            )
+        }
         .background(panelBackground(cornerRadius: 14))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
@@ -504,7 +597,8 @@ struct AgentToolExecutionFloatingPreview: View {
             guard !Task.isCancelled else { return }
             if let webView = browserManager.selectedWebView(sessionID: sessionID) {
                 let configuration = WKSnapshotConfiguration()
-                configuration.snapshotWidth = NSNumber(value: expandedPanelSize.width * 2)
+                let snapshotPoints = max(expandedPanelSize.width, baseExpandedPanelSize.width * 1.6) * 2
+                configuration.snapshotWidth = NSNumber(value: snapshotPoints)
                 browserImage = try? await webView.takeSnapshot(configuration: configuration)
             } else {
                 browserImage = nil
@@ -543,28 +637,15 @@ struct AgentToolExecutionFloatingPreview: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { value in
-                if dragStartOffset == nil {
-                    dragStartOffset = offset
-                }
-                let startOffset = dragStartOffset ?? offset
-                offset = clamp(
-                    CGSize(
-                        width: startOffset.width + value.translation.width,
-                        height: startOffset.height + value.translation.height
-                    ),
-                    panelSize: panelSize
-                )
+                guard let candidate = interaction.beginOrUpdateDrag(
+                    translation: value.translation,
+                    currentOffset: offset
+                ) else { return }
+                offset = viewport.clampedOffset(candidate, panelSize: panelSize)
             }
             .onEnded { value in
-                let startOffset = dragStartOffset ?? offset
-                offset = clamp(
-                    CGSize(
-                        width: startOffset.width + value.translation.width,
-                        height: startOffset.height + value.translation.height
-                    ),
-                    panelSize: panelSize
-                )
-                dragStartOffset = nil
+                guard let candidate = interaction.endDrag(translation: value.translation) else { return }
+                offset = viewport.clampedOffset(candidate, panelSize: panelSize)
             }
     }
 
@@ -574,34 +655,104 @@ struct AgentToolExecutionFloatingPreview: View {
         )
     }
 
-    private var clampedOffset: CGSize {
-        clamp(offset, panelSize: panelSize)
+    private var settleAnimation: Animation {
+        accessibilityReduceMotion
+            ? .easeOut(duration: 0.18)
+            : .spring(response: 0.34, dampingFraction: 0.9)
+    }
+
+    private var pinchResizeGesture: some Gesture {
+        MagnifyGesture(minimumScaleDelta: 0.01)
+            .onChanged { value in
+                guard !isCollapsed else { return }
+                if let rollback = interaction.updatePinch(
+                    magnification: value.magnification,
+                    committedScale: committedScale,
+                    spec: resizeSpec,
+                    effectiveRange: effectiveScaleRange
+                ) {
+                    offset = rollback
+                }
+            }
+            .onEnded { value in
+                guard let settlement = interaction.endPinch(
+                    magnification: value.magnification,
+                    velocity: value.velocity,
+                    currentOffset: offset,
+                    baseWidth: baseExpandedPanelSize.width,
+                    headerHeight: headerHeight,
+                    baseContentHeight: baseContentHeight,
+                    viewport: viewport,
+                    spec: resizeSpec,
+                    effectiveRange: effectiveScaleRange
+                ) else { return }
+                applySettlement(settlement)
+            }
+    }
+
+    private func handleCornerResizeChanged(_ translation: CGSize) {
+        guard !isCollapsed else { return }
+        if let rollback = interaction.updateCornerDrag(
+            translation: translation,
+            corner: resizeCorner,
+            committedScale: committedScale,
+            currentOffset: offset,
+            baseWidth: baseExpandedPanelSize.width,
+            headerHeight: headerHeight,
+            baseContentHeight: baseContentHeight,
+            viewport: viewport,
+            spec: resizeSpec,
+            effectiveRange: effectiveScaleRange
+        ) {
+            offset = rollback
+        }
+    }
+
+    private func handleCornerResizeEnded(_ translation: CGSize, _ velocity: CGSize) {
+        guard let settlement = interaction.endCornerDrag(
+            translation: translation,
+            velocity: velocity,
+            corner: resizeCorner,
+            baseWidth: baseExpandedPanelSize.width,
+            headerHeight: headerHeight,
+            baseContentHeight: baseContentHeight,
+            viewport: viewport,
+            spec: resizeSpec,
+            effectiveRange: effectiveScaleRange
+        ) else { return }
+        applySettlement(settlement)
+    }
+
+    private func applySettlement(_ settlement: FreeformFloatingWindowInteraction.Settlement) {
+        switch settlement {
+        case .collapsed(let restoredScale):
+            panelScale = restoredScale
+            setCollapsed(true)
+            if !accessibilityReduceMotion {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+            }
+        case .resized(let targetScale, let nextOffset):
+            withAnimation(settleAnimation) {
+                panelScale = targetScale
+                offset = nextOffset
+            }
+        }
     }
 
     private func setCollapsed(_ collapsed: Bool) {
         let targetSize = collapsed ? collapsedPanelSize : expandedPanelSize
-        withAnimation(.spring(response: 0.32, dampingFraction: 1)) {
+        withAnimation(settleAnimation) {
             isCollapsed = collapsed
-            offset = clamp(offset, panelSize: targetSize)
+            offset = viewport.clampedOffset(offset, panelSize: targetSize)
         }
-    }
-
-    private func clamp(_ candidate: CGSize, panelSize: CGSize) -> CGSize {
-        let minX = panelSize.width / 2 + 12
-        let maxX = max(minX, containerSize.width - panelSize.width / 2 - 12)
-        let minY = topPadding + panelSize.height / 2
-        let maxY = max(minY, containerSize.height - bottomPadding - panelSize.height / 2)
-        let x = min(max(defaultCenter.x + candidate.width, minX), maxX)
-        let y = min(max(defaultCenter.y + candidate.height, minY), maxY)
-        return CGSize(width: x - defaultCenter.x, height: y - defaultCenter.y)
     }
 
     private var defaultCenter: CGPoint {
         CGPoint(
-            x: expandedPanelSize.width / 2 + 16,
+            x: baseExpandedPanelSize.width / 2 + 16,
             y: max(
-                topPadding + expandedPanelSize.height / 2,
-                containerSize.height - bottomPadding - expandedPanelSize.height / 2
+                topPadding + baseExpandedPanelSize.height / 2,
+                containerSize.height - bottomPadding - baseExpandedPanelSize.height / 2
             )
         )
     }
@@ -749,6 +900,7 @@ private struct AgentToolExecutionPreviewDetail: View {
 
 struct LocalLinuxTerminalFloatingPreview: View {
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @StateObject private var terminalPreview = LocalLinuxTerminalPreviewModel()
 
     let isEnabled: Bool
@@ -757,16 +909,81 @@ struct LocalLinuxTerminalFloatingPreview: View {
     let bottomPadding: CGFloat
     @Binding var offset: CGSize
     @Binding var isCollapsed: Bool
+    @Binding var panelScale: CGFloat
     let isLiquidGlassEnabled: Bool
     let onOpen: (UUID) -> Void
 
-    @State private var dragStartOffset: CGSize?
+    @State private var interaction = FreeformFloatingWindowInteraction()
 
-    private let expandedPanelSize = CGSize(width: 168, height: 112)
+    private let baseExpandedPanelSize = CGSize(width: 168, height: 112)
+    private let headerHeight: CGFloat = 30
+    private let baseContentHeight: CGFloat = 82
     private let collapsedPanelSize = CGSize(width: 44, height: 44)
+    private let resizeSpec = FloatingWindowResizeSpec(
+        minScale: 0.78,
+        maxScale: 2.15,
+        collapseThresholdScale: 0.60
+    )
+
+    private var viewport: FreeformFloatingWindowViewport {
+        FreeformFloatingWindowViewport(
+            containerSize: containerSize,
+            topPadding: topPadding,
+            bottomPadding: bottomPadding,
+            horizontalMargin: 12,
+            defaultCenter: defaultCenter
+        )
+    }
+
+    private var effectiveScaleRange: ClosedRange<CGFloat> {
+        FloatingWindowResizeGeometry.effectiveScaleRange(
+            spec: resizeSpec,
+            baseWidth: baseExpandedPanelSize.width,
+            headerHeight: headerHeight,
+            baseContentHeight: baseContentHeight,
+            maxAllowedSize: CGSize(
+                width: max(140, containerSize.width - 24),
+                height: max(96, containerSize.height - topPadding - bottomPadding - 8)
+            )
+        )
+    }
+
+    private var committedScale: CGFloat {
+        let range = effectiveScaleRange
+        return min(max(panelScale, range.lowerBound), range.upperBound)
+    }
+
+    private var activeScale: CGFloat {
+        interaction.liveInteractiveScale ?? committedScale
+    }
+
+    private var expandedPanelSize: CGSize {
+        FloatingWindowResizeGeometry.panelSize(
+            baseWidth: baseExpandedPanelSize.width,
+            headerHeight: headerHeight,
+            baseContentHeight: baseContentHeight,
+            scale: activeScale
+        )
+    }
 
     private var panelSize: CGSize {
         isCollapsed ? collapsedPanelSize : expandedPanelSize
+    }
+
+    private var displayedCenter: CGPoint {
+        if let liveCornerCenter = interaction.liveCornerCenter, !isCollapsed {
+            return viewport.clampedCenter(liveCornerCenter, panelSize: panelSize)
+        }
+        let clampedOffset = viewport.clampedOffset(offset, panelSize: panelSize)
+        return CGPoint(
+            x: defaultCenter.x + clampedOffset.width,
+            y: defaultCenter.y + clampedOffset.height
+        )
+    }
+
+    private var resizeCorner: FloatingWindowResizeCorner {
+        let restingX = defaultCenter.x + viewport.clampedOffset(offset, panelSize: expandedPanelSize).width
+        return restingX <= containerSize.width * 0.55 ? .bottomTrailing : .bottomLeading
     }
 
     var body: some View {
@@ -783,22 +1000,37 @@ struct LocalLinuxTerminalFloatingPreview: View {
                             )
                     } else {
                         panelContent(jobID: activeTerminalID)
+                            .simultaneousGesture(pinchResizeGesture)
+                            .accessibilityAdjustableAction { direction in
+                                let next = FloatingWindowResizeGeometry.steppedScale(
+                                    current: committedScale,
+                                    advancing: direction == .increment,
+                                    effectiveRange: effectiveScaleRange
+                                )
+                                let nextSize = FloatingWindowResizeGeometry.panelSize(
+                                    baseWidth: baseExpandedPanelSize.width,
+                                    headerHeight: headerHeight,
+                                    baseContentHeight: baseContentHeight,
+                                    scale: next
+                                )
+                                withAnimation(settleAnimation) {
+                                    panelScale = next
+                                    offset = viewport.clampedOffset(offset, panelSize: nextSize)
+                                }
+                            }
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
                 }
-                .position(
-                    x: defaultCenter.x + clampedOffset.width,
-                    y: defaultCenter.y + clampedOffset.height
-                )
+                .position(x: displayedCenter.x, y: displayedCenter.y)
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
             }
         }
-        .animation(.spring(response: 0.32, dampingFraction: 1), value: isCollapsed)
+        .animation(settleAnimation, value: isCollapsed)
         .task(id: isEnabled) {
             await terminalPreview.observeActivity(isEnabled: isEnabled)
         }
         .task(id: terminalOutputObservationID) {
-            await terminalPreview.observeOutput(appearance: terminalAppearance, maximumLines: 10)
+            await terminalPreview.observeOutput(appearance: terminalAppearance, maximumLines: 18)
         }
     }
 
@@ -885,7 +1117,7 @@ struct LocalLinuxTerminalFloatingPreview: View {
                     Text(terminalPreview.presentation.attributedText)
                 }
             }
-            .font(.system(size: 6, design: .monospaced))
+            .font(.system(size: min(10.5, max(6, 6 * activeScale)), design: .monospaced))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             .padding(6)
             .background(terminalCanvasColor)
@@ -897,6 +1129,15 @@ struct LocalLinuxTerminalFloatingPreview: View {
             .accessibilityAction { onOpen(jobID) }
         }
         .frame(width: expandedPanelSize.width, height: expandedPanelSize.height)
+        .overlay(alignment: resizeCorner.alignment) {
+            FloatingWindowCornerArcHandle(
+                corner: resizeCorner,
+                cornerRadius: 14,
+                isActive: interaction.isResizing,
+                onChanged: handleCornerResizeChanged,
+                onEnded: handleCornerResizeEnded
+            )
+        }
         .background(panelBackground(cornerRadius: 14))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
@@ -904,28 +1145,15 @@ struct LocalLinuxTerminalFloatingPreview: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { value in
-                if dragStartOffset == nil {
-                    dragStartOffset = offset
-                }
-                let startOffset = dragStartOffset ?? offset
-                offset = clamp(
-                    CGSize(
-                        width: startOffset.width + value.translation.width,
-                        height: startOffset.height + value.translation.height
-                    ),
-                    panelSize: panelSize
-                )
+                guard let candidate = interaction.beginOrUpdateDrag(
+                    translation: value.translation,
+                    currentOffset: offset
+                ) else { return }
+                offset = viewport.clampedOffset(candidate, panelSize: panelSize)
             }
             .onEnded { value in
-                let startOffset = dragStartOffset ?? offset
-                offset = clamp(
-                    CGSize(
-                        width: startOffset.width + value.translation.width,
-                        height: startOffset.height + value.translation.height
-                    ),
-                    panelSize: panelSize
-                )
-                dragStartOffset = nil
+                guard let candidate = interaction.endDrag(translation: value.translation) else { return }
+                offset = viewport.clampedOffset(candidate, panelSize: panelSize)
             }
     }
 
@@ -933,10 +1161,6 @@ struct LocalLinuxTerminalFloatingPreview: View {
         dragGesture.exclusively(
             before: TapGesture().onEnded { onOpen(jobID) }
         )
-    }
-
-    private var clampedOffset: CGSize {
-        clamp(offset, panelSize: panelSize)
     }
 
     private var terminalAppearance: LocalLinuxTerminalAppearance {
@@ -951,30 +1175,104 @@ struct LocalLinuxTerminalFloatingPreview: View {
         "\(terminalPreview.activeTerminalID?.uuidString ?? "none")|\(terminalAppearance)"
     }
 
-    private func setCollapsed(_ collapsed: Bool) {
-        let targetSize = collapsed ? collapsedPanelSize : expandedPanelSize
-        withAnimation(.spring(response: 0.32, dampingFraction: 1)) {
-            isCollapsed = collapsed
-            offset = clamp(offset, panelSize: targetSize)
+    private var settleAnimation: Animation {
+        accessibilityReduceMotion
+            ? .easeOut(duration: 0.18)
+            : .spring(response: 0.34, dampingFraction: 0.9)
+    }
+
+    private var pinchResizeGesture: some Gesture {
+        MagnifyGesture(minimumScaleDelta: 0.01)
+            .onChanged { value in
+                guard !isCollapsed else { return }
+                if let rollback = interaction.updatePinch(
+                    magnification: value.magnification,
+                    committedScale: committedScale,
+                    spec: resizeSpec,
+                    effectiveRange: effectiveScaleRange
+                ) {
+                    offset = rollback
+                }
+            }
+            .onEnded { value in
+                guard let settlement = interaction.endPinch(
+                    magnification: value.magnification,
+                    velocity: value.velocity,
+                    currentOffset: offset,
+                    baseWidth: baseExpandedPanelSize.width,
+                    headerHeight: headerHeight,
+                    baseContentHeight: baseContentHeight,
+                    viewport: viewport,
+                    spec: resizeSpec,
+                    effectiveRange: effectiveScaleRange
+                ) else { return }
+                applySettlement(settlement)
+            }
+    }
+
+    private func handleCornerResizeChanged(_ translation: CGSize) {
+        guard !isCollapsed else { return }
+        if let rollback = interaction.updateCornerDrag(
+            translation: translation,
+            corner: resizeCorner,
+            committedScale: committedScale,
+            currentOffset: offset,
+            baseWidth: baseExpandedPanelSize.width,
+            headerHeight: headerHeight,
+            baseContentHeight: baseContentHeight,
+            viewport: viewport,
+            spec: resizeSpec,
+            effectiveRange: effectiveScaleRange
+        ) {
+            offset = rollback
         }
     }
 
-    private func clamp(_ candidate: CGSize, panelSize: CGSize) -> CGSize {
-        let minX = panelSize.width / 2 + 12
-        let maxX = max(minX, containerSize.width - panelSize.width / 2 - 12)
-        let minY = topPadding + panelSize.height / 2
-        let maxY = max(minY, containerSize.height - bottomPadding - panelSize.height / 2)
-        let x = min(max(defaultCenter.x + candidate.width, minX), maxX)
-        let y = min(max(defaultCenter.y + candidate.height, minY), maxY)
-        return CGSize(width: x - defaultCenter.x, height: y - defaultCenter.y)
+    private func handleCornerResizeEnded(_ translation: CGSize, _ velocity: CGSize) {
+        guard let settlement = interaction.endCornerDrag(
+            translation: translation,
+            velocity: velocity,
+            corner: resizeCorner,
+            baseWidth: baseExpandedPanelSize.width,
+            headerHeight: headerHeight,
+            baseContentHeight: baseContentHeight,
+            viewport: viewport,
+            spec: resizeSpec,
+            effectiveRange: effectiveScaleRange
+        ) else { return }
+        applySettlement(settlement)
+    }
+
+    private func applySettlement(_ settlement: FreeformFloatingWindowInteraction.Settlement) {
+        switch settlement {
+        case .collapsed(let restoredScale):
+            panelScale = restoredScale
+            setCollapsed(true)
+            if !accessibilityReduceMotion {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+            }
+        case .resized(let targetScale, let nextOffset):
+            withAnimation(settleAnimation) {
+                panelScale = targetScale
+                offset = nextOffset
+            }
+        }
+    }
+
+    private func setCollapsed(_ collapsed: Bool) {
+        let targetSize = collapsed ? collapsedPanelSize : expandedPanelSize
+        withAnimation(settleAnimation) {
+            isCollapsed = collapsed
+            offset = viewport.clampedOffset(offset, panelSize: targetSize)
+        }
     }
 
     private var defaultCenter: CGPoint {
         CGPoint(
-            x: expandedPanelSize.width / 2 + 16,
+            x: baseExpandedPanelSize.width / 2 + 16,
             y: max(
-                topPadding + expandedPanelSize.height / 2,
-                containerSize.height - bottomPadding - expandedPanelSize.height / 2
+                topPadding + baseExpandedPanelSize.height / 2,
+                containerSize.height - bottomPadding - baseExpandedPanelSize.height / 2
             )
         )
     }

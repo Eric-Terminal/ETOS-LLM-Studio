@@ -62,15 +62,32 @@ private struct ToolWidgetSessionFloatingContainer: View {
     let bottomPadding: CGFloat
     let isLiquidGlassEnabled: Bool
 
+    private enum ResizeSource {
+        case swiftUIMagnify
+        case webCanvasPinch
+        case cornerDrag
+    }
+
     @State private var dockedTrailing = true
     @State private var verticalAnchorRatio: CGFloat = 0.08
     @State private var dragStartCenter: CGPoint?
     @State private var liveDragCenter: CGPoint?
+    @State private var activeResizeSource: ResizeSource?
+    @State private var resizeStartScale: CGFloat?
+    @State private var resizeStartSize: CGSize?
+    @State private var resizeAnchorTopY: CGFloat?
+    @State private var liveInteractiveScale: CGFloat?
+    @State private var suppressDragUntilUptime: TimeInterval = 0
     @State private var hasUnreadVersionPulse = false
     @State private var pulseClearTask: Task<Void, Never>?
 
     private let headerHeight: CGFloat = 38
     private let collapsedPillSize = CGSize(width: 76, height: 38)
+    private let resizeSpec = FloatingWindowResizeSpec(
+        minScale: 0.72,
+        maxScale: 1.65,
+        collapseThresholdScale: 0.56
+    )
 
     private var effectiveContainerSize: CGSize {
         CGSize(
@@ -79,14 +96,55 @@ private struct ToolWidgetSessionFloatingContainer: View {
         )
     }
 
-    private var miniPanelSize: CGSize {
+    private var baseMiniPanelMetrics: (width: CGFloat, canvasHeight: CGFloat) {
         let baseWidth: CGFloat = effectiveContainerSize.width >= 600 ? 256 : 236
         let maxAllowedWidth = max(192, effectiveContainerSize.width - 28)
         let width = min(baseWidth, maxAllowedWidth)
         let safeRatio = max(0.35, min(3.2, CGFloat(state.payload.inlineAspectRatio.value)))
         let idealCanvasHeight = round(width / safeRatio)
         let clampedCanvasHeight = min(max(idealCanvasHeight, 112), 184)
-        return CGSize(width: width, height: headerHeight + clampedCanvasHeight)
+        return (width, clampedCanvasHeight)
+    }
+
+    private var maxAllowedMiniPanelSize: CGSize {
+        CGSize(
+            width: max(180, effectiveContainerSize.width - 24),
+            height: max(150, effectiveContainerSize.height - topPadding - bottomPadding - 8)
+        )
+    }
+
+    private var effectiveScaleRange: ClosedRange<CGFloat> {
+        let metrics = baseMiniPanelMetrics
+        return FloatingWindowResizeGeometry.effectiveScaleRange(
+            spec: resizeSpec,
+            baseWidth: metrics.width,
+            headerHeight: headerHeight,
+            baseContentHeight: metrics.canvasHeight,
+            maxAllowedSize: maxAllowedMiniPanelSize
+        )
+    }
+
+    private var committedMiniPanelScale: CGFloat {
+        let range = effectiveScaleRange
+        return min(max(CGFloat(state.miniWindowScale), range.lowerBound), range.upperBound)
+    }
+
+    private var activeMiniPanelScale: CGFloat {
+        liveInteractiveScale ?? committedMiniPanelScale
+    }
+
+    private var miniPanelSize: CGSize {
+        let metrics = baseMiniPanelMetrics
+        return FloatingWindowResizeGeometry.panelSize(
+            baseWidth: metrics.width,
+            headerHeight: headerHeight,
+            baseContentHeight: metrics.canvasHeight,
+            scale: activeMiniPanelScale
+        )
+    }
+
+    private var resizeCorner: FloatingWindowResizeCorner {
+        dockedTrailing ? .bottomLeading : .bottomTrailing
     }
 
     private var currentFloatingSize: CGSize {
@@ -119,7 +177,7 @@ private struct ToolWidgetSessionFloatingContainer: View {
             } else {
                 let targetSize = currentFloatingSize
                 let resting = restingCenter(for: targetSize, trailing: dockedTrailing, verticalRatio: verticalAnchorRatio)
-                let center = liveDragCenter ?? resting
+                let center = liveDragCenter ?? liveResizeCenter(for: targetSize, fallback: resting)
 
                 Group {
                     if state.isMinimized {
@@ -136,11 +194,25 @@ private struct ToolWidgetSessionFloatingContainer: View {
                             panelSize: targetSize,
                             headerHeight: headerHeight,
                             isLiquidGlassEnabled: isLiquidGlassEnabled,
+                            resizeCorner: resizeCorner,
+                            isResizing: activeResizeSource != nil,
                             headerDragGesture: dragGesture(for: targetSize).exclusively(
                                 before: TapGesture().onEnded {
                                     controller.setExpanded(true, sessionID: sessionID)
                                 }
                             ),
+                            onCanvasPinchChanged: { scale, _ in
+                                handlePinchResizeChanged(magnification: scale, source: .webCanvasPinch)
+                            },
+                            onCanvasPinchEnded: { scale, velocity in
+                                handlePinchResizeEnded(magnification: scale, velocity: velocity, source: .webCanvasPinch)
+                            },
+                            onCornerResizeChanged: { translation in
+                                handleCornerResizeChanged(translation: translation)
+                            },
+                            onCornerResizeEnded: { translation, velocity in
+                                handleCornerResizeEnded(translation: translation, velocity: velocity)
+                            },
                             onMinimize: {
                                 withAnimation(settleAnimation) {
                                     controller.setMinimized(true, sessionID: sessionID)
@@ -156,6 +228,26 @@ private struct ToolWidgetSessionFloatingContainer: View {
                                 }
                             }
                         )
+                        .simultaneousGesture(
+                            MagnifyGesture(minimumScaleDelta: 0.01)
+                                .onChanged { value in
+                                    handlePinchResizeChanged(magnification: value.magnification, source: .swiftUIMagnify)
+                                }
+                                .onEnded { value in
+                                    handlePinchResizeEnded(magnification: value.magnification, velocity: value.velocity, source: .swiftUIMagnify)
+                                }
+                        )
+                        .accessibilityAdjustableAction { direction in
+                            let advancing = direction == .increment
+                            let nextScale = FloatingWindowResizeGeometry.steppedScale(
+                                current: committedMiniPanelScale,
+                                advancing: advancing,
+                                effectiveRange: effectiveScaleRange
+                            )
+                            withAnimation(settleAnimation) {
+                                controller.setMiniWindowScale(Double(nextScale), sessionID: sessionID)
+                            }
+                        }
                         .transition(
                             accessibilityReduceMotion
                                 ? .opacity
@@ -305,6 +397,8 @@ private struct ToolWidgetSessionFloatingContainer: View {
     private func dragGesture(for panelSize: CGSize) -> some Gesture {
         DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .onChanged { value in
+                guard activeResizeSource == nil,
+                      ProcessInfo.processInfo.systemUptime >= suppressDragUntilUptime else { return }
                 let bounds = safeCenterBounds(for: panelSize)
                 if dragStartCenter == nil {
                     dragStartCenter = restingCenter(
@@ -322,12 +416,12 @@ private struct ToolWidgetSessionFloatingContainer: View {
                 )
             }
             .onEnded { value in
+                guard activeResizeSource == nil, let origin = dragStartCenter else {
+                    dragStartCenter = nil
+                    liveDragCenter = nil
+                    return
+                }
                 let bounds = safeCenterBounds(for: panelSize)
-                let origin = dragStartCenter ?? restingCenter(
-                    for: panelSize,
-                    trailing: dockedTrailing,
-                    verticalRatio: verticalAnchorRatio
-                )
                 let rawEndX = origin.x + value.translation.width
                 let rawEndY = origin.y + value.translation.height
 
@@ -372,6 +466,150 @@ private struct ToolWidgetSessionFloatingContainer: View {
         )
     }
 
+    private func liveResizeCenter(for size: CGSize, fallback: CGPoint) -> CGPoint {
+        guard let anchorTopY = resizeAnchorTopY else { return fallback }
+        let bounds = safeCenterBounds(for: size)
+        return CGPoint(
+            x: dockedTrailing ? bounds.maxX : bounds.minX,
+            y: min(max(anchorTopY + size.height * 0.5, bounds.minY), bounds.maxY)
+        )
+    }
+
+    private func beginResizeSessionIfNeeded(source: ResizeSource) -> Bool {
+        if let activeResizeSource, activeResizeSource != source {
+            return false
+        }
+        if activeResizeSource == nil {
+            // 双指捏合或底角缩放优先抢占可能刚抢跑几像素的顶栏单指拖拽，消除手势死锁与跳变。
+            dragStartCenter = nil
+            liveDragCenter = nil
+            let startScale = committedMiniPanelScale
+            let metrics = baseMiniPanelMetrics
+            let startSize = FloatingWindowResizeGeometry.panelSize(
+                baseWidth: metrics.width,
+                headerHeight: headerHeight,
+                baseContentHeight: metrics.canvasHeight,
+                scale: startScale
+            )
+            let currentCenter = restingCenter(
+                for: startSize,
+                trailing: dockedTrailing,
+                verticalRatio: verticalAnchorRatio
+            )
+            activeResizeSource = source
+            resizeStartScale = startScale
+            resizeStartSize = startSize
+            resizeAnchorTopY = currentCenter.y - startSize.height * 0.5
+        }
+        return true
+    }
+
+    private func handlePinchResizeChanged(magnification: CGFloat, source: ResizeSource) {
+        guard !state.isMinimized, beginResizeSessionIfNeeded(source: source) else { return }
+        let baseScale = resizeStartScale ?? committedMiniPanelScale
+        let rawScale = baseScale * magnification
+        liveInteractiveScale = FloatingWindowResizeGeometry.interactiveScale(
+            rawScale: rawScale,
+            spec: resizeSpec,
+            effectiveRange: effectiveScaleRange
+        )
+    }
+
+    private func handlePinchResizeEnded(magnification: CGFloat, velocity: CGFloat, source: ResizeSource) {
+        guard activeResizeSource == source else { return }
+        let baseScale = resizeStartScale ?? committedMiniPanelScale
+        let rawScale = baseScale * magnification
+        let scaleVelocity = baseScale * velocity
+        commitResizeSession(rawScale: rawScale, scaleVelocity: scaleVelocity, baseScale: baseScale)
+    }
+
+    private func handleCornerResizeChanged(translation: CGSize) {
+        guard !state.isMinimized, beginResizeSessionIfNeeded(source: .cornerDrag) else { return }
+        let baseScale = resizeStartScale ?? committedMiniPanelScale
+        let startSize = resizeStartSize ?? miniPanelSize
+        let rawScale = FloatingWindowResizeGeometry.rawScaleFromCornerDrag(
+            startScale: baseScale,
+            startSize: startSize,
+            translation: translation,
+            corner: resizeCorner
+        )
+        liveInteractiveScale = FloatingWindowResizeGeometry.interactiveScale(
+            rawScale: rawScale,
+            spec: resizeSpec,
+            effectiveRange: effectiveScaleRange
+        )
+    }
+
+    private func handleCornerResizeEnded(translation: CGSize, velocity: CGSize) {
+        guard activeResizeSource == .cornerDrag else { return }
+        let baseScale = resizeStartScale ?? committedMiniPanelScale
+        let startSize = resizeStartSize ?? miniPanelSize
+        let rawScale = FloatingWindowResizeGeometry.rawScaleFromCornerDrag(
+            startScale: baseScale,
+            startSize: startSize,
+            translation: translation,
+            corner: resizeCorner
+        )
+        let scaleVelocity = FloatingWindowResizeGeometry.scaleVelocityFromCornerDrag(
+            startScale: baseScale,
+            startSize: startSize,
+            velocity: velocity,
+            corner: resizeCorner
+        )
+        commitResizeSession(rawScale: rawScale, scaleVelocity: scaleVelocity, baseScale: baseScale)
+    }
+
+    private func commitResizeSession(rawScale: CGFloat, scaleVelocity: CGFloat, baseScale: CGFloat) {
+        let anchorTopY = resizeAnchorTopY
+        let outcome = FloatingWindowResizeGeometry.settle(
+            rawScale: rawScale,
+            scaleVelocity: scaleVelocity,
+            previousCommittedScale: baseScale,
+            spec: resizeSpec,
+            effectiveRange: effectiveScaleRange
+        )
+        activeResizeSource = nil
+        resizeStartScale = nil
+        resizeStartSize = nil
+        suppressDragUntilUptime = ProcessInfo.processInfo.systemUptime + FreeformFloatingWindowInteraction.postResizeDragCooldown
+
+        switch outcome {
+        case .collapsed(let restoredScale):
+            resizeAnchorTopY = nil
+            liveInteractiveScale = nil
+            controller.setMiniWindowScale(Double(restoredScale), sessionID: sessionID)
+            withAnimation(settleAnimation) {
+                controller.setMinimized(true, sessionID: sessionID)
+            }
+            if !accessibilityReduceMotion {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.55)
+            }
+        case .resized(let targetScale):
+            let metrics = baseMiniPanelMetrics
+            let settledSize = FloatingWindowResizeGeometry.panelSize(
+                baseWidth: metrics.width,
+                headerHeight: headerHeight,
+                baseContentHeight: metrics.canvasHeight,
+                scale: targetScale
+            )
+            let bounds = safeCenterBounds(for: settledSize)
+            let nextRatio: CGFloat
+            if let anchorTopY {
+                let clampedY = min(max(anchorTopY + settledSize.height * 0.5, bounds.minY), bounds.maxY)
+                let spanY = max(1, bounds.maxY - bounds.minY)
+                nextRatio = min(max((clampedY - bounds.minY) / spanY, 0), 1)
+            } else {
+                nextRatio = verticalAnchorRatio
+            }
+            withAnimation(settleAnimation) {
+                resizeAnchorTopY = nil
+                liveInteractiveScale = nil
+                verticalAnchorRatio = nextRatio
+                controller.setMiniWindowScale(Double(targetScale), sessionID: sessionID)
+            }
+        }
+    }
+
     private func project(_ initialVelocity: CGFloat, decelerationRate: CGFloat) -> CGFloat {
         (initialVelocity / 1000.0) * decelerationRate / (1.0 - decelerationRate)
     }
@@ -402,7 +640,13 @@ private struct ToolWidgetMiniWindowView<HeaderGesture: Gesture>: View {
     let panelSize: CGSize
     let headerHeight: CGFloat
     let isLiquidGlassEnabled: Bool
+    let resizeCorner: FloatingWindowResizeCorner
+    let isResizing: Bool
     let headerDragGesture: HeaderGesture
+    let onCanvasPinchChanged: (CGFloat, CGFloat) -> Void
+    let onCanvasPinchEnded: (CGFloat, CGFloat) -> Void
+    let onCornerResizeChanged: (CGSize) -> Void
+    let onCornerResizeEnded: (CGSize, CGSize) -> Void
     let onMinimize: () -> Void
     let onExpand: () -> Void
     let onClose: () -> Void
@@ -468,13 +712,24 @@ private struct ToolWidgetMiniWindowView<HeaderGesture: Gesture>: View {
             FloatingWidgetCanvas(
                 session: webSession,
                 interactiveScrolling: false,
-                isDark: colorScheme == .dark
+                isDark: colorScheme == .dark,
+                onPinchChanged: onCanvasPinchChanged,
+                onPinchEnded: onCanvasPinchEnded
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(canvasBackdropColor)
             .clipped()
         }
         .frame(width: panelSize.width, height: panelSize.height)
+        .overlay(alignment: resizeCorner.alignment) {
+            FloatingWindowCornerArcHandle(
+                corner: resizeCorner,
+                cornerRadius: 16,
+                isActive: isResizing,
+                onChanged: onCornerResizeChanged,
+                onEnded: onCornerResizeEnded
+            )
+        }
         .background(
             ToolWidgetGlassSurface(
                 cornerRadius: 16,
@@ -875,6 +1130,8 @@ struct FloatingWidgetCanvas: UIViewRepresentable {
     let session: ToolWidgetWebViewSession
     let interactiveScrolling: Bool
     let isDark: Bool
+    var onPinchChanged: ((CGFloat, CGFloat) -> Void)? = nil
+    var onPinchEnded: ((CGFloat, CGFloat) -> Void)? = nil
 
     func makeUIView(context: Context) -> WidgetHostContainerView {
         let container = WidgetHostContainerView()
@@ -885,6 +1142,11 @@ struct FloatingWidgetCanvas: UIViewRepresentable {
     func updateUIView(_ container: WidgetHostContainerView, context: Context) {
         session.applyColorScheme(isDark: isDark)
         session.setInteractiveScrolling(interactiveScrolling)
+        container.configurePinchCallbacks(
+            isEnabled: !interactiveScrolling && onPinchChanged != nil,
+            onChanged: onPinchChanged,
+            onEnded: onPinchEnded
+        )
 
         let webView = session.webView
         container.hostedWebView = webView
@@ -902,6 +1164,7 @@ struct FloatingWidgetCanvas: UIViewRepresentable {
     }
 
     static func dismantleUIView(_ container: WidgetHostContainerView, coordinator: ()) {
+        container.configurePinchCallbacks(isEnabled: false, onChanged: nil, onEnded: nil)
         if let webView = container.hostedWebView, webView.superview === container {
             webView.removeFromSuperview()
         }
@@ -910,8 +1173,46 @@ struct FloatingWidgetCanvas: UIViewRepresentable {
 }
 
 @MainActor
-final class WidgetHostContainerView: UIView {
+final class WidgetHostContainerView: UIView, UIGestureRecognizerDelegate {
     weak var hostedWebView: WKWebView?
+    private var onPinchChanged: ((CGFloat, CGFloat) -> Void)?
+    private var onPinchEnded: ((CGFloat, CGFloat) -> Void)?
+    private lazy var pinchRecognizer: UIPinchGestureRecognizer = {
+        let recognizer = UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:)))
+        recognizer.delegate = self
+        recognizer.cancelsTouchesInView = false
+        addGestureRecognizer(recognizer)
+        return recognizer
+    }()
+
+    func configurePinchCallbacks(
+        isEnabled: Bool,
+        onChanged: ((CGFloat, CGFloat) -> Void)?,
+        onEnded: ((CGFloat, CGFloat) -> Void)?
+    ) {
+        onPinchChanged = onChanged
+        onPinchEnded = onEnded
+        pinchRecognizer.isEnabled = isEnabled
+    }
+
+    @objc private func handlePinch(_ recognizer: UIPinchGestureRecognizer) {
+        switch recognizer.state {
+        case .began, .changed:
+            onPinchChanged?(recognizer.scale, recognizer.velocity)
+        case .ended, .cancelled, .failed:
+            onPinchEnded?(recognizer.scale, recognizer.velocity)
+        default:
+            break
+        }
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        // 允许穿过 WebKit 内部触摸识别器捕获小窗上的双指捏合，且不阻塞单指按钮点击。
+        gestureRecognizer === pinchRecognizer
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()

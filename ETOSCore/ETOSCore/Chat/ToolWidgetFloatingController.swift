@@ -49,6 +49,7 @@ public final class ToolWidgetFloatingController: ObservableObject {
         public fileprivate(set) var html: String
         public fileprivate(set) var isMinimized = false
         public fileprivate(set) var isExpanded = false
+        public fileprivate(set) var miniWindowScale: Double = 1.0
         #if os(iOS) || os(macOS)
         public let webSession: ToolWidgetWebViewSession
         #endif
@@ -144,6 +145,14 @@ public final class ToolWidgetFloatingController: ObservableObject {
         guard var state = states[sessionID] else { return }
         state.isExpanded = expanded
         if expanded { state.isMinimized = false }
+        states[sessionID] = state
+    }
+
+    public func setMiniWindowScale(_ scale: Double, sessionID: UUID) {
+        guard scale.isFinite, var state = states[sessionID] else { return }
+        let clamped = min(max(scale, 0.5), 2.5)
+        guard abs(state.miniWindowScale - clamped) > 0.0005 else { return }
+        state.miniWindowScale = clamped
         states[sessionID] = state
     }
 

@@ -162,6 +162,8 @@ public final class ToolWidgetWebViewSession: NSObject, ObservableObject, WKNavig
         webView.scrollView.bounces = enabled
         webView.scrollView.showsVerticalScrollIndicator = enabled
         webView.scrollView.showsHorizontalScrollIndicator = false
+        // 悬浮小窗态禁用网页自身捏合缩放，把双指手势让给外层小窗尺寸收放。
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = enabled
     }
     #endif
 
