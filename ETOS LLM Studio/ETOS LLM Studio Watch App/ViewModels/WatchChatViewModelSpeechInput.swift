@@ -78,6 +78,10 @@ extension ChatViewModel {
 
         let requestID = UUID()
         speechRecordingRequestID = requestID
+        if ttsManager.isSpeaking {
+            await ttsManager.stopAndWait()
+            guard speechRecordingRequestID == requestID else { return }
+        }
         let permissionGranted = await requestMicrophonePermission()
         guard speechRecordingRequestID == requestID else { return }
         guard permissionGranted else {
@@ -88,14 +92,25 @@ extension ChatViewModel {
         }
         speechStreamingTranscript = ""
 
+        var createdRecordingURL: URL?
         do {
+            audioRecorder?.stop()
+            audioRecorder = nil
             try await recordingAudioSession.activate()
-            guard speechRecordingRequestID == requestID else { return }
+            guard speechRecordingRequestID == requestID else {
+                // 等待激活期间若已被取消且没有新请求接替，立即归还刚激活的会话。
+                if speechRecordingRequestID == nil {
+                    recordingAudioSession.deactivate()
+                }
+                return
+            }
 
             if let existingURL = speechRecordingURL {
                 try? FileManager.default.removeItem(at: existingURL)
+                speechRecordingURL = nil
             }
             let targetURL = FileManager.default.temporaryDirectory.appendingPathComponent("speech-\(UUID().uuidString).\(audioRecordingFormat.fileExtension)")
+            createdRecordingURL = targetURL
 
             let settings: [String: Any]
             switch audioRecordingFormat {
@@ -124,12 +139,13 @@ extension ChatViewModel {
                 ]
             }
 
-            audioRecorder = try AVAudioRecorder(url: targetURL, settings: settings)
-            audioRecorder?.isMeteringEnabled = true
-            audioRecorder?.prepareToRecord()
-            guard audioRecorder?.record() == true else {
+            let recorder = try AVAudioRecorder(url: targetURL, settings: settings)
+            recorder.isMeteringEnabled = true
+            guard recorder.prepareToRecord(), recorder.record() else {
+                recorder.stop()
                 throw NSError(domain: "SpeechRecorder", code: -1, userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("录音启动失败。", comment: "")])
             }
+            audioRecorder = recorder
 
             speechRecordingURL = targetURL
             isRecordingSpeech = true
@@ -137,8 +153,17 @@ extension ChatViewModel {
             resetRecordingVisuals()
             startRecordingTimer()
         } catch {
-            guard speechRecordingRequestID == requestID else { return }
-            recordingAudioSession.deactivate()
+            if let createdRecordingURL {
+                try? FileManager.default.removeItem(at: createdRecordingURL)
+            }
+            guard speechRecordingRequestID == requestID else {
+                if speechRecordingRequestID == nil {
+                    releaseActiveAudioRecorderAndSession()
+                }
+                return
+            }
+            speechRecordingRequestID = nil
+            releaseActiveAudioRecorderAndSession()
             presentSpeechError(
                 String(
                     format: NSLocalizedString("开始录音失败: %@", comment: ""),
@@ -148,7 +173,6 @@ extension ChatViewModel {
             isSpeechRecordingPreparing = false
             isSpeechRecorderPresented = false
             stopRecordingTimer(resetVisuals: true)
-            audioRecorder = nil
             speechRecordingURL = nil
             speechStreamingTranscript = ""
         }
@@ -156,11 +180,14 @@ extension ChatViewModel {
 
     func stopSpeechRecordingForPreview() {
         guard isRecordingSpeech else { return }
+        speechRecordingRequestID = nil
         isSpeechRecordingPreparing = false
         isRecordingSpeech = false
         stopRecordingTimer()
 
-        audioRecorder?.stop()
+        // watchOS 预览阶段无需回放刚录制的临时文件；停止录音后立即销毁录音器并归还音频会话，
+        // 避免激活态会话泄漏到后续转写、附件试听或下一次语音输入。
+        releaseActiveAudioRecorderAndSession()
     }
 
     func finishSpeechRecording() {
@@ -175,6 +202,8 @@ extension ChatViewModel {
 
         if !sendSpeechAsAudio,
            speechRecordingURL == nil {
+            speechRecordingRequestID = nil
+            releaseActiveAudioRecorderAndSession()
             let transcript = speechStreamingTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !transcript.isEmpty else {
                 presentSpeechError(NSLocalizedString("未识别到有效语音内容。", comment: ""))
@@ -192,7 +221,8 @@ extension ChatViewModel {
         }
 
         guard let url = speechRecordingURL else {
-            audioRecorder = nil
+            speechRecordingRequestID = nil
+            releaseActiveAudioRecorderAndSession()
             speechRecordingURL = nil
             isSpeechRecordingPreparing = false
             isSpeechRecorderPresented = false
@@ -206,13 +236,15 @@ extension ChatViewModel {
             return
         }
 
+        speechRecordingRequestID = nil
+        releaseActiveAudioRecorderAndSession()
         speechTranscriptionInProgress = true
         isSpeechRecorderPresented = false
         Task {
             defer {
                 speechTranscriptionInProgress = false
                 isSpeechRecordingPreparing = false
-                audioRecorder = nil
+                releaseActiveAudioRecorderAndSession()
                 speechRecordingURL = nil
                 try? FileManager.default.removeItem(at: url)
                 resetRecordingVisuals()
@@ -244,6 +276,8 @@ extension ChatViewModel {
         }
 
         if speechRecordingURL == nil {
+            speechRecordingRequestID = nil
+            releaseActiveAudioRecorderAndSession()
             let transcript = speechStreamingTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !transcript.isEmpty else {
                 presentSpeechError(NSLocalizedString("未识别到有效语音内容。", comment: ""))
@@ -261,21 +295,26 @@ extension ChatViewModel {
 
     func cancelSpeechRecording() {
         speechRecordingRequestID = nil
-        if isRecordingSpeech {
-            audioRecorder?.stop()
-            isRecordingSpeech = false
-        }
+        isRecordingSpeech = false
         speechTranscriptionInProgress = false
         isSpeechRecordingPreparing = false
+        releaseActiveAudioRecorderAndSession()
         if let url = speechRecordingURL {
             try? FileManager.default.removeItem(at: url)
         }
-        audioRecorder = nil
-        recordingAudioSession.deactivate()
         speechRecordingURL = nil
         isSpeechRecorderPresented = false
         speechStreamingTranscript = ""
         stopRecordingTimer(resetVisuals: true)
+    }
+
+    /// 先同步停止并释放录音器 I/O，再在后台串行停用音频会话，符合 AVAudioSession 停用前置约束。
+    private func releaseActiveAudioRecorderAndSession() {
+        if let recorder = audioRecorder {
+            recorder.stop()
+            audioRecorder = nil
+        }
+        recordingAudioSession.deactivate()
     }
 
     func applyToolInputDraftRequest(_ request: AppToolInputDraftRequest) {
@@ -303,13 +342,15 @@ extension ChatViewModel {
 
     private func transcribeRecordedSpeechForPreview() {
         guard let url = speechRecordingURL else { return }
+        speechRecordingRequestID = nil
+        releaseActiveAudioRecorderAndSession()
         speechTranscriptionInProgress = true
         Task {
             var preparedSuccessfully = false
             defer {
                 speechTranscriptionInProgress = false
                 isSpeechRecordingPreparing = false
-                audioRecorder = nil
+                releaseActiveAudioRecorderAndSession()
                 speechRecordingURL = nil
                 try? FileManager.default.removeItem(at: url)
                 if !preparedSuccessfully {

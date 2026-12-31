@@ -42,7 +42,7 @@ actor AudioAttachmentPreviewAudioBackend: AudioAttachmentPreviewPlayback {
         guard let player else { throw PreviewError.unavailable }
 #if os(iOS) || os(watchOS) || os(visionOS)
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playback, mode: .default)
+        try session.setCategory(.playback, mode: .default, policy: .default, options: [])
         try session.setActive(true)
 #endif
         guard player.play() else { throw PreviewError.unavailable }

@@ -36,6 +36,7 @@ struct AudioRecorderSheet: View {
     @State private var processingErrorMessage: String?
     @State private var isTranscriptionInProgress = false
     @State private var streamingSession: SystemSpeechStreamingSession?
+    @State private var hasActivatedAudioSession = false
 
     var body: some View {
         NavigationStack {
@@ -168,11 +169,13 @@ struct AudioRecorderSheet: View {
         Task { @MainActor in
             do {
                 let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.duckOthers])
+                try session.setCategory(.playAndRecord, mode: .spokenAudio, policy: .default, options: [.duckOthers])
                 try session.setActive(true)
+                hasActivatedAudioSession = true
 
                 let speechPermissionGranted = await SystemSpeechRecognizerService.requestAuthorization()
                 guard speechPermissionGranted else {
+                    deactivateAudioSessionIfNeeded()
                     processingErrorMessage = NSLocalizedString("语音识别权限被拒绝，请到设置中开启。", comment: "")
                     return
                 }
@@ -191,6 +194,7 @@ struct AudioRecorderSheet: View {
                 processingErrorMessage = error.localizedDescription
                 stopTimer()
                 streamingSession = nil
+                deactivateAudioSessionIfNeeded()
             }
         }
     }
@@ -198,8 +202,9 @@ struct AudioRecorderSheet: View {
     private func startFileRecording() {
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playAndRecord, mode: .default)
+            try session.setCategory(.playAndRecord, mode: .default, policy: .default, options: [])
             try session.setActive(true)
+            hasActivatedAudioSession = true
 
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).\(format.fileExtension)")
 
@@ -240,6 +245,8 @@ struct AudioRecorderSheet: View {
             startTimer()
         } catch {
             processingErrorMessage = error.localizedDescription
+            audioRecorder = nil
+            deactivateAudioSessionIfNeeded()
         }
     }
 
@@ -251,11 +258,14 @@ struct AudioRecorderSheet: View {
             preparedTranscript = transcript.isEmpty ? nil : transcript
             streamingSession = nil
             isRecording = false
+            deactivateAudioSessionIfNeeded()
             return
         }
 
         audioRecorder?.stop()
+        audioRecorder = nil
         isRecording = false
+        deactivateAudioSessionIfNeeded()
     }
 
     private func cancelRecording() {
@@ -271,6 +281,7 @@ struct AudioRecorderSheet: View {
         recordingURL = nil
         audioRecorder = nil
         isRecording = false
+        deactivateAudioSessionIfNeeded()
         isTranscriptionInProgress = false
         liveTranscript = ""
         preparedTranscript = nil
@@ -376,6 +387,14 @@ struct AudioRecorderSheet: View {
     private func stopTimer() {
         timer?.invalidate()
         timer = nil
+    }
+
+    private func deactivateAudioSessionIfNeeded() {
+        guard hasActivatedAudioSession else { return }
+        hasActivatedAudioSession = false
+        DispatchQueue.global(qos: .userInitiated).async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func cleanupRecordedFile() {

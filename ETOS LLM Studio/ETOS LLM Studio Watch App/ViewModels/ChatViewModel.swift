@@ -472,7 +472,7 @@ class ChatViewModel: ObservableObject {
     var displayMessageIDs: [UUID] = []
     var activatedModelIDs: [String] = []
     var audioRecorder: AVAudioRecorder?
-    let recordingAudioSession = SpeechRecordingAudioSession()
+    let recordingAudioSession: SpeechRecordingAudioSession
     var speechRecordingRequestID: UUID?
     var speechRecordingURL: URL?
     var recordingStartDate: Date?
@@ -519,9 +519,13 @@ class ChatViewModel: ObservableObject {
     }
 
     /// 用于测试和依赖注入的指定初始化方法
-    internal init(chatService: ChatService) {
+    internal init(
+        chatService: ChatService,
+        recordingAudioSession: SpeechRecordingAudioSession = SpeechRecordingAudioSession()
+    ) {
         logger.info("ChatViewModel initializing with specific service.")
         self.chatService = chatService
+        self.recordingAudioSession = recordingAudioSession
         self.ttsManager = .shared
         let device = WKInterfaceDevice.current()
         backgroundDisplayTarget = DisplayImageTarget(

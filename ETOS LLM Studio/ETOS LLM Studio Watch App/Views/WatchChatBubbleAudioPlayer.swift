@@ -44,8 +44,8 @@ class WatchAudioPlayerManager: NSObject, ObservableObject, AVAudioPlayerDelegate
         }
 
         do {
-            // 使用 .ambient 类别，会遵循系统静音设置。
-            try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
+            // 使用 .ambient 类别遵循系统静音设置，并显式恢复默认路由策略。
+            try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default, policy: .default, options: [])
             try AVAudioSession.sharedInstance().setActive(true)
 
             audioPlayer = try AVAudioPlayer(data: data)

@@ -64,7 +64,7 @@ final class TTSPlaybackAudioSession {
             let session = AVAudioSession.sharedInstance()
             switch profile {
             case .speech:
-                try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+                try session.setCategory(.playback, mode: .spokenAudio, policy: .default, options: [.duckOthers])
             case .shortcut, .waiting:
 #if os(watchOS)
                 try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
@@ -72,10 +72,15 @@ final class TTSPlaybackAudioSession {
                 return
 #else
                 // 听写刚结束时系统可能仍持有音频焦点，后台播报使用混播。
-                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+                try session.setCategory(.playback, mode: .default, policy: .default, options: [.mixWithOthers])
 #endif
             case nil:
                 try session.setActive(false, options: .notifyOthersOnDeactivation)
+#if os(watchOS)
+                // longFormAudio 路由策略在 setActive(false) 后仍会粘性保留，停用后立即恢复为 default，
+                // 防止后续录音或普通短音频调用同步 setActive(true) 时被系统拒绝。
+                try? session.setCategory(.playback, mode: .default, policy: .default, options: [])
+#endif
                 return
             }
             try session.setActive(true)

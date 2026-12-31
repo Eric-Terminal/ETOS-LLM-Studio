@@ -93,7 +93,7 @@ struct SpeechRecorderView: View {
             Task { await viewModel.startSpeechRecording() }
         }
         .onDisappear {
-            if viewModel.isRecordingSpeech {
+            if viewModel.isRecordingSpeech || viewModel.isSpeechRecordingPreparing {
                 viewModel.cancelSpeechRecording()
             }
         }

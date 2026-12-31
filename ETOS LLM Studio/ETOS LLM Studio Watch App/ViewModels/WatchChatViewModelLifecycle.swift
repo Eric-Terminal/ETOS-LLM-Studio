@@ -92,6 +92,9 @@ extension ChatViewModel {
     }
 
     func reloadAfterSnapshotRestore() {
+        if isSpeechRecorderPresented || isSpeechRecordingPreparing || isRecordingSpeech {
+            cancelSpeechRecording()
+        }
         AppConfigStore.shared.reloadFromPersistentStore()
         chatService.reloadProviders()
         chatService.reloadSessionStateFromPersistenceAfterMigration()
@@ -318,6 +321,11 @@ extension ChatViewModel {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] session in
                 guard let self else { return }
+                let previousSessionID = currentSession?.id
+                if previousSessionID != session?.id,
+                   isSpeechRecorderPresented || isSpeechRecordingPreparing || isRecordingSpeech {
+                    cancelSpeechRecording()
+                }
                 beginHistorySession(session?.id)
                 currentSession = session
                 refreshSessionScopedAppToolRequests()
