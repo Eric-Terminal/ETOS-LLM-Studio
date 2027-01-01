@@ -2,6 +2,7 @@ import CoreGraphics
 import Testing
 @testable import ETOS_LLM_Studio_App
 
+@MainActor
 @Suite("悬浮窗手势缩放几何与收起判定")
 struct FloatingWindowResizeTests {
     private let widgetSpec = FloatingWindowResizeSpec(
