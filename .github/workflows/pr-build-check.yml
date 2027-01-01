@@ -45,7 +45,7 @@ jobs:
     name: iOS / watchOS 编译验证
     # macos-latest 仍可能使用 Xcode 26；工程引用的 iOS 27.1 API 必须由对应 SDK 编译。
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     defaults:
@@ -147,6 +147,7 @@ jobs:
             2>&1 | tee ci-logs/package-resolution.log
 
       - name: 编译 iOS App（含嵌入 watch App）
+        if: github.event_name != 'workflow_dispatch' || inputs.run_tests != true
         run: |
           set -euo pipefail
           env -u SDKROOT -u LIBRARY_PATH -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
@@ -160,21 +161,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             build 2>&1 | tee ci-logs/ios-build.log
 
-      - name: 编译 watchOS App
-        run: |
-          set -euo pipefail
-          env -u SDKROOT -u LIBRARY_PATH -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
-            xcodebuild \
-            -workspace 'ETOS LLM Studio.xcworkspace' \
-            -scheme 'ETOS LLM Studio Watch App' \
-            -configuration Debug \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -destination 'generic/platform=watchOS Simulator' \
-            ARCHS=arm64 \
-            CODE_SIGNING_ALLOWED=NO \
-            build 2>&1 | tee ci-logs/watch-build.log
-
-      - name: 云端模拟器运行单元测试
+      - name: 云端模拟器编译并运行单元测试
         if: github.event_name == 'workflow_dispatch' && inputs.run_tests == true
         env:
           ONLY_TESTING_INPUT: ${{ inputs.only_testing }}
@@ -233,6 +220,20 @@ jobs:
             app_filters+=("-only-testing:ETOS LLM Studio AppTests")
           fi
 
+          # 若本次未选中 iOS AppTests，仍先编译一次 iOS App 主工程确保宿主目标无编译回归。
+          if [[ ${#app_filters[@]} -eq 0 ]]; then
+            env -u SDKROOT -u LIBRARY_PATH -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+              xcodebuild \
+              -workspace 'ETOS LLM Studio.xcworkspace' \
+              -scheme 'ETOS LLM Studio App' \
+              -configuration Debug \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -destination 'generic/platform=iOS Simulator' \
+              ARCHS=arm64 \
+              CODE_SIGNING_ALLOWED=NO \
+              build 2>&1 | tee ci-logs/ios-build.log
+          fi
+
           test_failed=0
           if [[ ${#core_filters[@]} -gt 0 ]]; then
             env -u SDKROOT -u LIBRARY_PATH -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
@@ -243,6 +244,7 @@ jobs:
               -derivedDataPath "$RUNNER_TEMP/DerivedData" \
               -destination "platform=iOS Simulator,id=$sim_udid" \
               -parallel-testing-enabled NO \
+              -enableCodeCoverage NO \
               ARCHS=arm64 \
               CODE_SIGNING_ALLOWED=NO \
               "${core_filters[@]}" \
@@ -258,12 +260,27 @@ jobs:
               -derivedDataPath "$RUNNER_TEMP/DerivedData" \
               -destination "platform=iOS Simulator,id=$sim_udid" \
               -parallel-testing-enabled NO \
+              -enableCodeCoverage NO \
               ARCHS=arm64 \
               CODE_SIGNING_ALLOWED=NO \
               "${app_filters[@]}" \
               test 2>&1 | tee ci-logs/ios-app-tests.log || test_failed=1
           fi
           exit "$test_failed"
+
+      - name: 编译 watchOS App
+        run: |
+          set -euo pipefail
+          env -u SDKROOT -u LIBRARY_PATH -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+            xcodebuild \
+            -workspace 'ETOS LLM Studio.xcworkspace' \
+            -scheme 'ETOS LLM Studio Watch App' \
+            -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -destination 'generic/platform=watchOS Simulator' \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee ci-logs/watch-build.log
 
       - name: 上传编译日志
         if: always()
