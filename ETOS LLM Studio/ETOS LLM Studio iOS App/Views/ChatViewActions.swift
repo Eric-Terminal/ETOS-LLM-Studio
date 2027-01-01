@@ -266,7 +266,59 @@ extension ChatView {
         }
     }
 
+    func downloadRemoteMarkdownImageToPhotoLibrary(url: URL) async {
+        do {
+            let data = try await MarkdownRemoteImageLoader.shared.imageData(from: url)
+            let status = await requestPhotoLibraryAccessStatus()
+            guard status == .authorized || status == .limited else {
+                throw NSError(
+                    domain: "ChatViewImageDownload",
+                    code: 403,
+                    userInfo: [
+                        NSLocalizedDescriptionKey: NSLocalizedString(
+                            "没有相册访问权限。",
+                            comment: "Photo library permission denied"
+                        )
+                    ]
+                )
+            }
+
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                PHPhotoLibrary.shared().performChanges({
+                    let request = PHAssetCreationRequest.forAsset()
+                    request.addResource(with: .photo, data: data, options: nil)
+                }) { success, error in
+                    if success {
+                        continuation.resume()
+                    } else {
+                        continuation.resume(throwing: error ?? NSError(
+                            domain: "ChatViewImageDownload",
+                            code: -1,
+                            userInfo: [
+                                NSLocalizedDescriptionKey: NSLocalizedString(
+                                    "保存到相册失败。",
+                                    comment: "Failed to save message images"
+                                )
+                            ]
+                        ))
+                    }
+                }
+            }
+
+            imageDownloadAlertMessage = NSLocalizedString("已保存到相册。", comment: "Saved to photo library")
+        } catch {
+            imageDownloadAlertMessage = String(
+                format: NSLocalizedString("保存失败: %@", comment: "Save message images failed"),
+                error.localizedDescription
+            )
+        }
+    }
+
     nonisolated private static func loadMarkdownImageData(source: String) async throws -> Data {
+        if let url = URL(string: source), MarkdownRemoteImageLoader.isSupportedImageURL(url) {
+            return try await MarkdownRemoteImageLoader.shared.imageData(from: url)
+        }
+
         if source.lowercased().hasPrefix("data:image/"),
            let commaIndex = source.firstIndex(of: ","),
            source[..<commaIndex].lowercased().contains(";base64"),

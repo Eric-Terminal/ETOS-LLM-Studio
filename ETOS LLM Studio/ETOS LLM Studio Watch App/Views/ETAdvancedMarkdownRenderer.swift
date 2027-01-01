@@ -215,6 +215,9 @@ struct ETAdvancedMarkdownRenderer: View {
                     imagePreviewItem = item
                 }
             )
+            .markdownInlineImageProvider(
+                ETWatchMarkdownInlineImageProvider()
+            )
             .etChatMarkdownBaseStyle(
                 textColor: textColor,
                 emphasisTextColor: emphasisTextColor,

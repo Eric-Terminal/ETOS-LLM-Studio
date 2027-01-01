@@ -813,4 +813,76 @@ struct ChatMessageListRenderingTests {
         }
         #expect(inlineParts.map(\.showsIcon) == [true, false])
     }
+
+    @Test("Markdown 内联图片绑定透明占位符消除系统白色文件图标，异步下载完成后无需切换前后台即可即时收紧显示并支持点击预览")
+    func inlineMarkdownImageEliminatesFolderIconAndDisplaysImmediately() async throws {
+        let roseURL = try #require(URL(string: "https://example.org/white-roses-portrait.png"))
+        let albumLink = try #require(URL(string: "https://example.org/album"))
+
+        let plainImageLayout = try await ChatMarkdownRenderWorker().prepare(
+            request("桌面花束：\n\n![九朵白玫瑰](\(roseURL.absoluteString))", width: 300)
+        )
+        let attributed = try #require(plainImageLayout.parts.first?.string)
+        let attachmentIndex = (attributed.string as NSString).range(of: "\u{FFFC}").location
+        try #require(attachmentIndex != NSNotFound)
+        let attachment = try #require(
+            attributed.attribute(.attachment, at: attachmentIndex, effectiveRange: nil) as? NSTextAttachment
+        )
+        // 核心断言 1：附件必须携带非 nil 透明占位图，阻止 TextKit 1 回退绘制系统 public.data 白色文件图标
+        let placeholder = try #require(attachment.image)
+        #expect(placeholder.size == CGSize(width: 1, height: 1))
+        // 普通 ![alt](url) 不伪造外部跳转链接，避免点按图片误跳外部浏览器
+        #expect(plainImageLayout.links.isEmpty)
+
+        // 显式嵌套超链接的图片 [![alt](img)](target) 保留外层跳转链接供菜单使用
+        let linkedImageLayout = try await ChatMarkdownRenderWorker().prepare(
+            request("[![九朵白玫瑰](\(roseURL.absoluteString))](\(albumLink.absoluteString))", width: 300)
+        )
+        #expect(linkedImageLayout.links == [albumLink])
+
+        // 构造 3:4 竖图 PNG 数据并通过注入的 MarkdownRemoteImageLoader 异步返回，验证无需“小退 App”即可上屏并收紧左右边框
+        let portraitRenderer = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 400))
+        let portraitPNG = portraitRenderer.pngData { ctx in
+            UIColor.systemOrange.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 300, height: 400))
+        }
+        let loader = MarkdownRemoteImageLoader { requestedURL in
+            #expect(requestedURL == roseURL)
+            try await Task.sleep(for: .milliseconds(25))
+            return portraitPNG
+        }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let surface = ChatStaticMarkdownTextView(
+            frame: CGRect(x: 0, y: 0, width: 300, height: plainImageLayout.height)
+        )
+        surface.imageLoader = loader
+        var previewedURL: URL?
+        surface.onImagePreview = { url, _, _ in
+            previewedURL = url
+        }
+        host.view.addSubview(surface)
+        surface.display(plainImageLayout)
+
+        let mounted = try #require(surface.mountedImageViews.first)
+        for _ in 0..<40 where mounted.loadedImage == nil {
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        let loaded = try #require(mounted.loadedImage)
+        #expect(loaded.size.height > loaded.size.width)
+        // 核心断言 2：3:4 竖图加载完成后 cardView 贴合竖图宽度收紧，左右留白区域不拦截气泡点击
+        #expect(mounted.cardView.frame.width < mounted.bounds.width - 60)
+        #expect(mounted.point(inside: CGPoint(x: mounted.cardView.frame.midX, y: mounted.cardView.frame.midY), with: nil))
+        #expect(!mounted.point(inside: CGPoint(x: mounted.bounds.maxX - 4, y: mounted.bounds.midY), with: nil))
+        #expect(previewedURL == nil)
+    }
 }

@@ -30,42 +30,88 @@ struct ETWatchMarkdownImageProvider: ImageProvider {
     }
 }
 
+struct ETWatchMarkdownInlineImageProvider: InlineImageProvider {
+    func image(with url: URL, label: String) async throws -> Image {
+        if MarkdownRemoteImageLoader.isSupportedImageURL(url) {
+            let target = DisplayImageTarget(size: CGSize(width: 180, height: 180), scale: 2, fillsBounds: false)
+            guard let prepared = await MarkdownRemoteImageLoader.shared.image(from: url, target: target) else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            return Image(uiImage: prepared.image)
+        }
+        return try await DefaultInlineImageProvider.default.image(with: url, label: label)
+    }
+}
+
 private struct ETWatchMarkdownImageThumbnail: View {
     let url: URL?
     let onActivate: (ETWatchMarkdownImagePreviewItem) -> Void
+
+    @Environment(\.displayScale) private var displayScale
+    @State private var loadedImage: UIImage?
+    @State private var didFail = false
+    @State private var reloadToken = UUID()
 
     private let cornerRadius: CGFloat = 10
 
     var body: some View {
         Group {
-            if let url {
-                AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.18))) { phase in
-                    switch phase {
-                    case .empty:
-                        loadingPlaceholder
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    case .failure:
-                        failurePlaceholder
-                    @unknown default:
-                        failurePlaceholder
-                    }
+            if let url, MarkdownRemoteImageLoader.isSupportedImageURL(url) {
+                if let loadedImage {
+                    Image(uiImage: loadedImage)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                                .stroke(Color.secondary.opacity(0.22), lineWidth: 0.5)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                        .onTapGesture {
+                            onActivate(.init(url: url))
+                        }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint(NSLocalizedString("点按后可使用数码表冠缩放图片", comment: ""))
+                } else if didFail {
+                    failurePlaceholder
+                        .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                        .onTapGesture {
+                            Task {
+                                await MarkdownRemoteImageLoader.shared.invalidate(url: url)
+                                reloadToken = UUID()
+                            }
+                        }
+                        .accessibilityAddTraits(.isButton)
+                } else {
+                    loadingPlaceholder
                 }
-                .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .onTapGesture {
-                    onActivate(.init(url: url))
-                }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityHint(NSLocalizedString("点按后可使用数码表冠缩放图片", comment: ""))
             } else {
                 failurePlaceholder
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: "\(url?.absoluteString ?? "")|\(reloadToken.uuidString)") {
+            guard let url, MarkdownRemoteImageLoader.isSupportedImageURL(url) else {
+                loadedImage = nil
+                didFail = true
+                return
+            }
+            let target = DisplayImageTarget(
+                size: CGSize(width: 180, height: 180),
+                scale: max(1, displayScale),
+                fillsBounds: false
+            )
+            if let cached = MarkdownRemoteImageLoader.shared.cachedImage(from: url, target: target) {
+                loadedImage = cached.image
+                didFail = false
+                return
+            }
+            didFail = false
+            let prepared = await MarkdownRemoteImageLoader.shared.image(from: url, target: target)
+            guard !Task.isCancelled else { return }
+            loadedImage = prepared?.image
+            didFail = prepared == nil
+        }
     }
 
     private var loadingPlaceholder: some View {
@@ -104,6 +150,8 @@ struct ETWatchMarkdownImagePreviewSheet: View {
 
     @State private var zoomScale = 1.0
     @State private var settledOffset: CGSize = .zero
+    @State private var previewUIImage: UIImage?
+    @State private var didFail = false
     @GestureState private var dragTranslation: CGSize = .zero
 
     private let maxZoomScale = 6.0
@@ -114,23 +162,25 @@ struct ETWatchMarkdownImagePreviewSheet: View {
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                AsyncImage(url: item.url, transaction: Transaction(animation: .easeInOut(duration: 0.18))) { phase in
-                    switch phase {
-                    case .empty:
-                        loadingState
-                    case .success(let image):
-                        previewImage(
-                            image,
-                            containerSize: proxy.size
-                        )
-                    case .failure:
-                        failureState
-                    @unknown default:
-                        failureState
-                    }
+                if let previewUIImage {
+                    previewImage(
+                        Image(uiImage: previewUIImage),
+                        containerSize: proxy.size
+                    )
+                } else if didFail {
+                    failureState
+                } else {
+                    loadingState
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .task(id: item.url) {
+                didFail = false
+                let image = await MarkdownRemoteImageLoader.shared.original(from: item.url)
+                guard !Task.isCancelled else { return }
+                previewUIImage = image
+                didFail = image == nil
+            }
             .focusable(true)
             .digitalCrownRotation(
                 $zoomScale,

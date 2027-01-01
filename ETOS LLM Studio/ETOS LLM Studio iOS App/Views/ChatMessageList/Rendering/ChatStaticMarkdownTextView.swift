@@ -1,6 +1,7 @@
 import UIKit
 import CoreFoundation
 import SwiftUI
+import ETOSCore
 
 /// 滚动和重排可能在一次事件循环里暂时摘下又挂回视图。只在主循环即将休眠时释放表面。
 @MainActor
@@ -28,12 +29,17 @@ final class ChatSurfaceRelease {
 }
 
 @MainActor
-class ChatInteractiveTextSurface: UIView {
+class ChatInteractiveTextSurface: UIView, UIGestureRecognizerDelegate {
     private(set) var snapshot: ChatTextLayout?
     var onHit: ((ChatTextHit?) -> Void)?
     var onHold: (() -> Void)?
+    var onImagePreview: ((URL, UIImage, UIView) -> Void)?
+    var onDownloadImage: ((URL) -> Void)?
+    var onCopyImage: ((UIImage) -> Void)?
+    var onCopyLink: ((URL) -> Void)?
+    var imageLoader: MarkdownRemoteImageLoader = .shared
     private let release = ChatSurfaceRelease()
-    private var images: [URL: [UIView]] = [:]
+    private var images: [URL: [ChatInlineMarkdownImageView]] = [:]
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -44,6 +50,8 @@ class ChatInteractiveTextSurface: UIView {
         accessibilityTraits = .staticText
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
         let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        hold.delegate = self
+        tap.delegate = self
         tap.require(toFail: hold)
         addGestureRecognizer(hold)
         addGestureRecognizer(tap)
@@ -61,20 +69,52 @@ class ChatInteractiveTextSurface: UIView {
         set { super.accessibilityFrame = newValue }
     }
 
+    var mountedImageViews: [ChatInlineMarkdownImageView] {
+        images.values.flatMap { $0 }
+    }
+
     func display(_ layout: ChatTextLayout) {
         snapshot = layout
         if window != nil { displayImages() }
         accessibilityLabel = layout.readableText
         accessibilityValue = nil
-        accessibilityCustomActions = layout.links.map { url in
+        var actions = layout.links.map { url in
             UIAccessibilityCustomAction(name: url.absoluteString) { [weak self] _ in
                 guard let self, self.snapshot === layout else { return false }
                 self.onHit?(.link(url))
                 return true
             }
         }
+        var seenImageURLs = Set<URL>()
+        for region in layout.regions {
+            guard case .image(let url) = region.kind, seenImageURLs.insert(url).inserted else { continue }
+            actions.append(
+                UIAccessibilityCustomAction(name: NSLocalizedString("图片预览", comment: "")) { [weak self] _ in
+                    guard let self,
+                          self.snapshot === layout,
+                          let imageView = self.images[url]?.first,
+                          let image = imageView.loadedImage else {
+                        return false
+                    }
+                    self.onImagePreview?(url, image, imageView.cardView)
+                    return true
+                }
+            )
+        }
+        accessibilityCustomActions = actions
         invalidateIntrinsicContentSize()
         setNeedsDisplay()
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        var current = touch.view
+        while let view = current, view !== self {
+            if view is ChatInlineMarkdownImageView {
+                return false
+            }
+            current = view.superview
+        }
+        return true
     }
 
     @objc private func tapped(_ tap: UITapGestureRecognizer) {
@@ -101,33 +141,68 @@ class ChatInteractiveTextSurface: UIView {
 
     private func displayImages() {
         guard let snapshot else { return }
-        var next: [URL: [UIView]] = [:]
+        var next: [URL: [ChatInlineMarkdownImageView]] = [:]
         for region in snapshot.regions {
             guard case .image(let url) = region.kind else { continue }
-            let view: UIView
+            let explicitLink = snapshot.regions.lazy.compactMap { candidate -> URL? in
+                guard case .link(let linkURL) = candidate.kind,
+                      candidate.rect.intersects(region.rect) else {
+                    return nil
+                }
+                return linkURL
+            }.first
+            let view: ChatInlineMarkdownImageView
             if let existing = images[url]?.popLast() {
                 view = existing
             } else {
-                let provider = ETIOSMarkdownImageProvider(
-                    textColor: ETIOSMathColorComponents(.primary), fontScale: snapshot.request.format.fontScale
-                )
-                view = UIHostingConfiguration {
-                    provider.makeImage(url: url).aspectRatio(contentMode: .fit)
-                }.margins(.all, 0).minSize(width: 0, height: 0).makeContentView()
-                view.isUserInteractionEnabled = false
-                view.accessibilityElementsHidden = true
-                view.clipsToBounds = true
+                view = ChatInlineMarkdownImageView(frame: region.rect)
                 addSubview(view)
             }
             view.frame = region.rect
+            view.onPreview = { [weak self] targetURL, image, sourceView in
+                self?.onImagePreview?(targetURL, image, sourceView)
+            }
+            view.onDownload = { [weak self] targetURL in
+                self?.onDownloadImage?(targetURL)
+            }
+            view.onCopyImage = { [weak self] image in
+                self?.onCopyImage?(image)
+            }
+            view.onCopyLink = { [weak self] targetURL in
+                self?.onCopyLink?(targetURL)
+            }
+            view.onOpenLink = { [weak self] linkURL in
+                self?.onHit?(.link(linkURL))
+            }
+            view.onShowMessageMenu = { [weak self] in
+                self?.onHold?()
+            }
+            view.configure(
+                url: url,
+                altText: snapshot.readableText,
+                displayScale: snapshot.request.format.displayScale,
+                isOutgoing: snapshot.request.format.outgoing,
+                explicitLinkURL: explicitLink,
+                loader: imageLoader
+            )
             next[url, default: []].append(view)
         }
-        for views in images.values { views.forEach { $0.removeFromSuperview() } }
+        for views in images.values {
+            for view in views {
+                view.cancelLoading()
+                view.removeFromSuperview()
+            }
+        }
         images = next
     }
 
     func releaseBacking() {
-        for views in images.values { views.forEach { $0.removeFromSuperview() } }
+        for views in images.values {
+            for view in views {
+                view.cancelLoading()
+                view.removeFromSuperview()
+            }
+        }
         images.removeAll()
         layer.contents = nil
     }
@@ -138,6 +213,10 @@ class ChatInteractiveTextSurface: UIView {
         snapshot = nil
         onHit = nil
         onHold = nil
+        onImagePreview = nil
+        onDownloadImage = nil
+        onCopyImage = nil
+        onCopyLink = nil
         accessibilityCustomActions = nil
         accessibilityLabel = nil
         accessibilityValue = nil

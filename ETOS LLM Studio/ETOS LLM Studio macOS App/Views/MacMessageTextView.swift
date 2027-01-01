@@ -48,6 +48,8 @@ struct MacMessageTextView: View {
 
     private func styledMarkdown(_ markdown: MarkdownContent) -> some View {
         Markdown(markdown)
+            .markdownImageProvider(MacMarkdownImageProvider())
+            .markdownInlineImageProvider(MacMarkdownInlineImageProvider())
             .markdownSoftBreakMode(.lineBreak)
             .modifier(ETCodeBlockHighlighting(highlighter: ETCodeSyntaxHighlighter(
                 baseColor: palette.code ?? palette.body ?? fallback, isOutgoing: false,

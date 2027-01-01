@@ -370,6 +370,22 @@ class ChatMessageListCell: UICollectionViewCell, UIGestureRecognizerDelegate {
             if surface.superview !== box { box.addSubview(surface) }
             (surface as? ChatLiveStreamingTextView)?.displayMode = self.owner?.settings.streaming ?? .defaultMode
             surface.onHold = { [weak self] in self?.showMenu() }
+            surface.onImagePreview = { [weak self] url, image, sourceView in
+                self?.send(.remoteImage(url, image, source: sourceView))
+            }
+            surface.onDownloadImage = { [weak self] url in
+                self?.send(.downloadRemoteImage(url))
+            }
+            surface.onCopyImage = { [weak self] image in
+                UIPasteboard.general.image = image
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                self?.send(.copied)
+            }
+            surface.onCopyLink = { [weak self] url in
+                UIPasteboard.general.string = url.absoluteString
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                self?.send(.copied)
+            }
             surface.onHit = { [weak self] hit in
                 switch hit {
                 case .link(let url): self?.send(.openURL(url))

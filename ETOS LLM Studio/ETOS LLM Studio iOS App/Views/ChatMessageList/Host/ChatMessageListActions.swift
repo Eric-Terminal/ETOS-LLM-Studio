@@ -53,7 +53,7 @@ extension ChatView {
                 }
                 .fullScreenCover(item: $chatListPresentation.imagePreview) { payload in
                     ChatAttachmentImagePreview(payload: payload)
-                        .modifier(ChatAttachmentImagePreviewTransition(sourceID: payload.fileName, namespace: chatImageNamespace))
+                        .modifier(ChatAttachmentImagePreviewTransition(sourceID: payload.transitionSourceID, namespace: chatImageNamespace))
                 }
                 .quickLookPreview($chatListPresentation.quickLookURL)
         )
@@ -62,13 +62,13 @@ extension ChatView {
     // 用点击时的真实按钮坐标建立转场源，不持有随时可能被回收的图片单元格。
     @ViewBuilder
     var chatImageTransitionSource: some View {
-        if let name = chatImagePreview?.fileName {
+        if let sourceID = chatImagePreview?.transitionSourceID {
             GeometryReader { geometry in
                 let frame = geometry.frame(in: .global)
                 Color.clear
                     .frame(width: chatImageSourceFrame.width, height: chatImageSourceFrame.height)
                     .modifier(ChatAttachmentImageSourceModifier(
-                        sourceID: name, namespace: chatImageNamespace, cornerRadius: 16
+                        sourceID: sourceID, namespace: chatImageNamespace, cornerRadius: 16
                     ))
                     .position(x: chatImageSourceFrame.midX - frame.minX, y: chatImageSourceFrame.midY - frame.minY)
             }
@@ -84,7 +84,7 @@ extension ChatView {
             dismissComposerInput()
         case .openURL(let url):
             openChatURL(url)
-        case .inlineCodeCopied, .copyCode:
+        case .inlineCodeCopied, .copyCode, .copied:
             showChatTransientNotice(.copyCompleted, duration: .seconds(1.4))
         case .menu(let turns, let selected):
             guard let initial = selected?.message ?? message else { return }
@@ -119,8 +119,13 @@ extension ChatView {
         case .image(let name, let image, let source):
             chatImageSourceFrame = source.convert(source.bounds, to: source.window)
             chatImagePreview = ImagePreviewPayload(image: image, fileName: name)
+        case .remoteImage(let url, let image, let source):
+            chatImageSourceFrame = source.convert(source.bounds, to: source.window)
+            chatImagePreview = ImagePreviewPayload(image: image, remoteURL: url)
         case .downloadImage(let name):
             Task { await downloadImagesToPhotoLibrary(fileNames: [name]) }
+        case .downloadRemoteImage(let url):
+            Task { await downloadRemoteMarkdownImageToPhotoLibrary(url: url) }
         case .deleteImage(let name):
             if let id = revision.messageID { viewModel.removeImageAttachment(fileName: name, fromMessageID: id) }
         case .file(let name):

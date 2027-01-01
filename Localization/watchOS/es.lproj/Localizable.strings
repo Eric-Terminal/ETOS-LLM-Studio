@@ -9248,3 +9248,6 @@ Por favor Generar a short, concise Título for este conversation based encendido
 "• Nextcloud：填写 https://你的域名/remote.php/dav/files/你的用户名/。若开启了两步验证，请在「安全 → 设备和会话」中创建应用密码。" = "• Nextcloud: usa https://tu-dominio/remote.php/dav/files/tu-usuario/. Si tienes activada la verificación en dos pasos, crea una contraseña de aplicación en Seguridad → Dispositivos y sesiones.";
 "• 群晖 Synology / Alist / 自建 NAS：填写开启 WebDAV 后的服务地址（例如 https://nas.example.com:5006/ 或 https://alist.example.com/dav/），并确认账号具备目标目录的读写和新建目录权限。" = "• Synology / Alist / NAS propio: introduce la dirección del servicio WebDAV (por ejemplo https://nas.example.com:5006/ o https://alist.example.com/dav/) y asegúrate de que la cuenta tenga permisos de lectura, escritura y creación de carpetas.";
 "备份目录与安全提示：\n• 备份目录留空时会直接保存在服务器地址指向的位置；填写多级目录（例如 Backups/ETOS）时，测试连接和上传会自动逐级创建缺失目录。\n• 匿名 WebDAV 服务可将用户名和密码都留空。\n• 建议优先使用 HTTPS，并为快照单独设置加密密码。" = "Carpeta de copia y seguridad:\n• Deja la carpeta vacía para guardar directamente en la dirección del servidor. Las carpetas anidadas (como Backups/ETOS) se crean automáticamente al probar o subir.\n• Deja usuario y contraseña vacíos para servidores WebDAV anónimos.\n• Usa HTTPS siempre que sea posible y configura una contraseña de cifrado independiente para tus instantáneas.";
+"复制图片" = "Copiar imagen";
+"复制链接" = "Copiar enlace";
+"打开链接" = "Abrir enlace";

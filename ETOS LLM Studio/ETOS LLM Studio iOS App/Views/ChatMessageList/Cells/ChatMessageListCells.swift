@@ -19,10 +19,13 @@ enum ChatCellAction {
     case permission(UUID, ToolPermissionDecision)
     case autoApprove(String, Bool)
     case copyCode(String)
+    case copied
     case previewCode(String, language: String?)
     case toggleCode(block: Int)
     case image(String, UIImage, source: UIView)
+    case remoteImage(URL, UIImage, source: UIView)
     case downloadImage(String)
+    case downloadRemoteImage(URL)
     case deleteImage(String)
     case file(String)
     case toggleAudio(String)

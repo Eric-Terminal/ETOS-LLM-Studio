@@ -9164,3 +9164,6 @@
 "• Nextcloud：填写 https://你的域名/remote.php/dav/files/你的用户名/。若开启了两步验证，请在「安全 → 设备和会话」中创建应用密码。" = "• Nextcloud：填寫 https://你的網域/remote.php/dav/files/你的用戶名/。若開啟了兩步驟驗證，請在「安全 → 裝置與工作階段」中建立應用程式密碼。";
 "• 群晖 Synology / Alist / 自建 NAS：填写开启 WebDAV 后的服务地址（例如 https://nas.example.com:5006/ 或 https://alist.example.com/dav/），并确认账号具备目标目录的读写和新建目录权限。" = "• 群暉 Synology / Alist / 自建 NAS：填寫開啟 WebDAV 後的服務地址（例如 https://nas.example.com:5006/ 或 https://alist.example.com/dav/），並確認帳號具備目標目錄的讀寫與新建目錄權限。";
 "备份目录与安全提示：\n• 备份目录留空时会直接保存在服务器地址指向的位置；填写多级目录（例如 Backups/ETOS）时，测试连接和上传会自动逐级创建缺失目录。\n• 匿名 WebDAV 服务可将用户名和密码都留空。\n• 建议优先使用 HTTPS，并为快照单独设置加密密码。" = "備份目錄與安全提示：\n• 備份目錄留空時會直接儲存在伺服器地址指向的位置；填寫多級目錄（例如 Backups/ETOS）時，測試連線和上傳會自動逐級建立缺少目錄。\n• 匿名 WebDAV 服務可將用戶名和密碼都留空。\n• 建議優先使用 HTTPS，並為快照單獨設定加密密碼。";
+"复制图片" = "複製圖片";
+"复制链接" = "複製連結";
+"打开链接" = "打開連結";

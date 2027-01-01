@@ -16,6 +16,11 @@ struct ImagePreviewPayload: Identifiable {
     let id = UUID()
     let image: UIImage
     var fileName: String? = nil
+    var remoteURL: URL? = nil
+
+    var transitionSourceID: String? {
+        fileName ?? remoteURL?.absoluteString
+    }
 }
 
 struct ChatAttachmentImageSourceModifier: ViewModifier {
@@ -84,10 +89,15 @@ struct ChatAttachmentImagePreview: View {
         .statusBarHidden()
         .task(id: payload.id) {
             originalImage = nil
-            guard let fileName = payload.fileName else { return }
-            let image = await DisplayImageLoader.shared.originalAttachment(named: fileName)
-            guard !Task.isCancelled else { return }
-            originalImage = image
+            if let fileName = payload.fileName {
+                let image = await DisplayImageLoader.shared.originalAttachment(named: fileName)
+                guard !Task.isCancelled else { return }
+                originalImage = image
+            } else if let remoteURL = payload.remoteURL {
+                let image = await MarkdownRemoteImageLoader.shared.original(from: remoteURL)
+                guard !Task.isCancelled else { return }
+                originalImage = image
+            }
         }
     }
 }

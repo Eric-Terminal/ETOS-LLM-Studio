@@ -529,7 +529,7 @@ nonisolated struct ChatPresentationBuilder: Sendable {
     }
 
     private func estimatedFragmentBubbleWidth(_ fragment: ChatTextFragment) -> CGFloat? {
-        if fragment.syntax == .table || fragment.syntax == .mermaid { return nil }
+        if fragment.syntax == .table || fragment.syntax == .mermaid || fragment.text.contains("![") { return nil }
         var textWidth = CGFloat(fragment.longestLineUnits) * environment.characterWidth
         switch fragment.syntax {
         case .heading:

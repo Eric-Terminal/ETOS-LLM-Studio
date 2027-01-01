@@ -146,6 +146,9 @@ struct ETWatchStreamingMarkdownLiveView: View {
                         imagePreviewItem = item
                     }
                 )
+                .markdownInlineImageProvider(
+                    ETWatchMarkdownInlineImageProvider()
+                )
                 .etChatMarkdownBaseStyle(
                     textColor: textColor,
                     emphasisTextColor: resolvedStyleColor(customTextStyleColors?.emphasis),

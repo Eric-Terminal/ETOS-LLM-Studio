@@ -59,7 +59,7 @@ struct MacAdvancedMarkdownDocument: Sendable {
         strong { font-family:var(--strong-font); color:var(--strong-color); }
         em { font-family:var(--emphasis-font); color:var(--emphasis-color); }
         blockquote { margin:.5em 0; padding-left:1em; border-left:2px solid GrayText; }
-        img,svg { max-width:100%; } a { color:LinkText; }
+        img,svg { max-width:100%; } img { border-radius:10px; } a { color:LinkText; }
         table { border-collapse:collapse; } td,th { padding:.4em; border:1px solid GrayText; }
         .scroll { overflow-x:auto; } .math-block { display:block; overflow-x:auto; }
         .code-actions { display:flex; gap:.5em; justify-content:flex-end; }

@@ -21,6 +21,13 @@ actor ChatMarkdownRenderWorker {
 }
 
 private nonisolated struct ChatTextTypesetter: Sendable {
+    private static let transparentAttachmentImage: UIImage = {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1), format: format).image { _ in }
+    }()
+
     let request: ChatTextLayoutRequest
     private var format: ChatTextFormat { request.format }
     private var width: CGFloat { max(1, request.width) }
@@ -219,14 +226,22 @@ private nonisolated struct ChatTextTypesetter: Sendable {
                 }
                 continue
             }
-            if let url = run.imageURL, let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" {
-                // 固定预留空间，网络返回不会重排后续消息。图像提供器只在进入窗口后挂载。
+            if let url = run.imageURL, MarkdownRemoteImageLoader.isSupportedImageURL(url) {
+                // 固定预留空间避免网络返回重排消息；显式写入 1x1 透明图阻止 TextKit 1 绘制系统默认的白色通用文件图标。
                 let image = NSTextAttachment()
+                image.image = Self.transparentAttachmentImage
                 image.bounds = CGRect(x: 0, y: 0, width: available, height: min(210, available * 0.65))
                 let piece = NSMutableAttributedString(attributedString: NSAttributedString(attachment: image))
                 let alt = value.isEmpty ? NSLocalizedString("图片预览", comment: "") : value
-                piece.addAttributes([.chatImage: url, .chatAlternative: alt, .paragraphStyle: style,
-                                     .link: run.link ?? url], range: NSRange(location: 0, length: 1))
+                var imageAttributes: [NSAttributedString.Key: Any] = [
+                    .chatImage: url,
+                    .chatAlternative: alt,
+                    .paragraphStyle: style
+                ]
+                if let explicitLink = run.link, explicitLink != url {
+                    imageAttributes[.link] = explicitLink
+                }
+                piece.addAttributes(imageAttributes, range: NSRange(location: 0, length: 1))
                 result.append(piece)
                 continue
             }
