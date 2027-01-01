@@ -370,10 +370,10 @@ struct ChatMessageListHostIntegrationTests {
         #expect(totalThreadConsumedBytes < 512 * 1024, "主线程总栈深逼近真机红线: \(totalThreadConsumedBytes) bytes")
 
         let deadline = ContinuousClock.now + .seconds(2)
-        while listController.snapshot == nil && ContinuousClock.now < deadline {
+        while listController.layout.snapshot == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        let renderedSnapshot = try #require(listController.snapshot)
+        let renderedSnapshot = try #require(listController.layout.snapshot)
         #expect(renderedSnapshot.source.renderableMessageIDs.count == 2)
     }
 }
