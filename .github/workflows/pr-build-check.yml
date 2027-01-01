@@ -20,6 +20,17 @@ on:
       - 'docs/**'
       - 'LICENSE*'
   workflow_dispatch:
+    inputs:
+      run_tests:
+        description: '编译通过后在云端模拟器运行单元测试'
+        required: false
+        default: false
+        type: boolean
+      only_testing:
+        description: '可选：逗号分隔的测试目标或套件（如 ETOSCoreTests/MarkdownRemoteImageLoaderTests）'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -61,6 +72,15 @@ jobs:
             xcrun --sdk iphonesimulator --show-sdk-version
             xcrun --sdk watchsimulator --show-sdk-version
           } 2>&1 | tee ci-logs/toolchain.log
+
+      - name: 校验本地化与内置 RootFS 合规资源
+        run: |
+          set -euo pipefail
+          {
+            python3 scripts/sync-extension-localizations.py --check
+            python3 scripts/prepare-watch-localizations.py --check
+            ./scripts/verify-local-linux-rootfs.sh
+          } 2>&1 | tee ci-logs/resource-checks.log
 
       - name: 计算原生依赖缓存标识
         id: native-inputs
@@ -134,6 +154,7 @@ jobs:
             -workspace 'ETOS LLM Studio.xcworkspace' \
             -scheme 'ETOS LLM Studio App' \
             -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -destination 'generic/platform=iOS Simulator' \
             ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO \
@@ -147,10 +168,100 @@ jobs:
             -workspace 'ETOS LLM Studio.xcworkspace' \
             -scheme 'ETOS LLM Studio Watch App' \
             -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -destination 'generic/platform=watchOS Simulator' \
             ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO \
             build 2>&1 | tee ci-logs/watch-build.log
+
+      - name: 云端模拟器运行单元测试
+        if: github.event_name == 'workflow_dispatch' && inputs.run_tests == true
+        env:
+          ONLY_TESTING_INPUT: ${{ inputs.only_testing }}
+        run: |
+          set -euo pipefail
+          sim_udid=$(python3 - <<'PY'
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True))
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for device in devices:
+                  if device.get("isAvailable") and "iPhone" in device.get("name", ""):
+                      candidates.append((runtime, "Pro" in device.get("name", ""), device["name"], device["udid"]))
+          if candidates:
+              candidates.sort(reverse=True)
+              print(candidates[0][3])
+              sys.exit(0)
+          runtimes = [
+              r for r in json.loads(subprocess.check_output(["xcrun", "simctl", "list", "runtimes", "-j"], text=True)).get("runtimes", [])
+              if r.get("isAvailable") and "iOS" in r.get("name", "")
+          ]
+          devtypes = [
+              t for t in json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devicetypes", "-j"], text=True)).get("devicetypes", [])
+              if "iPhone" in t.get("name", "")
+          ]
+          if not runtimes or not devtypes:
+              raise SystemExit("未找到可用的 iOS 模拟器运行时或设备类型")
+          runtimes.sort(key=lambda r: r.get("version", ""), reverse=True)
+          preferred_dt = next((t for t in reversed(devtypes) if "Pro" in t.get("name", "")), devtypes[-1])
+          created = subprocess.check_output(
+              ["xcrun", "simctl", "create", "CI-iPhone", preferred_dt["identifier"], runtimes[0]["identifier"]],
+              text=True,
+          ).strip()
+          print(created)
+          PY
+          )
+          echo "使用云端 iOS 模拟器 UDID: $sim_udid"
+
+          core_filters=()
+          app_filters=()
+          if [[ -n "${ONLY_TESTING_INPUT// /}" ]]; then
+            IFS=',' read -r -a raw_items <<< "$ONLY_TESTING_INPUT"
+            for raw in "${raw_items[@]}"; do
+              trimmed="$(printf '%s' "$raw" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+              [[ -z "$trimmed" ]] && continue
+              if [[ "$trimmed" == ETOSCoreTests* ]]; then
+                core_filters+=("-only-testing:$trimmed")
+              else
+                app_filters+=("-only-testing:$trimmed")
+              fi
+            done
+          else
+            core_filters+=("-only-testing:ETOSCoreTests")
+            app_filters+=("-only-testing:ETOS LLM Studio AppTests")
+          fi
+
+          if [[ ${#core_filters[@]} -gt 0 ]]; then
+            env -u SDKROOT -u LIBRARY_PATH -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+              xcodebuild \
+              -workspace 'ETOS LLM Studio.xcworkspace' \
+              -scheme 'ETOSCore' \
+              -configuration Debug \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -destination "platform=iOS Simulator,id=$sim_udid" \
+              -parallel-testing-enabled NO \
+              ARCHS=arm64 \
+              CODE_SIGNING_ALLOWED=NO \
+              "${core_filters[@]}" \
+              test 2>&1 | tee ci-logs/etoscore-tests.log
+          fi
+
+          if [[ ${#app_filters[@]} -gt 0 ]]; then
+            env -u SDKROOT -u LIBRARY_PATH -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
+              xcodebuild \
+              -workspace 'ETOS LLM Studio.xcworkspace' \
+              -scheme 'ETOS LLM Studio App' \
+              -configuration Debug \
+              -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+              -destination "platform=iOS Simulator,id=$sim_udid" \
+              -parallel-testing-enabled NO \
+              ARCHS=arm64 \
+              CODE_SIGNING_ALLOWED=NO \
+              "${app_filters[@]}" \
+              test 2>&1 | tee ci-logs/ios-app-tests.log
+          fi
 
       - name: 上传编译日志
         if: always()
