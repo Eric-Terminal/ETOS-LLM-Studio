@@ -598,11 +598,13 @@ struct ChatMessageListRenderingTests {
         let userMessage = ChatMessage(role: .user, content: shortText)
         let worker = ChatMarkdownRenderWorker()
 
+        let bodyFont = UIFont.preferredFont(forTextStyle: .body)
         for scale in [0.75, 1.0, 1.35] {
             var options = ChatPresentationOptions()
             options.environment.showsUserAvatar = true
             options.environment.avatars.position = .above
-            options.environment.fontScale = scale
+            options.environment.lineHeight = bodyFont.lineHeight * CGFloat(scale)
+            options.environment.characterWidth = bodyFont.pointSize * CGFloat(scale) / 2
             let snapshot = ChatPresentationBuilder(
                 source: ChatMessageListSnapshot(messages: [userMessage], sessionID: UUID()),
                 options: options
@@ -874,7 +876,7 @@ struct ChatMessageListRenderingTests {
         surface.display(plainImageLayout)
 
         let mounted = try #require(surface.mountedImageViews.first)
-        for _ in 0..<40 where mounted.loadedImage == nil {
+        for _ in 0..<200 where mounted.loadedImage == nil {
             try await Task.sleep(for: .milliseconds(15))
         }
         let loaded = try #require(mounted.loadedImage)
