@@ -84,22 +84,18 @@ public actor MarkdownRemoteImageLoader {
             return await existingTask.value
         }
 
-        let rawData: Data
-        do {
-            rawData = try await imageData(from: url)
-        } catch {
-            return nil
+        // 在首个挂起点之前登记在途任务，防止并发调用在等待原始数据期间发生 actor 重入并重复解码出多份位图。
+        let pipelineTask = Task<PreparedDisplayImage?, Never> { [weak self] in
+            guard let self,
+                  let rawData = try? await self.imageData(from: url) else {
+                return nil
+            }
+            return await Task.detached(priority: .userInitiated) {
+                Self.decodeThumbnail(from: rawData, target: target, sourceRevision: sourceKey)
+            }.value
         }
-
-        if let entry = displayCache.object(forKey: cacheKey) {
-            return entry.value
-        }
-
-        let decodeTask = Task.detached(priority: .userInitiated) {
-            Self.decodeThumbnail(from: rawData, target: target, sourceRevision: sourceKey)
-        }
-        pendingDisplayTasks[displayRequest] = decodeTask
-        let result = await decodeTask.value
+        pendingDisplayTasks[displayRequest] = pipelineTask
+        let result = await pipelineTask.value
         pendingDisplayTasks[displayRequest] = nil
 
         if let result {

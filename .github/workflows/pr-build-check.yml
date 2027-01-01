@@ -233,6 +233,7 @@ jobs:
             app_filters+=("-only-testing:ETOS LLM Studio AppTests")
           fi
 
+          test_failed=0
           if [[ ${#core_filters[@]} -gt 0 ]]; then
             env -u SDKROOT -u LIBRARY_PATH -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u OBJC_INCLUDE_PATH \
               xcodebuild \
@@ -245,7 +246,7 @@ jobs:
               ARCHS=arm64 \
               CODE_SIGNING_ALLOWED=NO \
               "${core_filters[@]}" \
-              test 2>&1 | tee ci-logs/etoscore-tests.log
+              test 2>&1 | tee ci-logs/etoscore-tests.log || test_failed=1
           fi
 
           if [[ ${#app_filters[@]} -gt 0 ]]; then
@@ -260,8 +261,9 @@ jobs:
               ARCHS=arm64 \
               CODE_SIGNING_ALLOWED=NO \
               "${app_filters[@]}" \
-              test 2>&1 | tee ci-logs/ios-app-tests.log
+              test 2>&1 | tee ci-logs/ios-app-tests.log || test_failed=1
           fi
+          exit "$test_failed"
 
       - name: 上传编译日志
         if: always()
